@@ -1675,3 +1675,5 @@ dialog.cal-d { width: min(560px, calc(100vw - 20px)); }
 }
 /* pas de zoom de page à deux doigts (il décalait la barre du bas hors de l'écran) : la taille du texte se règle avec « Aa » */
 html, body { touch-action: pan-x pan-y; }
+/* mot portant plusieurs accords : ses morceaux ne sont jamais séparés par un retour à la ligne */
+.wg { white-space: nowrap; }

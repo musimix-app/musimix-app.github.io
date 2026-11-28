@@ -76,6 +76,9 @@ export function lyricLine(l, li, display, extraClass = '') {
     }
     pieces.push({ a: from, b: tk.end, c: pending });
     const len = tk.end - tk.start || 1;
+    // plusieurs accords sur un même mot : les morceaux du mot restent collés (pas de retour à la ligne entre eux)
+    const grp = pieces.length > 1;
+    if (grp) parts.push('<span class="wg">');
     for (const p of pieces) {
       const text = l.text.slice(p.a, p.b) || ' ';
       let times = '';
@@ -88,6 +91,7 @@ export function lyricLine(l, li, display, extraClass = '') {
       const label = p.c ? `<span class="c" data-li="${li}" data-ci="${p.c.ci}">${esc(name)}</span>` : has ? '<span class="c e"></span>' : '';
       parts.push(`<span class="w" data-wi="${wi}" data-a="${p.a}"${times}>${label}${has ? `<span class="t">${esc(text)}</span>` : esc(text)}</span>`);
     }
+    if (grp) parts.push('</span>');
     if (wi < toks.length - 1) parts.push(' ');
   });
   // accords après la fin du texte

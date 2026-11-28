@@ -73,7 +73,7 @@ export function toast(msg, ms = 2600) {
  *  et le bouton « retour » d'Android / le geste retour d'iPhone ferme le menu au lieu de quitter. */
 let menuHist = false;
 function onMenuPop() { if (menuHist) { menuHist = false; closeMenu(true); } }
-window.addEventListener('popstate', onMenuPop);
+if (typeof window !== 'undefined') window.addEventListener('popstate', onMenuPop);
 export function openMenu(anchor, items) {
   closeMenu();
   const phone = window.innerWidth <= 640 || window.innerHeight <= 500;
