@@ -7,6 +7,7 @@ import { diagramSVG, loadChordDb, setSongShapes } from './diagrams.js';
 import { keyName } from './theory.js';
 import { db } from './db.js';
 import { loadAlphaTab, AT_BASE } from './score.js';
+import { parseAsciiTab, renderAsciiTab } from './asciitab.js';
 
 export async function printDialog(app, songs, opts = {}) {
   await loadChordDb();
@@ -172,6 +173,7 @@ async function scoreHtml(song) {
   if (scoreCache.has(key)) return scoreCache.get(key);
   const blob = await db.getBlob(sc.blobId);
   if (!blob) return '<p>Partition absente sur cet appareil.</p>';
+  if (sc.fmt === 'asciitab') { const h = `<div class="atab">${renderAsciiTab(parseAsciiTab(await blob.text()), { width: 700 })}</div>`; scoreCache.set(key, h); return h; }
   const AT = await loadAlphaTab();
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-20000px;top:0;width:718px;background:#fff';

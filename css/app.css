@@ -1677,3 +1677,18 @@ dialog.cal-d { width: min(560px, calc(100vw - 20px)); }
 html, body { touch-action: pan-x pan-y; }
 /* mot portant plusieurs accords : ses morceaux ne sont jamais séparés par un retour à la ligne */
 .wg { white-space: nowrap; }
+/* tablature texte dessinée */
+.atab { padding: 12px 12px 40px; max-width: 1120px; margin: 0 auto; color: var(--ink); }
+.atab-h { margin: 18px 0 2px; font: 700 12px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.atab-sys { display: block; margin: 4px 0 10px; max-width: 100%; height: auto; break-inside: avoid; }
+.atab-sys .tl { stroke: var(--line-2, #999); stroke-width: 1; }
+.atab-sys .tb { stroke: var(--ink-3); stroke-width: 1.2; }
+.atab-sys .tn { fill: var(--ink-3); font-family: var(--font-ui); }
+.atab-sys .tk { fill: var(--bg); }
+.atab-sys .tf { fill: var(--ink); font-family: var(--font-ui); font-weight: 700; }
+.atab-sys .tf.dead { fill: var(--ink-3); font-weight: 600; }
+.atab-sys .ta, .atab-sys .ts { fill: none; stroke: var(--chord); stroke-width: 1.2; }
+.atab-sys .tt { fill: var(--chord); font-family: var(--font-ui); font-style: italic; }
+.pr .atab { padding: 0; color: #111; }
+.pr .atab-sys .tk { fill: #fff; } .pr .atab-sys .tf { fill: #111; } .pr .atab-sys .tl { stroke: #888; }
+.atab-mode .score-bar .seg, .atab-mode .score-bar .sc-sync, .atab-mode .score-bar .sc-lyr-btn, .atab-mode .score-bar .sc-loff, .atab-mode .score-bar [data-r="sc-track"] { display: none !important; }

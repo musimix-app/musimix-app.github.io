@@ -13,6 +13,7 @@ import { keyName } from '../theory.js';
 import { suggestCapo } from '../capo.js';
 import { TakeRecorder } from '../take.js';
 import { ScoreView, SCORE_EXT } from '../score.js';
+import { AsciiTabView, isAsciiTab } from '../asciitab.js';
 import { pickFiles } from '../ui.js';
 import { improLayers, neckSvg, keysSvg, ALL_KEYS, keyLabelFr, SCALES } from '../impro.js';
 import { parseKey, pcName } from '../theory.js';
@@ -1190,14 +1191,16 @@ export class PlayerView {
       <h2>Partition</h2>
       <p>Fichier <b>Guitar Pro</b> (.gp, .gpx, .gp5, .gp4, .gp3) ou <b>MusicXML</b> (.musicxml, .mxl, .xml, export de MuseScore). Elle s’affiche dans la vue « Partition », calée sur l’audio du morceau.</p>
       ${has ? `<p class="note">Actuelle : <b>${esc(this.song.score.name || 'partition')}</b></p>` : ''}
+      <p class="note">Une <b>tablature texte</b> (.txt copiée d’un site de tabs, lignes « e|---3--- ») marche aussi : elle s’affiche dessinée comme une vraie tablature.</p>
       <label class="field">Ou un lien direct vers le fichier<input type="url" name="url" placeholder="https://…/morceau.gp5"></label>
-      <div class="actions">${has ? '<button type="button" class="btn ghost danger" data-v="del">Retirer</button>' : ''}<button class="btn ghost" value="">Annuler</button><button type="button" class="btn" data-v="url">Depuis le lien</button><button type="button" class="btn primary" data-v="file">Ouvrir un fichier</button></div></form>`);
+      <label class="field">Ou colle une tablature texte<textarea name="tab" rows="4" placeholder="e|-----3---|&#10;B|---3-----|&#10;…" style="font-family:ui-monospace,monospace;font-size:12px"></textarea></label>
+      <div class="actions">${has ? '<button type="button" class="btn ghost danger" data-v="del">Retirer</button>' : ''}<button class="btn ghost" value="">Annuler</button><button type="button" class="btn" data-v="tab">Utiliser la tablature collée</button><button type="button" class="btn" data-v="url">Depuis le lien</button><button type="button" class="btn primary" data-v="file">Ouvrir un fichier</button></div></form>`);
     const form = d.el.querySelector('form');
     d.el.addEventListener('click', (e) => {
       const v = e.target.closest('[data-v]')?.dataset.v;
       if (!v) return;
       // le sélecteur de fichier doit s'ouvrir dans le clic même (sinon le navigateur le bloque)
-      const picked = v === 'file' ? pickFiles({ accept: '.gp,.gpx,.gp3,.gp4,.gp5,.musicxml,.mxl,.xml', multiple: false }) : null;
+      const picked = v === 'file' ? pickFiles({ accept: '.gp,.gpx,.gp3,.gp4,.gp5,.musicxml,.mxl,.xml,.txt,text/plain', multiple: false }) : null;
       d.close(v);
       run(v, picked);
     });
@@ -1216,6 +1219,10 @@ export class PlayerView {
           const r = await fetch(url);
           if (!r.ok) throw new Error(`le lien répond ${r.status}`);
           blob = await r.blob(); name = decodeURIComponent(url.split('/').pop().split('?')[0]) || 'partition';
+        } else if (v === 'tab') {
+          const txt = new FormData(form).get('tab')?.toString() || '';
+          if (!isAsciiTab(txt)) { toast('Je ne reconnais pas de tablature (lignes e|--- B|--- …) dans ce texte'); return; }
+          blob = new Blob([txt], { type: 'text/plain' }); name = 'tablature.txt';
         } else return;
         await this.setScoreBlob(blob, name);
       } catch (err) { toast(`Partition impossible : ${err.message || err}`, 6000); }
@@ -1223,9 +1230,15 @@ export class PlayerView {
   }
 
   async setScoreBlob(blob, name) {
-    if (!SCORE_EXT.test(name)) toast('Ce n’est peut-être pas une partition : essai quand même…');
+    // tablature texte (.txt) : dessinée par MusiMix
+    let fmt;
+    if (/\.txt$/i.test(name) || /^text\//.test(blob.type || '')) {
+      const txt = await blob.text();
+      if (!isAsciiTab(txt)) { toast('Ce fichier texte ne contient pas de tablature reconnue (lignes e|--- B|--- …)', 6000); return; }
+      fmt = 'asciitab';
+    } else if (!SCORE_EXT.test(name)) toast('Ce n’est peut-être pas une partition : essai quand même…');
     const blobId = await db.putBlob(blob);
-    this.song.score = { blobId, name, mime: blob.type || 'application/octet-stream', track: 0, layout: 'both', sync: { firstBar: 0, offset: 0, auto: true } };
+    this.song.score = { blobId, name, mime: blob.type || 'application/octet-stream', track: 0, layout: 'both', sync: { firstBar: 0, offset: 0, auto: true }, ...(fmt ? { fmt } : {}) };
     await db.putSong(this.song);
     this.scoreView?.destroy(); this.scoreView = null;
     this.refreshScoreButtons();
@@ -1239,6 +1252,7 @@ export class PlayerView {
     const sc = this.song.score;
     const view = this.el.querySelector('.score-view');
     const status = (txt) => { const o = view.querySelector('[data-r="sc-status"]'); if (o) o.textContent = txt; };
+    view.classList.toggle('atab-mode', sc?.fmt === 'asciitab');
     if (!sc) { view.querySelector('.score-host').innerHTML = '<p class="note" style="padding:20px">Pas de partition pour ce morceau : menu ⋯ → Ajouter une partition.</p>'; return; }
     this.updateScoreBar();
     if (this.scoreView) return;
@@ -1276,7 +1290,7 @@ export class PlayerView {
     try {
       const blob = await db.getBlob(sc.blobId);
       if (!blob) throw new Error('fichier absent sur cet appareil (synchro en cours ?)');
-      this.scoreView = new ScoreView(host, {
+      this.scoreView = new (sc.fmt === 'asciitab' ? AsciiTabView : ScoreView)(host, {
         engine: this.engine,
         song: this.song,
         onStatus: status,
