@@ -714,7 +714,20 @@ export class PlayerView {
     const all = sortStems(s.stems);
     // pistes vides (silence) : pas de bouton dans le mixage, sauf si on demande à les voir
     const hidden = this.showEmpty ? [] : all.filter(isEmptyStem);
-    const stems = all.filter((st) => !hidden.includes(st));
+    // morceau original quand les pistes séparées existent : doublon (effet « chorus » s'il joue avec elles).
+    // Coupé et rangé à part ; le bouton « Morceau original » permet de l'écouter seul pour comparer.
+    const sepd = all.some((st) => st.sep);
+    const origs = sepd ? all.filter((st) => this.isOrigDup(st)) : [];
+    if (origs.length && this._origFix !== s.id) {
+      this._origFix = s.id;
+      const others = all.filter((st) => !origs.includes(st));
+      if (origs.some((o) => !s.mix[o.id]?.mute) && others.some((o) => !s.mix[o.id]?.mute)) {
+        for (const o of origs) { s.mix[o.id] = { ...(s.mix[o.id] || {}), mute: true, solo: false }; this.engine.setTrack(o.id, { mute: true, solo: false }); }
+        this.saveSong();
+      }
+    }
+    const hidOrig = this.showEmpty ? [] : origs.filter((st) => !hidden.includes(st));
+    const stems = all.filter((st) => !hidden.includes(st) && !hidOrig.includes(st));
     this._mixStems = stems;
     const strips = stems.map((st) => {
       const m = s.mix[st.id] || { vol: 1 };
@@ -735,12 +748,29 @@ export class PlayerView {
     const presets = [];
     if (kinds.has('vocals')) presets.push(['karaoke', 'Sans la voix'], ['voice', 'Voix seule']);
     for (const k of ['guitar', 'piano', 'bass', 'drums']) if (kinds.has(k)) presets.push(['no-' + k, 'Sans ' + STEM_KINDS[k].label.toLowerCase()]);
+    if (origs.length) presets.push(['orig', 'Morceau original']);
     const presetHtml = presets.map(([k, l]) => `<button class="chip" data-preset="${k}">${esc(l)}</button>`).join('');
-    const emptyNote = hidden.length ? `<p class="note empty-note">${hidden.length} piste${hidden.length > 1 ? 's' : ''} vide${hidden.length > 1 ? 's' : ''} masquée${hidden.length > 1 ? 's' : ''} (${hidden.map((x) => esc(x.label)).join(', ')}) · <button class="linklike" data-act="show-empty">afficher</button></p>` : '';
-    this.el.querySelectorAll('.mixer').forEach((m) => { m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') + emptyNote : '<p class="note">Aucune piste audio.</p>'; });
+    const bits = [];
+    if (hidOrig.length) bits.push('morceau original rangé (il ferait doublon)');
+    if (hidden.length) bits.push(`${hidden.length} piste${hidden.length > 1 ? 's' : ''} vide${hidden.length > 1 ? 's' : ''} masquée${hidden.length > 1 ? 's' : ''}`);
+    const emptyNote = bits.length ? `<p class="note empty-note">${bits.join(' · ')} · <button class="linklike" data-act="show-empty">afficher</button></p>`
+      : this.showEmpty && (origs.length || all.some(isEmptyStem)) ? '<p class="note empty-note"><button class="linklike" data-act="hide-empty">ranger les pistes en trop</button></p>' : '';
+    this.el.querySelectorAll('.mixer').forEach((m) => {
+      m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') : '<p class="note">Aucune piste audio.</p>';
+      let n = m.nextElementSibling;
+      if (!n?.classList.contains('mixer-note')) { n = document.createElement('div'); n.className = 'mixer-note'; m.after(n); }
+      n.innerHTML = emptyNote;
+    });
     this.el.querySelectorAll('.presets').forEach((p) => { p.innerHTML = presetHtml; });
     this.el.querySelectorAll('.strip').forEach((strip) => this.bindStrip(strip));
     this.updateStrips();
+  }
+
+  /** Piste qui contient tout le morceau (original importé, ou instrumental complet) alors que des pistes séparées existent. */
+  isOrigDup(st) {
+    if (st.sep) return false;
+    if (st.kind === 'mix') return true;
+    return st.kind === 'instrumental' && this.song.stems.some((x) => x.sep && ['drums', 'bass', 'guitar', 'piano', 'other'].includes(x.kind));
   }
 
   updateStrips() {
@@ -805,7 +835,8 @@ export class PlayerView {
   applyPreset(k) {
     const s = this.song;
     for (const st of s.stems) {
-      const m = (s.mix[st.id] = { ...(s.mix[st.id] || {}), vol: 1, mute: st.kind === 'instrumental' && s.stems.length > 2, solo: false });
+      const orig = s.stems.some((x) => x.sep) && this.isOrigDup(st);
+      const m = (s.mix[st.id] = { ...(s.mix[st.id] || {}), vol: 1, mute: k === 'orig' ? !orig : orig || (st.kind === 'instrumental' && s.stems.length > 2), solo: false });
       if (k === 'karaoke' && (st.kind === 'vocals' || st.kind === 'backing')) m.mute = true;
       if (k === 'voice') m.solo = st.kind === 'vocals';
       if (k.startsWith('no-') && st.kind === k.slice(3)) m.mute = true;
@@ -2553,6 +2584,7 @@ export class PlayerView {
         break;
       }
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
+      case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;
       case 'next-song': if (this.ctx.index < this.ctx.setlist.songs.length - 1) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index + 1); break;
       default: break;
