@@ -36,7 +36,7 @@ export async function printDialog(app, songs, opts = {}) {
       <div style="display:grid;gap:12px;align-content:start">
         <div class="opt-row pdf-mode"><span>Contenu</span><span class="seg"><button data-mode="lyrics">Paroles</button><button data-mode="grid">Grille</button>${hasScore ? '<button data-mode="score">Partition</button>' : ''}</span></div>
         <label class="field pdf-nsc">Instrument des diagrammes
-          <select data-o="instrument"><option value="guitar">Guitare</option><option value="ukulele">Ukulélé</option><option value="piano">Piano</option><option value="none">Aucun</option></select></label>
+          <select data-o="instrument"><option value="guitar">Guitare</option><option value="piano">Piano</option><option value="none">Aucun</option></select></label>
         <div class="opt-row pdf-nsc"><span>Transposer</span><span class="stepper"><button data-o="tr-">−</button><output data-r="tr"></output><button data-o="tr+">+</button></span></div>
         <div class="opt-row pdf-lyr"><span>Colonnes</span><span class="seg"><button data-cols="1">1</button><button data-cols="2">2</button></span></div>
         <div class="opt-row pdf-nsc"><span>Taille du texte</span><span class="stepper"><button data-o="fs-">−</button><output data-r="fs"></output><button data-o="fs+">+</button></span></div>

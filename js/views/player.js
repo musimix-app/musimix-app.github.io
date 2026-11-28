@@ -25,6 +25,9 @@ import { surface, MCU } from '../surface.js';
 import { midi, nameChord, matchesChord, noteName } from '../midi-input.js';
 import { transposeChord } from '../theory.js';
 
+const MODE_NAMES = { lyrics: 'Paroles', stage: 'Scène', grid: 'Grille', score: 'Partition' };
+const MODE_ICONS = { lyrics: 'lyrics', stage: 'stage', grid: 'grid', score: 'neck' };
+
 export class PlayerView {
   constructor(app) {
     this.app = app;
@@ -51,7 +54,7 @@ export class PlayerView {
     const prefs = await this.app.prefs();
     this.prefsCache = prefs || {};
     this.prefsSnap = prefs;
-    this.instrument = prefs.instrument || 'guitar';
+    this.instrument = prefs.instrument === 'piano' ? 'piano' : 'guitar'; // ukulélé retiré
     this.mode = prefs.viewMode === 'score' && !this.song?.score ? 'lyrics' : (prefs.viewMode || 'lyrics');
     this.fontSize = prefs.fontSize || null;
     this.showChords = prefs.showChords !== false;
@@ -120,6 +123,7 @@ export class PlayerView {
             <button data-mode="score" title="Partition / tablature (Guitar Pro, MusicXML)"${this.song.score ? '' : ' hidden'}>Partition</button>
           </div>
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
+          <button class="icon-btn inst-btn" data-act="inst-toggle" aria-label="Diagrammes : guitare ou piano" title="Diagrammes : guitare ↔ piano"></button>
           <button class="icon-btn hide-s" data-act="tuner" aria-label="Accordeur" title="Accordeur (T)">${icon('tuner')}</button>
           <button class="icon-btn hide-s" data-act="fullstage" aria-label="Scène plein écran" title="Scène plein écran (P)">${icon('stage')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
@@ -170,7 +174,7 @@ export class PlayerView {
         <div class="rail-sec" data-r="chords-sec">
           <h3><span>Accord</span>
             <span class="seg" role="tablist" aria-label="Instrument">
-              <button data-inst="guitar">Guitare</button><button data-inst="ukulele">Ukulélé</button><button data-inst="piano">Piano</button>
+              <button data-inst="guitar">Guitare</button><button data-inst="piano">Piano</button>
             </span></h3>
           <div class="now-next">
             <div class="now-chord" data-r="now"></div>
@@ -211,6 +215,7 @@ export class PlayerView {
           <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}</button>
           <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse">1×</button>
           <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}</button>
+          <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
           <button class="icon-btn only-m" data-act="sheet-mix" aria-label="Mixage">${icon('mix')}</button>
           <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button>
         </div>
@@ -664,9 +669,7 @@ export class PlayerView {
       <div class="opt-row"><span>Afficher les accords</span><label class="switch"><input type="checkbox" data-act="show-chords" ${this.showChords ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Afficher les mesures<br><small class="note">petits traits au début de chaque mesure</small></span><label class="switch"><input type="checkbox" data-act="show-bars" ${this.showBars ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Décalage paroles<br><small class="note">+ : plus tôt · « Auto » écoute la voix</small></span><span class="row-r"><span class="stepper"><button data-act="off-">−</button><output data-r="off">${fmtOffset(p.offset)}</output><button data-act="off+">+</button></span> <button class="btn small ghost" data-act="off-auto">Auto</button></span></div>
-      <div class="opt-row"><span>Caler sur l’audio<br><small class="note">chaque mot sur la voix, chaque accord sur le bon mot</small></span><span class="row-r">${this.song.calUndo ? '<button class="btn small ghost" data-act="cal-undo">Annuler</button> ' : ''}<button class="btn small" data-act="cal-audio">Caler</button></span></div>
-      <div class="opt-row only-m"><span>Affichage</span><span class="seg"><button data-mode="lyrics">Paroles</button><button data-mode="stage">Scène</button><button data-mode="grid">Grille</button><button data-mode="score"${this.song.score ? '' : ' hidden'}>Partition</button></span></div>
-      <div class="opt-row only-m"><span>Diagrammes</span><span class="seg"><button data-inst="guitar">Guitare</button><button data-inst="ukulele">Ukulélé</button><button data-inst="piano">Piano</button></span></div>`;
+      <div class="opt-row"><span>Caler sur l’audio<br><small class="note">chaque mot sur la voix, chaque accord sur le bon mot</small></span><span class="row-r">${this.song.calUndo ? '<button class="btn small ghost" data-act="cal-undo">Annuler</button> ' : ''}<button class="btn small" data-act="cal-audio">Caler</button></span></div>`;
     this.el.querySelector('[data-r="opts-sec"]').innerHTML = html;
     this.el.querySelector('[data-r="opts-m"]').innerHTML = html;
     this.syncModeButtons();
@@ -1846,7 +1849,7 @@ export class PlayerView {
         <label class="im-key">Tonalité <select data-im-key><option value="" ${auto ? 'selected' : ''}>${esc(keyLabelFr(this.display.soundingKey || songKey(this.song) || key))} (auto)</option>${keyOpts}</select></label>
         <span class="im-now">${chord ? `Accord : <b>${esc(this.display(this._improChord))}</b>` : ''}</span>
         <span class="im-sp"></span>
-        <span class="seg im-inst">${['guitar', 'ukulele', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${{ guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' }[i]}</button>`).join('')}</span>
+        <span class="seg im-inst">${['guitar', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${{ guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' }[i]}</button>`).join('')}</span>
         <button type="button" class="icon-btn im-x" data-im="close" aria-label="Fermer l’impro">✕</button>
       </div>
       <div class="im-legend">
@@ -2148,7 +2151,7 @@ export class PlayerView {
     let cur = name;
     const d = dialog(`<div class="dlg chord-sheet">
       <div class="cs-head"><b class="cs-name"></b>
-        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="ukulele">Ukulélé</button><button data-i="piano">Piano</button></span></div>
+        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="piano">Piano</button></span></div>
       <div class="cs-diag" role="button" tabindex="0"></div>
       <div class="cs-alt"></div>
       <div class="cs-notes"></div>
@@ -2279,6 +2282,10 @@ export class PlayerView {
   syncModeButtons() {
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === this.mode));
     this.el.querySelectorAll('[data-inst]').forEach((b) => b.classList.toggle('on', b.dataset.inst === this.instrument));
+    const ib = this.el.querySelector('.inst-btn');
+    if (ib) { ib.innerHTML = icon(this.instrument === 'piano' ? 'piano' : 'guitar'); ib.title = this.instrument === 'piano' ? 'Diagrammes piano (toucher : guitare)' : 'Diagrammes guitare (toucher : piano)'; }
+    const mb = this.el.querySelector('.mode-btn');
+    if (mb) mb.innerHTML = icon(MODE_ICONS[this.mode] || 'lyrics') + `<small>${MODE_NAMES[this.mode] || ''}</small>`;
   }
 
   setInstrument(inst, save = true) {
@@ -2553,6 +2560,7 @@ export class PlayerView {
       case 'menu':
         openMenu(b, [
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
+          { icon: 'rec', label: this.take ? 'Arrêter ma prise' : 'Enregistrer ma prise (micro)', action: () => (this.take ? this.stopTake() : this.takeDialog()) },
           { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'edit', label: 'Modifier ici (accords, doigtés, texte)', action: () => { if (this.mode !== 'lyrics') this.setMode('lyrics'); this.editing.toggle(true); } },
@@ -2572,6 +2580,12 @@ export class PlayerView {
         ]);
         break;
       case 'sheet-mix': this.openSheet('mix'); break;
+      case 'inst-toggle': this.setInstrument(this.instrument === 'piano' ? 'guitar' : 'piano'); toast(this.instrument === 'piano' ? 'Diagrammes piano' : 'Diagrammes guitare', 1200); break;
+      case 'mode-menu': {
+        const modes = ['lyrics', 'stage', 'grid', ...(this.song.score ? ['score'] : [])];
+        openMenu(b, modes.map((m) => ({ icon: MODE_ICONS[m], label: (m === this.mode ? '✓ ' : '') + MODE_NAMES[m], action: () => this.setMode(m) })));
+        break;
+      }
       case 'sheet-opts': this.openSheet('opts'); break;
       case 'mix-reset': this.applyPreset('all'); break;
       case 'fullstage': this.enterFullStage(); break;

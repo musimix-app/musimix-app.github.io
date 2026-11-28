@@ -1699,3 +1699,14 @@ html, body { touch-action: pan-x pan-y; }
 .atab-sys.synced { cursor: pointer; }
 .score-host .atab-sys .tk { fill: #fff; } .score-host .atab { color: #111; }
 .mixer-note .empty-note { font-size: 12.5px; margin: 2px 0 8px; color: var(--ink-3); }
+/* barre du bas : bouton « Affichage » (icône + nom du mode) ; en haut : bouton guitare ↔ piano */
+.mode-btn { width: auto !important; padding: 0 8px; gap: 4px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+.mode-btn small { font-size: 10px; font-weight: 700; color: var(--ink-3); }
+.mode-btn svg { width: 20px; height: 20px; }
+.inst-btn svg { width: 22px; height: 22px; }
+@media (max-width: 420px) {
+  .transport .rec-btn { display: none; } /* « Enregistrer ma prise » reste dans le menu ⋯ */
+  .transport .t-right { gap: 0; }
+  .player .topbar .key-chip { min-width: 40px; padding: 0 8px; }
+}
+@media (max-width: 420px) { .recording .transport .rec-btn { display: inline-flex; } }
