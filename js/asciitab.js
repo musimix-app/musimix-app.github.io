@@ -39,7 +39,7 @@ export function parseAsciiTab(text) {
 export function isAsciiTab(text) { return parseAsciiTab(text).systems.length >= 1; }
 
 /** Jetons d'une corde : frettes (nombres), x, techniques, barres. */
-function tokens(row) {
+export function tokens(row) {
   const out = [];
   for (let c = 0; c < row.length; c++) {
     const ch = row[c];
@@ -65,7 +65,7 @@ function cutCols(rows, cols) {
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** Un morceau de système en SVG (colonnes c0..c1). */
-function systemSvg(sys, c0, c1, cw, sp) {
+function systemSvg(sys, c0, c1, cw, sp, si = 0) {
   const n = sys.rows.length;
   const padL = 18, padT = 16, padB = 8;
   const W = padL + (c1 - c0) * cw + 6, H = padT + (n - 1) * sp + padB;
@@ -87,7 +87,7 @@ function systemSvg(sys, c0, c1, cw, sp) {
       if (t.k === 'n') {
         const cx = x(t.c + (t.w - 1) / 2), wd = Math.max(cw * t.w, fs * 0.62 * t.t.length) + 2;
         g += `<rect x="${cx - wd / 2}" y="${y(s) - fs / 2}" width="${wd}" height="${fs}" class="tk"/>`;
-        g += `<text x="${cx}" y="${y(s) + fs * 0.36}" text-anchor="middle" class="tf${t.dead ? ' dead' : ''}" font-size="${fs}">${esc(t.t)}</text>`;
+        g += `<text x="${cx}" y="${y(s) + fs * 0.36}" text-anchor="middle" class="tf${t.dead ? ' dead' : ''}" data-k="${si}:${t.c}" font-size="${fs}">${esc(t.t)}</text>`;
       } else if (t.k === 'lig') {
         const a = [...tk.slice(0, i)].reverse().find((u) => u.k === 'n'), b = tk.slice(i + 1).find((u) => u.k === 'n');
         const xa = a ? x(a.c + (a.w - 1) / 2) : x(t.c - 1), xb = b ? x(b.c) : x(t.c + 1), yy = y(s) - fs * 0.55;
@@ -102,7 +102,8 @@ function systemSvg(sys, c0, c1, cw, sp) {
       }
     });
   });
-  return `<svg class="atab-sys" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">${g}</svg>`;
+  const cur = `<rect class="tcur" x="0" y="${padT - sp * 0.7}" width="${cw * 1.3}" height="${(n - 1) * sp + sp * 1.4}" rx="3" visibility="hidden"/>`;
+  return `<svg class="atab-sys" data-sys="${si}" data-c0="${c0}" data-c1="${c1}" data-cw="${cw}" data-pl="${padL}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">${cur}${g}</svg>`;
 }
 
 /** Tablature complète en HTML, systèmes coupés pour tenir dans `width` px. */
@@ -110,7 +111,7 @@ export function renderAsciiTab(parsed, { width = 700, scale = 1 } = {}) {
   const cw = 8.6 * scale, sp = 13 * scale;
   const maxCols = Math.max(12, Math.floor((width - 30) / cw));
   let html = '';
-  for (const sys of parsed.systems) {
+  parsed.systems.forEach((sys, si) => {
     let cols = Math.max(...sys.rows.map((r) => r.length));
     // tirets vides en queue retirés une fois pour toutes
     while (cols > 1 && sys.rows.every((r) => (r[cols - 1] || '-') === '-' || r[cols - 1] === ' ')) cols--;
@@ -120,32 +121,85 @@ export function renderAsciiTab(parsed, { width = 700, scale = 1 } = {}) {
     while (c0 < cols) {
       let c1 = Math.min(cols, c0 + maxCols);
       if (c1 < cols) { const k = cuts.filter((c) => c > c0 + maxCols * 0.5 && c < c1).pop(); if (k) c1 = k; }
-      html += systemSvg(sys, c0, c1, cw, sp);
+      html += systemSvg(sys, c0, c1, cw, sp, si);
       c0 = c1;
     }
-  }
+  });
   return html || '<p class="note">Aucune tablature reconnue dans ce texte.</p>';
 }
 
 /** Vue « Partition » pour une tablature texte (même interface que ScoreView, sans calage rythmique). */
 export class AsciiTabView {
-  constructor(host, opts) { this.host = host; this.o = opts; this.score = null; this._downs = []; this._off = 0; }
+  constructor(host, opts) { this.host = host; this.o = opts; this.score = null; this._downs = []; this._off = 0; this.cur = -1; }
   get cfg() { return this.o.song.score; }
   async mount(bytes) {
     this.text = new TextDecoder().decode(bytes);
     this.parsed = parseAsciiTab(this.text);
+    this.setSync(this.cfg.tabSync, false);
     this.draw();
     this._ro = new ResizeObserver(() => { const w = this.host.clientWidth; if (Math.abs(w - (this._w || 0)) > 20) this.draw(); });
     this._ro.observe(this.host);
+    this.host.addEventListener('click', (e) => this.onClick(e));
     this.o.onTracks?.([{ i: 0, name: 'Tablature' }], 0);
-    this.o.onStatus?.('Tablature texte : sans rythme, elle ne défile pas avec la musique.');
+  }
+  status() {
+    this.o.onStatus?.(this.ev?.length ? 'Tablature calée sur l’audio : elle suit la musique (touche une note pour y aller).' : 'Tablature texte pas encore calée : « Caler sur l’audio » pour qu’elle suive la musique.');
+  }
+  setSync(ts, redraw = true) {
+    this.ev = (ts?.ev || []).filter((e) => e[2] != null).map(([sys, col, t]) => ({ sys, col, t })).sort((a, b) => a.t - b.t);
+    this.cur = -1;
+    this.status();
+    if (redraw) this.draw();
   }
   draw() {
     this._w = this.host.clientWidth || 700;
     this.host.innerHTML = `<div class="atab">${renderAsciiTab(this.parsed, { width: Math.min(this._w - 24, 1100), scale: this.cfg.scale || 1 })}</div>`;
+    this.svgs = [...this.host.querySelectorAll('.atab-sys')].map((el) => ({ el, sys: +el.dataset.sys, c0: +el.dataset.c0, c1: +el.dataset.c1, cw: +el.dataset.cw, pl: +el.dataset.pl }));
+    if (this.ev?.length) this.svgs.forEach((s) => s.el.classList.add('synced'));
+    const k = this.cur; this.cur = -1; this._svg = null;
+    if (k >= 0) this.show(k, false);
+  }
+  /** Trame d'affichage : met en avant la note jouée. */
+  update(t) {
+    if (!this.ev?.length) return;
+    const ev = this.ev;
+    let lo = 0, hi = ev.length - 1, k = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (ev[m].t <= t + 0.03) { k = m; lo = m + 1; } else hi = m - 1; }
+    if (k !== this.cur) this.show(k, true);
+  }
+  show(k, scroll) {
+    const prev = this.host.querySelectorAll('.tnow');
+    prev.forEach((x) => x.classList.remove('tnow'));
+    if (this._svg) this._svg.el.querySelector('.tcur')?.setAttribute('visibility', 'hidden');
+    this.cur = k;
+    if (k < 0) return;
+    const e = this.ev[k];
+    const sv = this.svgs.find((s) => s.sys === e.sys && e.col >= s.c0 && e.col < s.c1);
+    if (!sv) return;
+    const r = sv.el.querySelector('.tcur');
+    r.setAttribute('x', sv.pl + (e.col - sv.c0) * sv.cw - sv.cw * 0.15);
+    r.setAttribute('visibility', 'visible');
+    sv.el.querySelectorAll(`[data-k="${e.sys}:${e.col}"]`).forEach((x) => x.classList.add('tnow'));
+    if (scroll && sv !== this._svg) {
+      const hb = this.host.getBoundingClientRect(), b = sv.el.getBoundingClientRect();
+      if (b.top < hb.top + 40 || b.bottom > hb.bottom - 40) this.host.scrollBy({ top: b.top - hb.top - hb.height * 0.3, behavior: 'smooth' });
+    }
+    this._svg = sv;
+  }
+  onClick(e) {
+    if (!this.ev?.length) return;
+    const el = e.target.closest('.atab-sys');
+    const sv = el && this.svgs.find((s) => s.el === el);
+    if (!sv) return;
+    const b = el.getBoundingClientRect(), vb = el.viewBox.baseVal;
+    const xs = ((e.clientX - b.left) / b.width) * vb.width;
+    const col = sv.c0 + (xs - sv.pl) / sv.cw;
+    let best = null;
+    for (const ev of this.ev) if (ev.sys === sv.sys && (!best || Math.abs(ev.col - col) < Math.abs(best.col - col))) best = ev;
+    if (best) this.o.engine?.seek?.(Math.max(0, best.t - 0.05));
   }
   setScale(f) { this.cfg.scale = Math.max(0.6, Math.min(2, Math.round(f * 10) / 10)); this.o.save?.(); this.draw(); }
-  setLayout() {} setTrack() {} nudge() {} applySync() {} autoStart() {} update() {} userPlay() {}
+  setLayout() {} setTrack() {} nudge() {} applySync() {} autoStart() {} userPlay() {}
   scoreLyrics() { return null; }
   scoreChords() { return []; }
   destroy() { this._ro?.disconnect(); this.host.innerHTML = ''; }

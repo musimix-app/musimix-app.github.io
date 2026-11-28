@@ -1692,3 +1692,9 @@ html, body { touch-action: pan-x pan-y; }
 .pr .atab { padding: 0; color: #111; }
 .pr .atab-sys .tk { fill: #fff; } .pr .atab-sys .tf { fill: #111; } .pr .atab-sys .tl { stroke: #888; }
 .atab-mode .score-bar .seg, .atab-mode .score-bar .sc-sync, .atab-mode .score-bar .sc-lyr-btn, .atab-mode .score-bar .sc-loff, .atab-mode .score-bar [data-r="sc-track"] { display: none !important; }
+.score-bar .sc-tabsync { display: none; }
+.atab-mode .score-bar .sc-tabsync { display: inline-flex; }
+.atab-sys .tcur { fill: color-mix(in srgb, var(--accent, #e0950b) 28%, transparent); }
+.atab-sys .tnow { fill: var(--accent, #e0950b) !important; }
+.atab-sys.synced { cursor: pointer; }
+.score-host .atab-sys .tk { fill: #fff; } .score-host .atab { color: #111; }

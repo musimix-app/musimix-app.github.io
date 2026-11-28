@@ -150,6 +150,7 @@ export class PlayerView {
               <span class="stepper" title="+ : les paroles s'allument plus tôt"><button data-sc="loff:-0.5" title="−0,5 s">«</button><button data-sc="loff:-0.05">−</button><output data-r="sc-loff">0 s</output><button data-sc="loff:0.05">+</button><button data-sc="loff:0.5" title="+0,5 s">»</button></span>
               <button class="btn small ghost" data-sc="auto:lyr" title="Écoute la voix et cale les paroles dessus">Auto</button>
               <button class="btn small ghost" data-sc="auto:words" title="Chaque mot prend le temps de sa note dans la partition (si elle contient les paroles)">Mot à mot</button></span>
+            <button class="btn small sc-tabsync" data-sc="auto:tab" title="Écoute la guitare et pose chaque note de la tablature sur l’audio">Caler sur l’audio</button>
             <span class="note sc-status" data-r="sc-status"></span>
             <button class="btn small ghost sc-hide" data-sc="bar:toggle" title="Masquer / afficher les réglages de la partition"><span class="when-open">Masquer ▴</span><span class="when-min">Réglages de la partition ▾</span></button>
           </div>
@@ -1275,7 +1276,7 @@ export class PlayerView {
         if (k === 'bar') this.scoreView.nudge({ firstBar: +v });
         if (k === 'off') this.scoreView.nudge({ offset: +v });
         if (k === 'hud') { const on = !this.hudOn(); (this.prefsCache ||= {}).hud = on; this.app.setPref('hud', on); this.applyHud(); this.renderScoreLyrics(true); this.updateScoreBar(); return; }
-        if (k === 'auto') { v === 'lyr' ? this.autoLyrics() : v === 'words' ? this.autoWords() : this.autoScore(); return; }
+        if (k === 'auto') { v === 'tab' ? this.calibrateTab() : v === 'lyr' ? this.autoLyrics() : v === 'words' ? this.autoWords() : this.autoScore(); return; }
         if (k === 'loff') {
           const p = this.song.prefs;
           p.offset = Math.round((p.offset || 0) + +v * 1000);
@@ -1314,6 +1315,54 @@ export class PlayerView {
    * Calage complet sur l'audio : chaque mot posé sur la voix (reconnaissance vocale), chaque accord de la grille
    * posé sur le temps où l'harmonie change, puis rattaché au mot chanté à ce moment. Aperçu avant d'appliquer.
    */
+  /** Tablature texte : écoute la guitare et pose chaque note sur l'audio. */
+  async calibrateTab() {
+    const s = this.song, sc = s.score;
+    if (sc?.fmt !== 'asciitab') return;
+    if (this._autoBusy) { toast('Un calage est déjà en cours, patiente…'); return; }
+    const gtr = s.stems.find((x) => x.kind === 'guitar' && x.sep);
+    const d = dialog(`<div class="dlg cal-dlg">
+      <h2>Caler la tablature sur l’audio</h2>
+      <p>MusiMix écoute la guitare et pose <b>chaque note de la tablature</b> sur le moment où elle est jouée. Ensuite, la tablature défile avec la musique, et toucher une note y fait sauter la lecture.</p>
+      ${gtr ? '' : '<p class="callout">Pas de piste Guitare séparée : le calage écoutera le morceau entier et sera bien moins précis. Pour le meilleur résultat : « Tout préparer » (séparer les pistes) d’abord.</p>'}
+      <p class="note">La tablature doit correspondre à cet enregistrement (même version, mêmes parties). Quelques secondes à une minute selon l’appareil.</p>
+      <div class="cal-prog" hidden><div class="bar"><i></i></div><p class="note" data-r="msg">Démarrage…</p></div>
+      <div class="cal-res" hidden></div>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button><button class="btn primary" data-go>Caler</button></div></div>`, { dismissable: false, cls: 'cal-d' });
+    const el = d.el, go = el.querySelector('[data-go]');
+    go.addEventListener('click', async () => {
+      go.disabled = true; el.querySelector('.cal-prog').hidden = false;
+      const bar = el.querySelector('.bar i'), msg = el.querySelector('[data-r="msg"]');
+      const prog = (p) => { bar.style.width = Math.round(p.progress * 100) + '%'; msg.textContent = p.message; };
+      this._autoBusy = true;
+      try {
+        const [{ parseAsciiTab }, TS, { decodeAt }] = await Promise.all([import('../asciitab.js'), import('../tabsync.js'), import('../wav.js')]);
+        prog({ progress: 0.01, message: gtr ? 'Lecture de la piste Guitare…' : 'Lecture du morceau…' });
+        const src = gtr || s.stems.find((x) => x.kind === 'mix') || s.stems[0];
+        if (!src) throw new Error('pas d’audio dans ce morceau');
+        const buf = await decodeAt(await db.getBlob(src.blobId), TS.TS_SR);
+        const x = new Float32Array(buf.length);
+        for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += ch[i] / buf.numberOfChannels; }
+        const parsed = parseAsciiTab(await (await db.getBlob(sc.blobId)).text());
+        const r = await TS.alignTab(parsed, x, { onProgress: prog });
+        sc.tabSync = { v: 1, ev: r.events, conf: r.conf, src: gtr ? 'guitar' : 'mix', at: Date.now() };
+        await db.putSong(s);
+        this.scoreView?.setSync?.(sc.tabSync);
+        el.querySelector('.cal-prog').hidden = true;
+        const box = el.querySelector('.cal-res'); box.hidden = false;
+        const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+        box.innerHTML = `<p><b>${r.events.length}</b> notes posées, de ${fmt(r.start)} à ${fmt(r.end)}.</p>
+          <p class="note">${r.conf >= 0.6 ? 'Bonne correspondance entre la tab et l’audio.' : r.conf >= 0.45 ? 'Correspondance moyenne : vérifie en écoutant, certains passages peuvent être décalés.' : 'Correspondance faible : la tab ne semble pas suivre cet enregistrement (autre version ?), ou la guitare est mal isolée.'}</p>
+          <p class="note">Lance la lecture : un curseur suit les notes. Touche une note pour y aller.</p>`;
+        go.hidden = true;
+      } catch (err) {
+        console.error(err);
+        msg.textContent = 'Calage impossible : ' + (err.message || err);
+        go.disabled = false;
+      } finally { this._autoBusy = false; }
+    });
+  }
+
   async calibrateAudio() {
     if (this._autoBusy) { toast('Un calage est déjà en cours, patiente…'); return; }
     const s = this.song;
