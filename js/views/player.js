@@ -1317,6 +1317,7 @@ export class PlayerView {
    */
   /** Tablature texte : écoute la guitare et pose chaque note sur l'audio. */
   async calibrateTab() {
+    const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
     const s = this.song, sc = s.score;
     if (sc?.fmt !== 'asciitab') return;
     if (this._autoBusy) { toast('Un calage est déjà en cours, patiente…'); return; }
@@ -1326,11 +1327,18 @@ export class PlayerView {
       <p>MusiMix écoute la guitare et pose <b>chaque note de la tablature</b> sur le moment où elle est jouée. Ensuite, la tablature défile avec la musique, et toucher une note y fait sauter la lecture.</p>
       ${gtr ? '' : '<p class="callout">Pas de piste Guitare séparée : le calage écoutera le morceau entier et sera bien moins précis. Pour le meilleur résultat : « Tout préparer » (séparer les pistes) d’abord.</p>'}
       <p class="note">La tablature doit correspondre à cet enregistrement (même version, mêmes parties). Quelques secondes à une minute selon l’appareil.</p>
+      <label class="field">Début du vrai morceau (facultatif, en secondes)
+        <span class="row" style="display:flex;gap:8px;align-items:center"><input type="number" name="start" min="0" step="0.5" placeholder="automatique" value="${sc.tabStart ?? ''}" style="flex:1"><button type="button" class="btn small ghost" data-here>Position actuelle (${fmtT(this.engine.currentTime)})</button></span>
+        <small class="note">Utile si l’enregistrement commence par autre chose (guitariste qui s’accorde, bruits, parlé) : rien de la tab ne sera posé avant.</small></label>
       <div class="cal-prog" hidden><div class="bar"><i></i></div><p class="note" data-r="msg">Démarrage…</p></div>
       <div class="cal-res" hidden></div>
       <div class="actions"><button class="btn ghost" data-close="">Fermer</button><button class="btn primary" data-go>Caler</button></div></div>`, { dismissable: false, cls: 'cal-d' });
     const el = d.el, go = el.querySelector('[data-go]');
+    const inp = el.querySelector('[name="start"]');
+    el.querySelector('[data-here]').addEventListener('click', () => { inp.value = Math.max(0, Math.round(this.engine.currentTime * 2) / 2); });
     go.addEventListener('click', async () => {
+      const st = inp.value === '' ? null : Math.max(0, +inp.value);
+      sc.tabStart = st;
       go.disabled = true; el.querySelector('.cal-prog').hidden = false;
       const bar = el.querySelector('.bar i'), msg = el.querySelector('[data-r="msg"]');
       const prog = (p) => { bar.style.width = Math.round(p.progress * 100) + '%'; msg.textContent = p.message; };
@@ -1344,7 +1352,7 @@ export class PlayerView {
         const x = new Float32Array(buf.length);
         for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += ch[i] / buf.numberOfChannels; }
         const parsed = parseAsciiTab(await (await db.getBlob(sc.blobId)).text());
-        const r = await TS.alignTab(parsed, x, { onProgress: prog });
+        const r = await TS.alignTab(parsed, x, { onProgress: prog, startAt: st });
         sc.tabSync = { v: 1, ev: r.events, conf: r.conf, src: gtr ? 'guitar' : 'mix', at: Date.now() };
         await db.putSong(s);
         this.scoreView?.setSync?.(sc.tabSync);

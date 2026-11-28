@@ -14,6 +14,7 @@ const N = 4096, HOP = 512;
 const LO = 38, HI = 96, NB = HI - LO + 1; // demi-tons MIDI analysés
 const OPEN = { 6: [64, 59, 55, 50, 45, 40], 7: [64, 59, 55, 50, 45, 40, 35], 5: [43, 38, 33, 28, 23], 4: [43, 38, 33, 28] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const O_ACT = { db: 24 }; // en dessous de (niveau courant − 24 dB) + 6 dB de transition : guitare « muette »
 
 /** Événements (colonnes jouées) de la tab, dans l'ordre. { sys, col, g (colonne globale), pitches, soft } */
 export function tabEvents(parsed) {
@@ -62,14 +63,16 @@ export async function features(x, onProgress = () => {}) {
     // résolution trop faible dans le grave : un bin peut couvrir 2 demi-tons
     map.push([k, r - LO, 1 - d]);
   }
-  const P = new Float32Array(T * NB), on = new Float32Array(T);
+  const P = new Float32Array(T * NB), on = new Float32Array(T), en = new Float32Array(T);
   const prev = new Float32Array(NB), tmp = new Float32Array(NB);
   for (let t = 0; t < T; t++) {
     const o = t * HOP;
     for (let i = 0; i < N; i++) inp[i] = (x[o + i] || 0) * win[i];
     fft.realTransform(out, inp);
     const row = P.subarray(t * NB, (t + 1) * NB);
-    for (const [k, b, w] of map) { if (b < 0 || b >= NB) continue; const m = Math.hypot(out[2 * k], out[2 * k + 1]); row[b] = Math.max(row[b], m * w); }
+    let ee = 0;
+    for (const [k, b, w] of map) { if (b < 0 || b >= NB) continue; const m = Math.hypot(out[2 * k], out[2 * k + 1]); ee += m * m; row[b] = Math.max(row[b], m * w); }
+    en[t] = ee;
     let fl = 0;
     for (let b = 0; b < NB; b++) tmp[b] = Math.log1p(row[b]);
     // blanchiment : on retire le « plancher » local (bruit, attaque large bande) → seuls les pics de hauteur restent
@@ -92,7 +95,13 @@ export async function features(x, onProgress = () => {}) {
   }
   let mx = 1e-9; for (let t = 0; t < T; t++) mx = Math.max(mx, onN[t]);
   for (let t = 0; t < T; t++) onN[t] /= mx;
-  return { P, on: onN, T, NB, hop: HOP / TS_SR };
+  // activité de la guitare : 0 dans les silences (intro sans guitare, fuite d'autres instruments), 1 quand elle joue
+  const lg = Array.from(en, (v) => Math.log10(v + 1e-9)).sort((a, b) => a - b);
+  const ref = lg[Math.floor(lg.length * 0.8)];
+  const act = new Float32Array(T);
+  for (let t = 0; t < T; t++) { const d = ref - Math.log10(en[t] + 1e-9); act[t] = Math.max(0, Math.min(1, (O_ACT.db - d * 10) / 6)); }
+  for (let t = 0; t < T; t++) onN[t] *= act[t];
+  return { P, on: onN, act, T, NB, hop: HOP / TS_SR };
 }
 
 /** Gabarit (demi-tons) d'un ensemble de hauteurs, avec harmoniques. */
@@ -138,8 +147,8 @@ export function columnTemplates(tab) {
  * Cale la tab sur l'audio. Renvoie { times: [t par événement], conf (0..1), start, end }.
  * x : Float32Array mono à TS_SR.
  */
-export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04 };
-export async function alignTab(parsed, x, { onProgress = () => {} } = {}) {
+export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, hpen: 0, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04 };
+export async function alignTab(parsed, x, { onProgress = () => {}, startAt = null } = {}) {
   const O = TS_OPT;
   const tab = tabEvents(parsed);
   if (tab.ev.length < 4) throw new Error('Trop peu de notes dans la tablature');
@@ -164,7 +173,7 @@ export async function alignTab(parsed, x, { onProgress = () => {} } = {}) {
   const cost = (i, t) => {
     const g = keep[i], v = tpl[g];
     let c = 0.6;
-    if (v) { let d = 0; const o = t * NB; for (let b = 0; b < NB; b++) d += v[b] * Pn[o + b]; c = 1 - d; }
+    if (v) { let d = 0; const o = t * NB; for (let b = 0; b < NB; b++) d += v[b] * Pn[o + b]; c = 1 - d * F.act[t]; }
     if (isEv[g] === 2) c -= O.onE * on[t]; else if (isEv[g] === 1) c -= O.onS * on[t];
     else c += O.onN * on[t];
     return c;
@@ -176,12 +185,14 @@ export async function alignTab(parsed, x, { onProgress = () => {} } = {}) {
   const cst = (i, t) => cost(i, t) - mu * O.mu;
   const dir = new Uint8Array(S * T); // 0 diag, 1 haut (colonne suivante, même trame), 2 gauche (trame suivante)
   let prevRow = new Float32Array(T), row = new Float32Array(T);
-  for (let t = 0; t < T; t++) { prevRow[t] = Math.min(0, cst(0, t)); dir[t] = 3; } // début libre
+  // début libre (ou imposé : la tab ne commence pas avant « startAt − 1 s », ex. guitariste qui s'accorde au début)
+  const t0 = startAt != null ? Math.max(0, Math.round((startAt - 1) / F.hop)) : 0;
+  for (let t = 0; t < T; t++) { prevRow[t] = t < t0 ? 1e6 : Math.min(0, cst(0, t)); dir[t] = 3; }
   for (let i = 1; i < S; i++) {
     row[0] = prevRow[0] + cst(i, 0); dir[i * T] = 1;
     for (let t = 1; t < T; t++) {
       const c = cst(i, t);
-      const a = prevRow[t - 1] + c, b = prevRow[t] + c + O.up, l = row[t - 1] + c;
+      const a = prevRow[t - 1] + c, b = prevRow[t] + c + O.up, l = row[t - 1] + c + O.hpen;
       if (a <= b && a <= l) { row[t] = a; dir[i * T + t] = 0; } else if (b <= l) { row[t] = b; dir[i * T + t] = 1; } else { row[t] = l; dir[i * T + t] = 2; }
     }
     [prevRow, row] = [row, prevRow];
