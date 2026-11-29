@@ -18,7 +18,7 @@ function pickLyrics(results, duration) {
   return best || null;
 }
 
-export async function prepareSong(songId, { separate = true, quality = 'best', lyrics = true, chords = true, calibrate = true, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
+export async function prepareSong(songId, { separate = true, quality = 'best', lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
   const report = { separated: false, lyrics: null, chords: 0, bpm: null, key: null };
   let song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
@@ -123,6 +123,22 @@ export async function prepareSong(songId, { separate = true, quality = 'best', l
       if (fresh.prefs) fresh.prefs.offset = 0;
       report.cal = { ...r.report, changes: r.changes.length };
     } catch (e) { console.warn('[calage]', e); report.calError = e.message; }
+  }
+  // ── 6. tablature texte jointe : chaque note calée sur la guitare (ou le morceau entier)
+  if (tabsync && fresh.score?.fmt === 'asciitab') {
+    try {
+      const [{ parseAsciiTab }, TS, { decodeAt }] = await Promise.all([import('./asciitab.js'), import('./tabsync.js'), import('./wav.js')]);
+      const gtr = fresh.stems.find((x) => x.kind === 'guitar' && x.sep);
+      const src = gtr || fresh.stems.find((x) => x.kind === 'mix') || fresh.stems[0];
+      onProgress({ progress: 0.98, message: 'Calage de la tablature…' });
+      const buf = await decodeAt(await db.getBlob(src.blobId), TS.TS_SR);
+      const x = new Float32Array(buf.length);
+      for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += ch[i] / buf.numberOfChannels; }
+      const parsed = parseAsciiTab(await (await db.getBlob(fresh.score.blobId)).text());
+      const r = await TS.alignTab(parsed, x, { onProgress: (p) => onProgress({ progress: 0.98 + 0.02 * (p.progress || 0), message: 'Tablature : ' + (p.message || '') }), startAt: fresh.score.tabStart ?? null });
+      fresh.score.tabSync = { v: 1, ev: r.events, conf: r.conf, src: gtr ? 'guitar' : 'mix', at: Date.now() };
+      report.tab = { notes: r.events.length, conf: r.conf };
+    } catch (e) { console.warn('[tablature]', e); report.tabError = e.message; }
   }
   fresh.doc.meta = { ...(fresh.doc.meta || {}), title: fresh.title, artist: fresh.artist, key: fresh.key, capo: fresh.capo, bpm: fresh.bpm };
   fresh.prepared = { at: Date.now(), by: 'navigateur', ...report };

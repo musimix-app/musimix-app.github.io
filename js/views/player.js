@@ -2614,7 +2614,7 @@ export class PlayerView {
           '-',
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
           { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(this.song); download(blob, name); } },
-          { icon: 'mix', label: 'Tout préparer (pistes, paroles, accords)', action: () => this.app.separateDialog(this.song) },
+          { icon: 'mix', label: 'Tout préparer (pistes, paroles, accords, tab)', action: () => this.app.separateDialog(this.song) },
           { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
           { icon: 'upload', label: this.song.shared ? 'Ne plus partager' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },

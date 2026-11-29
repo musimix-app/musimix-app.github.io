@@ -237,6 +237,7 @@ export async function duplicateSong(song, title) {
     if (b) { const nid = await db.putBlob(b); ids.set(st.blobId, nid); st.blobId = nid; }
   }
   if (copy.midi?.blobId) { const b = await db.getBlob(copy.midi.blobId); if (b) copy.midi.blobId = await db.putBlob(b); }
+  if (copy.score?.blobId) { const b = await db.getBlob(copy.score.blobId); if (b) copy.score.blobId = await db.putBlob(b); }
   copy.createdAt = Date.now();
   copy.doc.meta = { ...(copy.doc.meta || {}), title: copy.title };
   await db.putSong(copy);

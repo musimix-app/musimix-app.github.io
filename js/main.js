@@ -16,6 +16,8 @@ import { HomeView } from './views/home.js';
 import { PlayerView } from './views/player.js';
 import { EditorView } from './views/editor.js';
 import { printDialog } from './print.js';
+import { isAsciiTab } from './asciitab.js';
+import { SCORE_EXT } from './score.js';
 import { zoomDialog } from './zoom.js';
 
 class App extends EventTarget {
@@ -329,6 +331,9 @@ class App extends EventTarget {
       <label class="field">Fichier .lrc (facultatif) <span class="hint">s’il est calé sur ta version : il remplace la recherche sur LRCLIB ; tes paroles et tes accords sont gardés</span>
         <textarea name="lrc" rows="2" placeholder="[00:12.34] première ligne…">${esc(pre.lrc || '')}</textarea></label>
       <div class="file-line"><button type="button" class="btn small ghost" data-pick="lrc">${icon('upload')} Ouvrir un .lrc</button><span class="note" data-r="lrc-f">${esc(pre.lrcName || '')}</span></div>
+      <label class="field">Partition ou tablature (facultatif) <span class="hint">Guitar Pro, MusicXML ou tab texte copiée d’un site : affichée dans la vue Partition. Une tab texte est en plus calée note par note sur l’audio.${song.score ? ` Actuelle : <b>${esc(song.score.name || 'partition')}</b>, gardée si tu laisses vide.` : ''}</span>
+        <textarea name="tab" rows="4" wrap="off" placeholder="e|-----3---|&#10;B|---3-----|&#10;… ou ouvre un fichier" style="font-family:ui-monospace,monospace;font-size:12px"></textarea></label>
+      <div class="file-line"><button type="button" class="btn small ghost" data-pick="score">${icon('upload')} Ouvrir une partition ou une tab</button><span class="note" data-r="score-f"></span></div>
       <div class="opt-row"><span>Séparer les pistes<br><small class="note">voix, batterie, basse, guitare, piano, autres${already ? ' · déjà fait : refaire ?' : ''}</small></span><label class="switch"><input type="checkbox" name="separate" ${already ? '' : 'checked'}><i></i></label></div>
       ${already ? `<div class="opt-row" data-r="keeprow"><span>Garder la version actuelle<br><small class="note">la nouvelle séparation va dans une copie du morceau : tu compares les deux</small></span><label class="switch"><input type="checkbox" name="keep" checked><i></i></label></div>` : ''}
       <div class="opt-row" data-r="qrow"><span>Qualité</span><span class="seg"><button type="button" data-q="fast">Rapide</button><button type="button" data-q="best">Max</button><button type="button" data-q="expert">Expert</button></span></div>
@@ -356,6 +361,7 @@ class App extends EventTarget {
         box.innerHTML = `${QUALITIES[quality].label}.${time} ${m.webgpu ? 'Carte graphique : <b>oui</b>' : 'Carte graphique : <b>non</b> (calcul sur le processeur, plus lent)'}. ${m.cached ? 'Modèle <b>déjà téléchargé</b>.' : `Premier usage : téléchargement du modèle, <b>${m.mb} Mo</b>, une seule fois.`}`;
       } catch (e) { box.textContent = 'Moteur de séparation indisponible : ' + e.message; }
     };
+    let scoreFile = null;
     f.separate.addEventListener('change', info);
     el.addEventListener('click', async (e) => {
       const q = e.target.closest('[data-q]');
@@ -363,6 +369,19 @@ class App extends EventTarget {
       const pk = e.target.closest('[data-pick]');
       if (pk) {
         const which = pk.dataset.pick;
+        if (which === 'score') {
+          pickFiles({ accept: '.gp,.gpx,.gp3,.gp4,.gp5,.musicxml,.mxl,.xml,.txt,text/plain', multiple: false }).then(async ([file]) => {
+            if (!file) return;
+            const label = el.querySelector('[data-r="score-f"]');
+            if (/\.txt$/i.test(file.name) || /^text\//.test(file.type)) {
+              const t = await file.text();
+              if (!isAsciiTab(t)) { toast('Ce fichier texte ne contient pas de tablature reconnue (lignes e|--- B|--- …)', 6000); return; }
+              f.tab.value = t; scoreFile = null;
+            } else { scoreFile = file; f.tab.value = ''; }
+            label.textContent = file.name;
+          });
+          return;
+        }
         pickFiles({ accept: which === 'lrc' ? '.lrc,.txt' : '.txt,.cho,.chopro,.chordpro,.crd,.pro,.html,.htm', multiple: false }).then(async ([file]) => {
           if (!file) return;
           let t = await file.text();
@@ -378,8 +397,28 @@ class App extends EventTarget {
         // un LRC collé par erreur dans « Ta grille » est reconnu
         if (!lrc.trim() && looksLikeLRC(sheet)) { lrc = sheet; sheet = ''; }
         const opts = { quality, separate: f.separate.checked, lyrics: f.lyrics.checked || !!lrc.trim(), chords: f.chords.checked, calibrate: f.calibrate.checked, restart: !!f.restart?.checked, sheet, lrc, title: f.title.value.trim(), artist: f.artist.value.trim() };
-        if (!opts.separate && !opts.lyrics && !opts.chords && !opts.calibrate) { toast('Coche au moins une étape'); return; }
+        // partition / tablature jointe : enregistrée dans le morceau avant la préparation
+        const tabTxt = f.tab.value;
+        let newScore = null;
+        if (scoreFile) newScore = { blob: scoreFile, name: scoreFile.name };
+        else if (tabTxt.trim()) {
+          if (!isAsciiTab(tabTxt)) { toast('Je ne reconnais pas de tablature (lignes e|--- B|--- …) dans ce texte'); return; }
+          newScore = { blob: new Blob([tabTxt], { type: 'text/plain' }), name: 'tablature.txt', fmt: 'asciitab' };
+        }
+        if (!opts.separate && !opts.lyrics && !opts.chords && !opts.calibrate && !newScore) { toast('Coche au moins une étape'); return; }
         d.close();
+        if (newScore) {
+          if (!newScore.fmt && !SCORE_EXT.test(newScore.name)) toast('Ce n’est peut-être pas une partition : essai quand même…');
+          const blobId = await db.putBlob(newScore.blob);
+          song.score = { blobId, name: newScore.name, mime: newScore.blob.type || 'application/octet-stream', track: 0, layout: 'both', sync: { firstBar: 0, offset: 0, auto: true }, ...(newScore.fmt ? { fmt: newScore.fmt } : {}) };
+          await db.putSong(song);
+          toast(`Partition ajoutée : ${newScore.name}`);
+        }
+        // une tab texte (nouvelle ou pas encore calée) est calée sur l'audio à la fin
+        opts.tabsync = song.score?.fmt === 'asciitab' && (!!newScore || !song.score.tabSync);
+        if (!opts.separate && !opts.lyrics && !opts.chords && !opts.calibrate) {
+          if (!opts.tabsync) return;
+        }
         if (opts.separate && f.keep?.checked) {
           // comparaison : la nouvelle séparation se fait sur une copie, l'actuelle reste intacte
           const { duplicateSong } = await import('./songs.js');
@@ -415,6 +454,7 @@ class App extends EventTarget {
       if (report.separated) bits.push('pistes séparées');
       if (opts.lyrics) bits.push(report.lyrics ? (report.lyrics.source === 'fichier' ? 'paroles calées sur ton .lrc' : 'paroles synchronisées') : 'paroles introuvables sur LRCLIB');
       if (opts.chords) bits.push(report.keptChords ? `tempo ${report.bpm}` : `${report.chords} accords · ${report.key} · ${report.bpm} BPM`);
+      if (report.tab) bits.push(`tablature calée (${report.tab.notes} notes)`);
       if (report.cal) bits.push(`calé mot à mot (${report.cal.words} mots${report.cal.changes ? `, ${report.cal.changes} accords replacés` : ''})`);
       toast(`Prêt : ${job.title} — ${bits.join(', ')}`, 7000);
       if (this.view instanceof LibraryView) this.route();
