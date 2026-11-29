@@ -1718,9 +1718,15 @@ html, body { touch-action: pan-x pan-y; }
 .home-hero h1 span { color: var(--pink); }
 .home-hero p { margin: 10px 0 0; font-size: clamp(17px, 2.2vw, 20px); color: var(--ink-2); }
 /* les trois curseurs du logo, en grand et en filigrane */
-.home-bars { position: absolute; right: 4px; top: -6px; display: flex; gap: clamp(14px, 2.4vw, 24px); height: clamp(84px, 13vw, 124px); pointer-events: none; }
-.home-bars i { position: relative; width: 4px; border-radius: 4px; background: var(--line-2); }
-.home-bars i::after { content: ''; position: absolute; left: 50%; width: clamp(20px, 3vw, 28px); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); border: 3px solid var(--bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+.home-bars {
+  /* tailles par écran : bouton (--k), écart entre les rails (--g), hauteur (--h), course de l'animation (--a) */
+  --k: 28px; --g: 32px; --h: 128px; --a: 16px; --t: 4px; --b: 3px;
+  position: absolute; right: 16px; top: -6px; display: flex; gap: var(--g); height: var(--h); pointer-events: none;
+}
+@media (max-width: 1024px) { .home-bars { --k: 22px; --g: 26px; --h: 104px; --a: 12px; --b: 3px; right: 14px; top: -2px; } }
+@media (max-width: 480px) { .home-bars { --k: 16px; --g: 20px; --h: 74px; --a: 9px; --t: 3px; --b: 2px; right: 14px; top: 4px; } }
+.home-bars i { position: relative; width: var(--t); border-radius: 4px; background: var(--line-2); }
+.home-bars i::after { content: ''; position: absolute; left: 50%; width: var(--k); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); border: var(--b) solid var(--bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
 .home-bars i:nth-child(1)::after { top: 64%; background: var(--pink); }
 .home-bars i:nth-child(2)::after { top: 38%; background: var(--amber); }
 .home-bars i:nth-child(3)::after { top: 56%; background: var(--cyan); }
@@ -1729,7 +1735,7 @@ html, body { touch-action: pan-x pan-y; }
   .home-bars i:nth-child(2)::after { animation-delay: -1.7s; }
   .home-bars i:nth-child(3)::after { animation-delay: -3.1s; }
 }
-@keyframes hb-float { to { transform: translate(-50%, calc(-50% - 14px)); } }
+@keyframes hb-float { to { transform: translate(-50%, calc(-50% - var(--a))); } }
 
 /* reprendre */
 .home-resume { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin: 0 0 14px; }
@@ -1795,7 +1801,6 @@ html, body { touch-action: pan-x pan-y; }
 @media (max-width: 480px) {
   .home { padding: 4px 14px 40px; }
   .home-hero { margin: 14px 0 20px; }
-  .home-bars { height: 70px; gap: 12px; top: 2px; }
   .home-tile { min-height: 132px; padding: 14px; gap: 10px; border-radius: 18px; }
   .home-tile.big { min-height: 140px; }
   .home-tile.big .ht-txt b, .ht-txt b { font-size: 21px; }
