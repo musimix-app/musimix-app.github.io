@@ -1714,7 +1714,7 @@ html, body { touch-action: pan-x pan-y; }
 /* ───────────────────────────────────────────── accueil ── */
 .home { width: 100%; max-width: 980px; margin: 0 auto; padding: 8px 20px calc(60px + env(safe-area-inset-bottom)); }
 .home-hero { position: relative; margin: 26px 0 26px; }
-.home-hero h1 { margin: 0; font: 500 clamp(44px, 8vw, 72px)/1 var(--font-display); letter-spacing: -.025em; font-variation-settings: 'opsz' 144, 'SOFT' 30; }
+.home-hero h1 { margin: 0; font: 500 clamp(44px, 8vw, 72px)/1.1 var(--font-display); letter-spacing: -.01em; font-variation-settings: 'opsz' 72, 'SOFT' 50; }
 .home-hero h1 span { color: var(--pink); }
 .home-hero p { margin: 10px 0 0; font-size: clamp(17px, 2.2vw, 20px); color: var(--ink-2); }
 /* les trois curseurs du logo, en grand et en filigrane */
