@@ -81,7 +81,7 @@ class App extends EventTarget {
   mount(el) { this.root.innerHTML = ''; this.root.appendChild(el); window.scrollTo(0, 0); }
 
   async route() {
-    const h = location.hash.replace(/^#\/?/, '');
+    const h = location.hash.replace(/^#\/?/, '').split('?')[0];
     const [name, id, extra] = h.split('/');
     if (this.view instanceof EditorView && this.view.dirty) {
       if (!(await this.view.leave())) { history.replaceState(null, '', this._lastHash); return; }
@@ -102,6 +102,7 @@ class App extends EventTarget {
       this.view = new PlayerView(this);
       document.title = `${song.title} · MusiMix`;
       await this.view.open(song, ctx);
+      if (params.get('prep')) { history.replaceState(history.state, '', location.hash.replace(/[?&]prep=1/, '')); this.view.prepDialog(); }
     } else if (name === 'edit' && id) {
       const song = await db.getSong(id);
       if (!song) { this.go('#/biblio'); return; }

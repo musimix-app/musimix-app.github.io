@@ -2,7 +2,7 @@
 
 import { db, uid } from '../db.js';
 import { esc, icon, fmtTime, openMenu, toast, confirmBox, dialog } from '../ui.js';
-import { exportPack, download } from '../songs.js';
+import { exportPack, download, prepStatus } from '../songs.js';
 import { songKey } from '../render.js';
 import { scanLibraryLevels } from '../levels.js';
 import { keyName } from '../theory.js';
@@ -18,15 +18,9 @@ export class LibraryView {
     el.innerHTML = `
       <header class="topbar">
         <a class="icon-btn lib-home" href="#/" aria-label="Accueil" title="Accueil">${icon('back')}</a>
-        <a class="brand" href="#/" aria-label="MusiMix, accueil"><img src="assets/icons/icon-192.png" alt=""><b>MusiMix</b></a>
         <div class="spacer"></div>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
         <button class="studio-pill" data-act="studio"><i></i><span>Studio</span></button>
-        <button class="icon-btn" data-act="compo" aria-label="Composer" title="Composer (grille d’accords avec suggestions)">${icon('sparkle')}</button>
-        <button class="icon-btn" data-act="setlists" aria-label="Setlists" title="Setlists">${icon('list')}</button>
-        <a class="icon-btn" href="piano.html" aria-label="Piano : parcours, bibliothèque, formation musicale" title="Piano : parcours, bibliothèque, formation musicale">${icon('piano')}</a>
-        <button class="icon-btn" data-act="tuner" aria-label="Accordeur" title="Accordeur">${icon('tuner')}</button>
-        <button class="icon-btn" data-act="settings" aria-label="Réglages" title="Réglages">${icon('settings')}</button>
       </header>
       <main class="library">
         <div class="lib-head">
@@ -124,9 +118,10 @@ export class LibraryView {
       const synced = s.doc?.lines?.some((l) => l.s != null && l.words?.length && !l.words[0].est) || s.doc?.lines?.some((l) => l.s != null);
       const chords = s.doc?.lines?.some((l) => l.chords?.length) || s.detectedChords?.length;
       const stems = s.stems.length > 1;
+      const todo = !prepStatus(s).ready;
       const k = songKey(s);
       return `<li class="song-row" data-id="${s.id}" tabindex="0" aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
-        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : ''}</b><span>${esc(s.artist || '—')}</span></div>
+        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : ''}${todo ? ` <button class="todo-tag" data-prep="${s.id}" title="Ouvrir la préparation">à préparer</button>` : ''}</b><span>${esc(s.artist || '—')}</span></div>
         <div class="meta">
           <span class="knobs" title="${[synced && 'Paroles synchronisées', chords && 'Accords', stems && 'Pistes séparées'].filter(Boolean).join(' · ') || 'Audio seul'}"><i class="knob voice ${synced ? 'on' : ''}"></i><i class="knob harmony ${chords ? 'on' : ''}"></i><i class="knob rhythm ${stems ? 'on' : ''}"></i></span>
           <span class="bpm">${s.bpm ? Math.round(s.bpm) + ' bpm' : ''}</span>
@@ -153,6 +148,8 @@ export class LibraryView {
   }
 
   onClick(e) {
+    const pb = e.target.closest('[data-prep]');
+    if (pb) { e.stopPropagation(); this.app.go(`#/play/${pb.dataset.prep}?prep=1`); return; }
     const sortB = e.target.closest('[data-sort]');
     if (sortB) { this.sort = sortB.dataset.sort; this.app.setPref('librarySort', this.sort); this.render(); return; }
     const act = e.target.closest('[data-act]');
@@ -178,15 +175,16 @@ export class LibraryView {
 
   songMenu(anchor, id) {
     const s = this.songs.find((x) => x.id === id);
+    const st = prepStatus(s);
     openMenu(anchor, [
-      { icon: 'play', label: 'Ouvrir', action: () => this.app.go(`#/play/${id}`) },
-      { icon: 'edit', label: 'Paroles et accords', action: () => this.app.go(`#/edit/${id}`) },
-      { icon: 'pdf', label: 'Exporter en PDF', action: () => this.app.printSong(s) },
-      { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(s); download(blob, name); } },
-      { icon: 'mix', label: 'Tout préparer (pistes, paroles, accords, tab)', action: () => this.app.separateDialog(s) },
+      { head: 'Préparer', note: st.ready ? 'morceau prêt' : 'à faire une fois' },
+      { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.app.go(`#/play/${id}?prep=1`) },
+      { head: 'Finaliser et partager' },
+      { icon: 'pdf', label: 'PDF / Imprimer', action: () => this.app.printSong(s) },
       { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(s) },
       { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(s) },
       { icon: 'upload', label: s.shared ? 'Ne plus partager' : 'Partager par lien', action: () => this.app.toggleShare(s) },
+      { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(s); download(blob, name); } },
       '-',
       { icon: 'trash', label: 'Supprimer', danger: true, action: async () => {
         if (!(await confirmBox('Supprimer ce morceau ?', `« ${s.title} » et ses pistes seront effacés${this.app.sync.enabled ? ' de tous tes appareils (synchro Google Drive)' : ' de cet appareil'}.`, { ok: 'Supprimer', danger: true }))) return;

@@ -438,3 +438,19 @@ function monophony(notes) {
   for (let i = 1; i < notes.length; i++) if (notes[i].t < notes[i - 1].t + notes[i - 1].d - 0.05) overl++;
   return 1 - overl / Math.max(1, notes.length);
 }
+
+/** Où en est la préparation d'un morceau (pour l'écran Préparation et la bibliothèque). */
+export function prepStatus(s) {
+  const lines = s.doc?.lines || [];
+  const lyric = lines.filter((l) => l.type === 'lyric' && l.text?.trim());
+  const synced = lines.some((l) => l.s != null);
+  const words = lines.some((l) => l.s != null && l.words?.length && !l.words[0].est);
+  const chords = lines.reduce((n, l) => n + (l.chords?.length || 0), 0);
+  const stems = (s.stems || []).some((x) => x.sep) || (s.stems || []).filter((x) => x.kind !== 'mix').length > 1;
+  const score = !!s.score;
+  const tab = s.score?.fmt === 'asciitab';
+  return {
+    stems, lyrics: lyric.length, synced, words, chords, bpm: s.bpm || null, score, tab, tabSynced: tab && !!s.score?.tabSync,
+    ready: stems && (synced || !lyric.length) && (chords > 0 || !!s.detectedChords?.length),
+  };
+}

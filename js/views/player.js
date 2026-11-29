@@ -7,7 +7,7 @@ import { chordTimeline, sectionsOf, tokenize, repairChordLines } from '../sheet.
 import { diagramSVG, voicings, chordFormula, loadChordDb, setSongShapes } from '../diagrams.js';
 import { LyricsEditing } from './chord-edit.js';
 import { ensureLevels, isEmptyStem } from '../levels.js';
-import { STEM_KINDS, sortStems, exportPack, download } from '../songs.js';
+import { prepStatus, STEM_KINDS, sortStems, exportPack, download } from '../songs.js';
 import { lowerBound } from '../engine.js';
 import { keyName } from '../theory.js';
 import { suggestCapo } from '../capo.js';
@@ -130,8 +130,6 @@ export class PlayerView {
             <button data-mode="score" title="Partition / tablature (Guitar Pro, MusicXML)"${this.song.score ? '' : ' hidden'}>Partition</button>
           </div>
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
-          <button class="icon-btn hide-s" data-act="tuner" aria-label="Accordeur" title="Accordeur (T)">${icon('tuner')}</button>
-          <button class="icon-btn hide-s" data-act="fullstage" aria-label="Scène plein écran" title="Scène plein écran (P)">${icon('stage')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
           <button class="icon-btn" data-act="menu" aria-label="Plus d’actions">${icon('more')}</button>
         </div>
@@ -217,13 +215,18 @@ export class PlayerView {
           <span class="time end" data-r="dur">0:00</span>
         </div>
         <div class="t-right">
-          <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}</button>
-          <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}</button>
-          <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse">1×</button>
-          <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}</button>
-          <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
-          <button class="icon-btn only-m" data-act="sheet-mix" aria-label="Mixage">${icon('mix')}</button>
-          <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button>
+          <div class="t-quick">
+            <button class="icon-btn q-only" data-act="key" aria-label="Transposer" title="Transposer">${icon('sync')}<small class="ql" data-r="q-key">Transposer</small></button>
+            <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse"><b class="rv">1×</b><small class="ql">Vitesse</small></button>
+            <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
+            <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}<small class="ql">Enregistrer</small></button>
+            <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}<small class="ql">Boucle</small></button>
+          </div>
+          <div class="t-views">
+            <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
+            <button class="icon-btn only-m" data-act="sheet-mix" aria-label="Mixage">${icon('mix')}</button>
+            <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button>
+          </div>
         </div>
       </footer>
       <div class="scrim"></div>
@@ -271,6 +274,9 @@ export class PlayerView {
     if (p.transpose) extra += ` <small>${p.transpose > 0 ? '+' : ''}${p.transpose}</small>`;
     if (p.capo) extra += ` <small>capo ${p.capo}</small>`;
     chip.innerHTML = `${esc(label)}${extra}`;
+    const qk = this.el.querySelector('[data-r="q-key"]');
+    if (qk) qk.textContent = `Ton : ${label}${p.transpose ? ` (${p.transpose > 0 ? '+' : ''}${p.transpose})` : ''}`;
+    this.el.querySelector('.q-only[data-act="key"]')?.classList.toggle('changed', !!p.transpose);
   }
 
   renderLyrics() {
@@ -652,32 +658,32 @@ export class PlayerView {
   renderOptions() {
     const p = this.song.prefs;
     const audioOk = true;
+    const hd = (t) => `<h4 class="opt-h">${t}</h4>`;
     const html = `
       <h3><span>Réglages du morceau</span></h3>
+      ${hd('Instrument')}
       <div class="opt-row opt-inst"><span>Instrument<br><small class="note">retenu pour ce morceau</small></span><span class="seg">${INSTS.map((i) => `<button data-inst="${i}">${INST_NAMES[i]}</button>`).join('')}</span></div>
-      <div class="opt-row"><span>Son<br><small class="note">pour « Écouter »</small></span><span class="row-r"><select data-act="chord-sound" class="sel-sm" aria-label="Son">${this.soundOptions()}</select> <button class="icon-btn" data-act="hear-sound" aria-label="Écouter ce son" title="Écouter">${icon('play')}</button></span></div>
-      <div class="opt-row"><span>Transposer</span><span class="stepper"><button data-act="tr-">−</button><output data-r="tr">${fmtSemi(p.transpose)}</output><button data-act="tr+">+</button></span></div>
-      <div class="opt-row"><span>Transposer aussi l’audio</span><label class="switch"><input type="checkbox" data-act="audio-pitch" ${p.audioPitch ? 'checked' : ''} ${audioOk ? '' : 'disabled'}><i></i></label></div>
+      <div class="opt-row"><span>Son<br><small class="note">pour « Écouter » un accord</small></span><span class="row-r"><select data-act="chord-sound" class="sel-sm" aria-label="Son">${this.soundOptions()}</select> <button class="icon-btn" data-act="hear-sound" aria-label="Écouter ce son" title="Écouter">${icon('play')}</button></span></div>
       <div class="opt-row"><span>Capo</span><span class="stepper"><button data-act="capo-">−</button><output data-r="capo">${p.capo ? p.capo : 'aucun'}</output><button data-act="capo+">+</button></span></div>
       <div class="capo-sug" data-r="capo-sug" hidden></div>
-      <div class="opt-row"><span>Vitesse</span><span class="stepper"><button data-act="rate-">−</button><output data-r="rate">${Math.round(p.rate * 100)} %</output><button data-act="rate+">+</button></span></div>
+      ${hd('Travail')}
       <div class="opt-row"><span>Boucle progressive<br><small class="note">à chaque tour de boucle, la vitesse monte de ${Math.round((p.progStep ?? 0.05) * 100)} % jusqu’à 100 %</small></span><label class="switch"><input type="checkbox" data-act="prog" ${p.progressive ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row prog-opts"${p.progressive ? '' : ' hidden'}><span>Départ</span><span class="stepper"><button data-act="prog-">−</button><output data-r="prog">${Math.round((p.progStart ?? 0.7) * 100)} %</output><button data-act="prog+">+</button></span></div>
-      <div class="opt-row"><span>Départ différé<br><small class="note">le temps de lancer REC sur la Zoom (tous les morceaux)</small></span><select data-act="start-delay" class="sel-sm">${[0, 3, 5, 10, 15, 20].map((v) => `<option value="${v}" ${+(this.prefsCache?.startDelay || 0) === v ? 'selected' : ''}>${v ? `${v} s` : 'Non'}</option>`).join('')}</select></div>
-      <div class="opt-row"><span>Accord en cours en Partition et Scène</span><label class="switch"><input type="checkbox" data-act="hud-switch" ${this.hudOn() ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Décompte avant lecture</span><label class="switch"><input type="checkbox" data-act="countin" ${p.countIn ? 'checked' : ''}><i></i></label></div>
-      <div class="opt-row"><span>Métronome</span><label class="switch"><input type="checkbox" data-act="metro-switch"><i></i></label></div>
+      <div class="opt-row"><span>Départ différé<br><small class="note">le temps de lancer REC sur la Zoom (tous les morceaux)</small></span><select data-act="start-delay" class="sel-sm">${[0, 3, 5, 10, 15, 20].map((v) => `<option value="${v}" ${+(this.prefsCache?.startDelay || 0) === v ? 'selected' : ''}>${v ? `${v} s` : 'Non'}</option>`).join('')}</select></div>
+      ${hd('Affichage')}
+      <div class="opt-row"><span>Afficher les accords</span><label class="switch"><input type="checkbox" data-act="show-chords" ${this.showChords ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Afficher les mesures<br><small class="note">petits traits au début de chaque mesure</small></span><label class="switch"><input type="checkbox" data-act="show-bars" ${this.showBars ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Accord en cours en Partition et Scène</span><label class="switch"><input type="checkbox" data-act="hud-switch" ${this.hudOn() ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"${this.song.score ? '' : ' hidden'}><span>Accords de la partition<br><small class="note">leur moment suit la tablature calée</small></span><label class="switch"><input type="checkbox" data-act="sc-chords" ${this.song.score?.useChords !== false ? 'checked' : ''}><i></i></label></div>
+      ${hd('Matériel')}
       <div class="opt-row"><span>Clavier MIDI<br><small class="note" data-r="midi-st"></small></span><label class="switch"><input type="checkbox" data-act="midi" ${this.midiOn ? 'checked' : ''}><i></i></label></div>
-      <div class="opt-row"><span>Zoom R20 en USB<br><small class="note" data-r="r20-st"></small> <button type="button" class="linklike" data-act="diag">Tester</button></span><label class="switch"><input type="checkbox" data-act="r20" ${this.r20On ? 'checked' : ''}><i></i></label></div>
       <div class="midi-opts"${this.midiOn ? '' : ' hidden'}>
         <div class="opt-row"><span>Suivi d’accords<br><small class="note">à l’arrêt, joue l’accord suivant : la lecture avance d’un accord</small></span><label class="switch"><input type="checkbox" data-act="midi-follow" ${this.midiFollow ? 'checked' : ''}><i></i></label></div>
         <div class="opt-row"><span>Avancer d’un accord<br><small class="note" data-r="midi-key"></small></span><button class="btn small ghost" data-act="midi-learn">Choisir une touche</button></div>
       </div>
-      <div class="opt-row"${this.song.score ? '' : ' hidden'}><span>Accords de la partition<br><small class="note">leur moment suit la tablature calée</small></span><label class="switch"><input type="checkbox" data-act="sc-chords" ${this.song.score?.useChords !== false ? 'checked' : ''}><i></i></label></div>
-      <div class="opt-row"><span>Afficher les accords</span><label class="switch"><input type="checkbox" data-act="show-chords" ${this.showChords ? 'checked' : ''}><i></i></label></div>
-      <div class="opt-row"><span>Afficher les mesures<br><small class="note">petits traits au début de chaque mesure</small></span><label class="switch"><input type="checkbox" data-act="show-bars" ${this.showBars ? 'checked' : ''}><i></i></label></div>
-      <div class="opt-row"><span>Décalage paroles<br><small class="note">+ : plus tôt · « Auto » écoute la voix</small></span><span class="row-r"><span class="stepper"><button data-act="off-">−</button><output data-r="off">${fmtOffset(p.offset)}</output><button data-act="off+">+</button></span> <button class="btn small ghost" data-act="off-auto">Auto</button></span></div>
-      <div class="opt-row"><span>Caler sur l’audio<br><small class="note">chaque mot sur la voix, chaque accord sur le bon mot</small></span><span class="row-r">${this.song.calUndo ? '<button class="btn small ghost" data-act="cal-undo">Annuler</button> ' : ''}<button class="btn small" data-act="cal-audio">Caler</button></span></div>`;
+      <div class="opt-row"><span>Zoom R20 en USB<br><small class="note" data-r="r20-st"></small> <button type="button" class="linklike" data-act="diag">Tester</button></span><label class="switch"><input type="checkbox" data-act="r20" ${this.r20On ? 'checked' : ''}><i></i></label></div>
+      <button class="btn ghost prep-link" data-act="prep">${icon('tap')} Préparation du morceau</button>`;
     this.el.querySelector('[data-r="opts-sec"]').innerHTML = html;
     this.el.querySelector('[data-r="opts-m"]').innerHTML = html;
     this.syncModeButtons();
@@ -716,7 +722,7 @@ export class PlayerView {
     this.el.querySelectorAll('[data-act="countin"]').forEach((i) => { i.checked = !!p.countIn; });
     this.el.querySelectorAll('[data-act="show-chords"]').forEach((i) => { i.checked = this.showChords; });
     const rb = this.el.querySelector('.rate-btn');
-    rb.textContent = (Math.round(p.rate * 100) / 100).toString().replace('.', ',') + '×';
+    rb.querySelector('.rv').textContent = (Math.round(p.rate * 100) / 100).toString().replace('.', ',') + '×';
     rb.classList.toggle('changed', p.rate !== 1);
   }
 
@@ -2332,6 +2338,61 @@ export class PlayerView {
     this.el.querySelectorAll('[data-act="chord-sound"]').forEach((x) => { x.value = v; });
   }
 
+  /** Écran « Préparation » : à faire une fois à l'ajout du morceau, puis retouches si besoin. */
+  prepDialog() {
+    const s = this.song, p = s.prefs;
+    const st = prepStatus(s);
+    const row = (ok, t, sub) => `<li class="${ok === true ? 'ok' : ok === 'half' ? 'half' : ''}"><i>${ok === true ? '✓' : ok === 'half' ? '◐' : '○'}</i><span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span></li>`;
+    const act = (k, ic, t, sub) => `<button type="button" class="prep-act" data-p="${k}">${icon(ic)}<span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+    const d = dialog(`<div class="dlg prep-d">
+      <h2>Préparation</h2>
+      <p class="note">À faire une fois, quand tu ajoutes le morceau. Ensuite, des retouches seulement si quelque chose n’est pas parfait.</p>
+      <ul class="prep-st">
+        ${row(st.stems, 'Pistes séparées', st.stems ? 'voix, instruments : réglables dans le mixage' : 'pour isoler la voix ou un instrument')}
+        ${row(st.words ? true : st.synced ? 'half' : false, 'Paroles synchronisées', !st.lyrics ? 'pas encore de paroles' : st.words ? 'calées mot à mot' : st.synced ? 'ligne par ligne : « Caler sur l’audio » pour du mot à mot' : 'pas encore calées')}
+        ${row(st.chords ? true : false, 'Accords', st.chords ? `${st.chords} dans la grille${st.bpm ? ` · ${Math.round(st.bpm)} BPM` : ''}` : 'colle une grille ou laisse MusiMix les trouver')}
+        ${row(st.score ? (st.tab && !st.tabSynced ? 'half' : true) : false, 'Partition ou tab', st.score ? `${esc(s.score.name || 'partition')}${st.tab ? (st.tabSynced ? ' · calée sur l’audio' : ' · pas encore calée') : ''}` : 'facultatif')}
+      </ul>
+      <button type="button" class="btn primary prep-main" data-p="all">${icon('mix')} ${st.ready ? 'Refaire la préparation' : 'Tout préparer'}<small>pistes, paroles, accords, tab</small></button>
+      <h3 class="prep-h">Retouches</h3>
+      <div class="prep-acts">
+        ${act('cal', 'tap', 'Caler paroles et accords sur l’audio', 'chaque mot sur la voix, chaque accord sur le bon mot')}
+        ${s.calUndo ? act('cal-undo', 'undo', 'Annuler le dernier calage', '') : ''}
+        <div class="prep-off"><span><b>Décalage des paroles</b><small>+ : plus tôt · « Auto » écoute la voix</small></span><span class="row-r"><span class="stepper"><button type="button" data-p="off-">−</button><output data-r="poff">${fmtOffset(p.offset)}</output><button type="button" data-p="off+">+</button></span> <button type="button" class="btn small ghost" data-p="off-auto">Auto</button></span></div>
+        ${act('sync', 'tap', 'Synchroniser à la main', 'tape le rythme ligne par ligne')}
+        ${act('here', 'edit', 'Modifier ici', 'accords, doigtés et texte, directement sur les paroles')}
+        ${act('editor', 'edit', 'Éditeur paroles et accords', '')}
+        ${act('score', 'upload', st.score ? 'Partition : changer ou retirer' : 'Ajouter une partition ou une tab', 'Guitar Pro, MusicXML, tab texte')}
+        ${st.tab ? act('tabcal', 'tap', 'Caler la tablature sur l’audio', 'chaque note posée sur la guitare') : ''}
+        ${act('info', 'info', 'Infos et pistes', 'titre, tonalité, tempo, fichiers audio')}
+      </div>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'prep-dlg' });
+    d.el.addEventListener('click', (e) => {
+      const k = e.target.closest('[data-p]')?.dataset.p;
+      if (!k) return;
+      if (k === 'off-' || k === 'off+') {
+        p.offset = (p.offset || 0) + (k === 'off+' ? 50 : -50);
+        d.el.querySelector('[data-r="poff"]').textContent = fmtOffset(p.offset);
+        this.updateOptionOutputs(); this.frame(true); this.renderBarMarks(); this.saveSong();
+        return;
+      }
+      d.close();
+      const id = encodeURIComponent(s.id);
+      ({
+        all: () => this.app.separateDialog(s),
+        cal: () => this.calibrateAudio(),
+        'cal-undo': () => this.undoCalibration(),
+        'off-auto': () => this.autoLyrics(),
+        sync: () => this.app.go(`#/edit/${id}/sync`),
+        here: () => { if (this.mode !== 'lyrics') this.setMode('lyrics'); this.editing.toggle(true); },
+        editor: () => this.app.go(`#/edit/${id}`),
+        score: () => this.scoreDialog(),
+        tabcal: () => { if (this.mode !== 'score') this.setMode('score'); setTimeout(() => this.calibrateTab(), 300); },
+        info: () => this.app.go(`#/edit/${id}/info`),
+      })[k]?.();
+    });
+  }
+
   /** Fait entendre un accord avec l'instrument et le son choisis. */
   hearChord(name) {
     if (!name || name === '–') return;
@@ -2598,28 +2659,25 @@ export class PlayerView {
         ]);
         break;
       }
-      case 'menu':
+      case 'menu': {
+        const st = prepStatus(this.song);
         openMenu(b, [
+          { head: 'Préparer', note: st.ready ? 'morceau prêt' : 'à faire une fois' },
+          { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.prepDialog() },
+          { head: 'Jouer et apprendre' },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
-          { icon: 'rec', label: this.take ? 'Arrêter ma prise' : 'Enregistrer ma prise (micro)', action: () => (this.take ? this.stopTake() : this.takeDialog()) },
           { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
-          { icon: 'edit', label: 'Modifier ici (accords, doigtés, texte)', action: () => { if (this.mode !== 'lyrics') this.setMode('lyrics'); this.editing.toggle(true); } },
-          { icon: 'edit', label: 'Paroles et accords (éditeur)', action: () => this.app.go(`#/edit/${this.song.id}`) },
-          { icon: 'upload', label: this.song.score ? 'Partition : changer ou retirer' : 'Ajouter une partition (Guitar Pro, MusicXML)', action: () => this.scoreDialog() },
-          { icon: 'tap', label: 'Caler paroles et accords sur l’audio', action: () => this.calibrateAudio() },
-          ...(this.song.calUndo ? [{ icon: 'undo', label: 'Annuler le calage', action: () => this.undoCalibration() }] : []),
-          { icon: 'tap', label: 'Synchroniser les paroles (à la main)', action: () => this.app.go(`#/edit/${this.song.id}/sync`) },
-          { icon: 'info', label: 'Infos et pistes', action: () => this.app.go(`#/edit/${this.song.id}/info`) },
-          '-',
+          { head: 'Finaliser et partager' },
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
-          { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(this.song); download(blob, name); } },
-          { icon: 'mix', label: 'Tout préparer (pistes, paroles, accords, tab)', action: () => this.app.separateDialog(this.song) },
           { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
           { icon: 'upload', label: this.song.shared ? 'Ne plus partager' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },
+          { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(this.song); download(blob, name); } },
         ]);
         break;
+      }
+      case 'prep': this.closeSheets?.(); this.prepDialog(); break;
       case 'sheet-mix': this.openSheet('mix'); break;
       case 'hear-sound': this.hearChord(this.el.querySelector('[data-r="now"]')?.textContent.trim() || 'C'); break;
       case 'mode-menu': {

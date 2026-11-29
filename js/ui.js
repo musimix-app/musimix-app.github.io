@@ -84,7 +84,7 @@ export function openMenu(anchor, items) {
   m.className = 'menu' + (phone ? ' sheet' : '');
   m.setAttribute('role', 'menu');
   m.innerHTML = (phone ? '<div class="menu-head"><span class="grip"></span><button class="menu-x" data-x aria-label="Fermer">Fermer</button></div>' : '')
-    + items.map((it, i) => (it === '-' ? '<hr>' : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}${esc(it.label)}</button>`)).join('');
+    + items.map((it, i) => (it === '-' ? '<hr>' : it.head ? `<div class="menu-h">${esc(it.head)}${it.note ? `<small>${esc(it.note)}</small>` : ''}</div>` : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}${it.strong ? ' menu-strong' : ''}">${it.icon ? icon(it.icon) : ''}${esc(it.label)}</button>`)).join('');
   document.body.append(bd, m);
   if (!phone) {
     const r = anchor.getBoundingClientRect();
