@@ -457,7 +457,7 @@ export class EditorView {
       if (!(await confirmBox('Supprimer ce morceau ?', `« ${s.title} » et ses pistes seront effacés de cet appareil.`, { ok: 'Supprimer', danger: true }))) return;
       await db.deleteSong(s.id);
       this.dirty = false;
-      this.app.go('#/');
+      this.app.go('#/biblio');
     }
   }
 }

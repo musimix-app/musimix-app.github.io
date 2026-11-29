@@ -13,6 +13,7 @@ const PATHS = {
   play: '<path d="M8 5.5v13l11-6.5z" class="f"/>',
   pause: '<rect x="6.5" y="5" width="4" height="14" rx="1" class="f"/><rect x="13.5" y="5" width="4" height="14" rx="1" class="f"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  chev: '<path d="M9 5l7 7-7 7"/>',
   back5: '<path d="M11 7V4L6 8l5 4V9a5 5 0 1 1-5 5"/><text x="12.5" y="18.5" font-size="7" font-weight="800" stroke="none" fill="currentColor" font-family="sans-serif">5</text>',
   fwd5: '<path d="M13 7V4l5 4-5 4V9a5 5 0 1 0 5 5"/><text x="6" y="18.5" font-size="7" font-weight="800" stroke="none" fill="currentColor" font-family="sans-serif">5</text>',
   loop: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',

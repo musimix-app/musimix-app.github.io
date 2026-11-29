@@ -68,7 +68,7 @@ export class SharedView {
 
   async onClick(e) {
     const a = e.target.closest('[data-act]')?.dataset.act;
-    if (a === 'back') { this.app.go('#/'); return; }
+    if (a === 'back') { this.app.go('#/biblio'); return; }
     const add = e.target.closest('[data-add]');
     if (add) { await this.add(add.dataset.add); return; }
     const op = e.target.closest('[data-open]');

@@ -12,6 +12,7 @@ import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, 
 import { parseSheet, docFromSongJson, fillLineEnds, looksLikeLRC } from './sheet.js';
 import { LibraryView, SetlistsView, askName } from './views/library.js';
 import { ComposeView } from './views/compose.js';
+import { HomeView } from './views/home.js';
 import { PlayerView } from './views/player.js';
 import { EditorView } from './views/editor.js';
 import { printDialog } from './print.js';
@@ -89,7 +90,7 @@ class App extends EventTarget {
     document.title = 'MusiMix';
     if (name === 'play' && id) {
       const song = await db.getSong(id);
-      if (!song) { this.go('#/'); return; }
+      if (!song) { this.go('#/biblio'); return; }
       const params = new URLSearchParams(location.hash.split('?')[1] || '');
       let ctx = {};
       if (params.get('set')) {
@@ -101,7 +102,7 @@ class App extends EventTarget {
       await this.view.open(song, ctx);
     } else if (name === 'edit' && id) {
       const song = await db.getSong(id);
-      if (!song) { this.go('#/'); return; }
+      if (!song) { this.go('#/biblio'); return; }
       this.view = new EditorView(this);
       await this.view.open(song, extra || 'text');
     } else if (name === 'compo') {
@@ -118,8 +119,12 @@ class App extends EventTarget {
     } else if (name === 'settings') {
       this.view = { close: () => this.settingsEl?.remove() };
       await this.renderSettings();
-    } else {
+    } else if (name === 'biblio') {
       this.view = new LibraryView(this);
+      document.title = 'Bibliothèque · MusiMix';
+      await this.view.open();
+    } else {
+      this.view = new HomeView(this);
       await this.view.open();
     }
   }
@@ -243,7 +248,7 @@ class App extends EventTarget {
     const job = { title: fields.title || file.name, progress: 0, message: 'Envoi au Studio…' };
     this.jobs.set(key, job);
     this.dispatchEvent(new Event('jobs'));
-    if (!(this.view instanceof LibraryView)) this.go('#/');
+    if (!(this.view instanceof LibraryView)) this.go('#/biblio');
     try {
       const zip = await this.studio.prepare(file, fields, (s) => {
         job.progress = s.progress ?? job.progress;
@@ -396,7 +401,7 @@ class App extends EventTarget {
     const job = { title: opts.title || song.title || 'Morceau', songId: song.id, progress: 0, message: 'Démarrage…', abort: () => ctrl.abort() };
     this.jobs.set(key, job);
     this.dispatchEvent(new Event('jobs'));
-    if (!(this.view instanceof LibraryView)) this.go('#/');
+    if (!(this.view instanceof LibraryView)) this.go('#/biblio');
     let lock = null;
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
     try {
@@ -550,7 +555,7 @@ class App extends EventTarget {
       <main class="settings">
         <div class="group"><h2>Apparence</h2>
           <div class="opt-row"><span>Thème</span><span class="seg" data-g="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
-          <div class="opt-row"><span>Diagrammes par défaut</span><span class="seg" data-g="instrument"><button data-v="guitar">Guitare</button><button data-v="ukulele">Ukulélé</button><button data-v="piano">Piano</button></span></div>
+          <div class="opt-row"><span>Diagrammes par défaut</span><span class="seg" data-g="instrument"><button data-v="guitar">Guitare</button><button data-v="piano">Piano</button></span></div>
         </div>
         <div class="group"><h2>Son</h2>
           <div class="opt-row"><span>Compensation de latence<br><small class="note">utile avec un casque ou une enceinte Bluetooth : avance les paroles</small></span>

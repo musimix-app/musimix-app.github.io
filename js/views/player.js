@@ -2488,7 +2488,7 @@ export class PlayerView {
   async action(a, b) {
     const p = this.song.prefs;
     switch (a) {
-      case 'back': this.app.go('#/'); break;
+      case 'back': this.app.go('#/biblio'); break;
       case 'play': this.togglePlay(); break;
       case 'back5': this.engine.skip(-5); break;
       case 'fwd5': this.engine.skip(5); break;

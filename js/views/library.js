@@ -17,6 +17,7 @@ export class LibraryView {
     el.className = 'view';
     el.innerHTML = `
       <header class="topbar">
+        <a class="icon-btn lib-home" href="#/" aria-label="Accueil" title="Accueil">${icon('back')}</a>
         <a class="brand" href="#/" aria-label="MusiMix, accueil"><img src="assets/icons/icon-192.png" alt=""><b>MusiMix</b></a>
         <div class="spacer"></div>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
