@@ -24,6 +24,12 @@ import { uid } from '../db.js';
 import { surface, MCU } from '../surface.js';
 import { midi, nameChord, matchesChord, noteName } from '../midi-input.js';
 import { transposeChord } from '../theory.js';
+import { SOUNDS, setSounds, playChord } from '../compose.js';
+
+const INSTS = ['guitar', 'ukulele', 'piano'];
+const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
+// sons proposés pour chaque instrument (banque MusiMix) ; ukulélé : la guitare nylon est la plus proche
+const soundList = (inst) => (inst === 'piano' ? SOUNDS.piano : inst === 'ukulele' ? [...SOUNDS.guitar].sort((a) => (a[0] === 'nylon' ? -1 : 0)) : SOUNDS.guitar);
 
 const MODE_NAMES = { lyrics: 'Paroles', stage: 'Scène', grid: 'Grille', score: 'Partition' };
 const MODE_ICONS = { lyrics: 'lyrics', stage: 'stage', grid: 'grid', score: 'neck' };
@@ -54,7 +60,6 @@ export class PlayerView {
     const prefs = await this.app.prefs();
     this.prefsCache = prefs || {};
     this.prefsSnap = prefs;
-    this.instrument = prefs.instrument === 'piano' ? 'piano' : 'guitar'; // ukulélé retiré
     this.mode = prefs.viewMode === 'score' && !this.song?.score ? 'lyrics' : (prefs.viewMode || 'lyrics');
     this.fontSize = prefs.fontSize || null;
     this.showChords = prefs.showChords !== false;
@@ -65,6 +70,8 @@ export class PlayerView {
     this.midiFollow = prefs.midiFollow !== false;
     midi.advanceNote = prefs.midiKey ?? null;
     song.prefs = { transpose: 0, audioPitch: false, rate: 1, offset: 0, capo: 0, ...(song.prefs || {}) };
+    // instrument et son : retenus pour ce morceau ; sinon le dernier choisi ailleurs
+    this.instrument = INSTS.includes(song.prefs.instrument) ? song.prefs.instrument : INSTS.includes(prefs.instrument) ? prefs.instrument : 'guitar';
     await loadChordDb();
     setSongShapes(song.doc?.meta?.shapes, song.doc?.meta?.piano);
     this.build();
@@ -123,7 +130,6 @@ export class PlayerView {
             <button data-mode="score" title="Partition / tablature (Guitar Pro, MusicXML)"${this.song.score ? '' : ' hidden'}>Partition</button>
           </div>
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
-          <button class="icon-btn inst-btn" data-act="inst-toggle" aria-label="Diagrammes : guitare ou piano" title="Diagrammes : guitare ↔ piano"></button>
           <button class="icon-btn hide-s" data-act="tuner" aria-label="Accordeur" title="Accordeur (T)">${icon('tuner')}</button>
           <button class="icon-btn hide-s" data-act="fullstage" aria-label="Scène plein écran" title="Scène plein écran (P)">${icon('stage')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
@@ -174,7 +180,7 @@ export class PlayerView {
         <div class="rail-sec" data-r="chords-sec">
           <h3><span>Accord</span>
             <span class="seg" role="tablist" aria-label="Instrument">
-              <button data-inst="guitar">Guitare</button><button data-inst="piano">Piano</button>
+              <button data-inst="guitar">Guitare</button><button data-inst="ukulele">Ukulélé</button><button data-inst="piano">Piano</button>
             </span></h3>
           <div class="now-next">
             <div class="now-chord" data-r="now"></div>
@@ -648,6 +654,8 @@ export class PlayerView {
     const audioOk = true;
     const html = `
       <h3><span>Réglages du morceau</span></h3>
+      <div class="opt-row opt-inst"><span>Instrument<br><small class="note">retenu pour ce morceau</small></span><span class="seg">${INSTS.map((i) => `<button data-inst="${i}">${INST_NAMES[i]}</button>`).join('')}</span></div>
+      <div class="opt-row"><span>Son<br><small class="note">pour « Écouter »</small></span><span class="row-r"><select data-act="chord-sound" class="sel-sm" aria-label="Son">${this.soundOptions()}</select> <button class="icon-btn" data-act="hear-sound" aria-label="Écouter ce son" title="Écouter">${icon('play')}</button></span></div>
       <div class="opt-row"><span>Transposer</span><span class="stepper"><button data-act="tr-">−</button><output data-r="tr">${fmtSemi(p.transpose)}</output><button data-act="tr+">+</button></span></div>
       <div class="opt-row"><span>Transposer aussi l’audio</span><label class="switch"><input type="checkbox" data-act="audio-pitch" ${p.audioPitch ? 'checked' : ''} ${audioOk ? '' : 'disabled'}><i></i></label></div>
       <div class="opt-row"><span>Capo</span><span class="stepper"><button data-act="capo-">−</button><output data-r="capo">${p.capo ? p.capo : 'aucun'}</output><button data-act="capo+">+</button></span></div>
@@ -1849,7 +1857,7 @@ export class PlayerView {
         <label class="im-key">Tonalité <select data-im-key><option value="" ${auto ? 'selected' : ''}>${esc(keyLabelFr(this.display.soundingKey || songKey(this.song) || key))} (auto)</option>${keyOpts}</select></label>
         <span class="im-now">${chord ? `Accord : <b>${esc(this.display(this._improChord))}</b>` : ''}</span>
         <span class="im-sp"></span>
-        <span class="seg im-inst">${['guitar', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${{ guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' }[i]}</button>`).join('')}</span>
+        <span class="seg im-inst">${['guitar', 'ukulele', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${{ guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' }[i]}</button>`).join('')}</span>
         <button type="button" class="icon-btn im-x" data-im="close" aria-label="Fermer l’impro">✕</button>
       </div>
       <div class="im-legend">
@@ -2151,12 +2159,12 @@ export class PlayerView {
     let cur = name;
     const d = dialog(`<div class="dlg chord-sheet">
       <div class="cs-head"><b class="cs-name"></b>
-        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="piano">Piano</button></span></div>
+        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="ukulele">Ukulélé</button><button data-i="piano">Piano</button></span></div>
       <div class="cs-diag" role="button" tabindex="0"></div>
       <div class="cs-alt"></div>
       <div class="cs-notes"></div>
       ${all.length > 1 ? `<div class="cs-all" aria-label="Accords du morceau">${all.map((n) => `<button data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
-      <div class="actions">${at ? `<button class="btn ghost" data-edit>${icon('edit')} Modifier</button>` : ''}${t != null ? `<button class="btn" data-go>${icon('play')} Jouer d’ici</button>` : ''}<button class="btn primary" data-close="">Fermer</button></div></div>`);
+      <div class="actions"><button class="btn" data-hear>${icon('play')} Écouter</button>${at ? `<button class="btn ghost" data-edit>${icon('edit')} Modifier</button>` : ''}${t != null ? `<button class="btn" data-go>${icon('play')} Jouer d’ici</button>` : ''}<button class="btn primary" data-close="">Fermer</button></div></div>`);
     const el = d.el;
     const draw = () => {
       const inst = this.instrument;
@@ -2173,6 +2181,7 @@ export class PlayerView {
     el.addEventListener('click', (e) => {
       const ib = e.target.closest('[data-i]');
       if (ib) { this.setInstrument(ib.dataset.i); draw(); return; }
+      if (e.target.closest('[data-hear]')) { this.hearChord(cur); return; }
       const nb = e.target.closest('[data-n]');
       if (nb) { cur = nb.dataset.n; draw(); return; }
       if (e.target.closest('.cs-diag')) { this.voicingIdx[cur] = (this.voicingIdx[cur] || 0) + 1; this._diagKey = null; draw(); return; }
@@ -2282,8 +2291,7 @@ export class PlayerView {
   syncModeButtons() {
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === this.mode));
     this.el.querySelectorAll('[data-inst]').forEach((b) => b.classList.toggle('on', b.dataset.inst === this.instrument));
-    const ib = this.el.querySelector('.inst-btn');
-    if (ib) { ib.innerHTML = icon(this.instrument === 'piano' ? 'piano' : 'guitar'); ib.title = this.instrument === 'piano' ? 'Diagrammes piano (toucher : guitare)' : 'Diagrammes guitare (toucher : piano)'; }
+    this.el.querySelectorAll('[data-act="chord-sound"]').forEach((x) => { x.innerHTML = this.soundOptions(); });
     const mb = this.el.querySelector('.mode-btn');
     if (mb) mb.innerHTML = icon(MODE_ICONS[this.mode] || 'lyrics') + `<small>${MODE_NAMES[this.mode] || ''}</small>`;
   }
@@ -2297,7 +2305,39 @@ export class PlayerView {
     this.lastChordIdx = -2;
     this.frame(true);
     if (!this.hasTimedChords) this.showAllChords();
-    if (save) this.app.setPref('instrument', inst);
+    if (save) {
+      this.app.setPref('instrument', inst); // par défaut pour les nouveaux morceaux
+      if (this.song.prefs.instrument !== inst) { this.song.prefs.instrument = inst; this.saveSong(); }
+    }
+  }
+
+  /** Son choisi pour l'instrument en cours (mémorisé par morceau). */
+  chordSound() {
+    const list = soundList(this.instrument);
+    const fam = this.instrument === 'piano' ? 'piano' : 'guitar';
+    const v = this.song.prefs.sounds?.[this.instrument] || this.prefsCache?.sounds?.[this.instrument];
+    return list.some(([k]) => k === v) ? v : (fam === 'piano' ? 'grand' : list[0][0]);
+  }
+
+  soundOptions() {
+    const cur = this.chordSound();
+    return soundList(this.instrument).map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  }
+
+  setChordSound(v) {
+    this.song.prefs.sounds = { ...(this.song.prefs.sounds || {}), [this.instrument]: v };
+    this.saveSong();
+    const g = { ...(this.prefsCache?.sounds || {}), [this.instrument]: v };
+    (this.prefsCache ||= {}).sounds = g; this.app.setPref('sounds', g);
+    this.el.querySelectorAll('[data-act="chord-sound"]').forEach((x) => { x.value = v; });
+  }
+
+  /** Fait entendre un accord avec l'instrument et le son choisis. */
+  hearChord(name) {
+    if (!name || name === '–') return;
+    const fam = this.instrument === 'piano' ? 'piano' : 'guitar';
+    setSounds({ real: true, [fam]: this.chordSound() });
+    playChord(name, this.instrument, this.voicingIdx[name] || 0).catch(() => toast('Son indisponible pour le moment'));
   }
 
   async setTranspose(n) {
@@ -2391,6 +2431,7 @@ export class PlayerView {
       if (a === 'r20') { this.r20On = e.target.checked; this.app.setPref('r20', this.r20On); if (this.r20On) this.r20Start(true); else this.r20Stop(); }
       if (a === 'midi-follow') { this.midiFollow = e.target.checked; this.app.setPref('midiFollow', this.midiFollow); this.updateMidiUi(); }
       if (a === 'hud-switch') { (this.prefsCache ||= {}).hud = e.target.checked; this.app.setPref('hud', e.target.checked); this.applyHud(); this.renderScoreLyrics(true); this.updateScoreBar?.(); }
+      if (a === 'chord-sound') { this.setChordSound(e.target.value); this.hearChord(this.el.querySelector('[data-r="now"]')?.textContent.trim() || 'C'); }
       if (a === 'start-delay') { this.app.setPref('startDelay', +e.target.value); (this.prefsCache ||= {}).startDelay = +e.target.value; this.el.querySelectorAll('[data-act="start-delay"]').forEach((x) => { x.value = e.target.value; }); toast(+e.target.value ? `Play attendra ${e.target.value} s avant de démarrer` : 'Départ immédiat'); }
       if (a === 'countin') { this.song.prefs.countIn = e.target.checked; this.updateOptionOutputs(); this.saveSong(); }
       if (a === 'show-bars') {
@@ -2580,7 +2621,7 @@ export class PlayerView {
         ]);
         break;
       case 'sheet-mix': this.openSheet('mix'); break;
-      case 'inst-toggle': this.setInstrument(this.instrument === 'piano' ? 'guitar' : 'piano'); toast(this.instrument === 'piano' ? 'Diagrammes piano' : 'Diagrammes guitare', 1200); break;
+      case 'hear-sound': this.hearChord(this.el.querySelector('[data-r="now"]')?.textContent.trim() || 'C'); break;
       case 'mode-menu': {
         const modes = ['lyrics', 'stage', 'grid', ...(this.song.score ? ['score'] : [])];
         openMenu(b, modes.map((m) => ({ icon: MODE_ICONS[m], label: (m === this.mode ? '✓ ' : '') + MODE_NAMES[m], action: () => this.setMode(m) })));

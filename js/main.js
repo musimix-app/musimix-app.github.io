@@ -555,7 +555,7 @@ class App extends EventTarget {
       <main class="settings">
         <div class="group"><h2>Apparence</h2>
           <div class="opt-row"><span>Thème</span><span class="seg" data-g="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
-          <div class="opt-row"><span>Diagrammes par défaut</span><span class="seg" data-g="instrument"><button data-v="guitar">Guitare</button><button data-v="piano">Piano</button></span></div>
+          <div class="opt-row"><span>Instrument par défaut<br><small class="note">pour les nouveaux morceaux</small></span><span class="seg" data-g="instrument"><button data-v="guitar">Guitare</button><button data-v="ukulele">Ukulélé</button><button data-v="piano">Piano</button></span></div>
         </div>
         <div class="group"><h2>Son</h2>
           <div class="opt-row"><span>Compensation de latence<br><small class="note">utile avec un casque ou une enceinte Bluetooth : avance les paroles</small></span>

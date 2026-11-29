@@ -10,6 +10,7 @@ export const TUNINGS = {
   standard: { label: 'Standard', sub: 'E A D G B E', strings: [40, 45, 50, 55, 59, 64] },
   half: { label: '½ ton plus bas', sub: 'E♭ A♭ D♭ G♭ B♭ E♭', strings: [39, 44, 49, 54, 58, 63] },
   dropd: { label: 'Drop D', sub: 'D A D G B E', strings: [38, 45, 50, 55, 59, 64] },
+  ukulele: { label: 'Ukulélé', sub: 'G C E A', strings: [67, 60, 64, 69] },
   chroma: { label: 'Chromatique', sub: 'toutes les notes', strings: null },
 };
 const FLATS = { 'C♯': 'D♭', 'D♯': 'E♭', 'F♯': 'G♭', 'G♯': 'A♭', 'A♯': 'B♭' };
@@ -145,7 +146,7 @@ export async function tunerDialog(app) {
     ed.innerHTML = `<h3>${c ? 'Modifier l’accordage' : 'Nouvel accordage'}</h3>
       <label class="tu-field"><span>Nom</span><input data-f="name" maxlength="24" placeholder="ex. Open G, DADGAD…" value="${esc(c?.label || '')}"></label>
       <label class="tu-field"><span>Notes, de la corde la plus grave à la plus aiguë</span><input data-f="notes" placeholder="ex. C G E G C C" value="${esc(c ? c.strings.map((m, i) => c.names[i] + octave(m)).join(' ') : '')}" autocapitalize="characters" spellcheck="false"></label>
-      <p class="note">Octave facultative : « D A D G A D » suffit pour une guitare. Ajoute-la si besoin (« E2 A2 D3 G3 B3 E4 »). Dièse : #, bémol : b.</p>
+      <p class="note">Octave facultative : « D A D G A D » suffit pour une guitare. Ajoute-la si besoin (« G4 C4 E4 A4 » pour un ukulélé). Dièse : #, bémol : b.</p>
       <div class="tu-ex">Exemples : ${[['Open C', 'C G E G C C'], ['Open G', 'D G D G B D'], ['Open D', 'D A D F# A D'], ['DADGAD', 'D A D G A D'], ['Drop C', 'C G C F A D']].map(([n, t]) => `<button type="button" class="chip" data-ex="${t}" data-exn="${n}">${n}</button>`).join('')}</div>
       <div class="tu-prev" data-r="prev"></div>
       <div class="actions">${c ? '<button type="button" class="btn ghost danger" data-ed="del">Supprimer</button>' : ''}<span style="flex:1"></span><button type="button" class="btn ghost" data-ed="cancel">Annuler</button><button type="button" class="btn primary" data-ed="save">Enregistrer</button></div>`;

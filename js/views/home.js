@@ -8,7 +8,7 @@ const TILES = [
   { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', c: 'piano', big: true },
   { act: 'compo', icon: 'sparkle', t: 'Composer', d: 'Une grille d’accords, avec suggestions et écoute.', c: 'blue' },
   { act: 'setlists', icon: 'list', t: 'Setlists', d: 'Enchaîne tes morceaux pour un concert ou une répét.', c: 'pink' },
-  { act: 'tuner', icon: 'tuner', t: 'Accordeur', d: 'Standard, ½ ton, Drop D ou tes accordages.', c: 'cyan' },
+  { act: 'tuner', icon: 'tuner', t: 'Accordeur', d: 'Guitare, ukulélé ou tes propres accordages.', c: 'cyan' },
   { act: 'settings', icon: 'settings', t: 'Réglages', d: 'Thème, son, Studio, synchro Google Drive.', c: 'grey' },
 ];
 

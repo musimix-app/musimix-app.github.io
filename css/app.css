@@ -1807,3 +1807,4 @@ html, body { touch-action: pan-x pan-y; }
   .hr-play { width: 46px; height: 46px; }
   .hr-txt b { font-size: 21px; }
 }
+.opt-row [data-act="chord-sound"] { max-width: 230px; }
