@@ -775,7 +775,7 @@ export class PlayerView {
         <span class="lbl" title="${esc(st.label)}">${esc(st.label)}</span>
       </div>`;
     }).join('');
-    const master = `<div class="strip" data-id="master" style="--k:var(--ink-3)">
+    const master = `<div class="strip master" data-id="master" style="--k:var(--chord)">
         <div class="fader" tabindex="0" role="slider" aria-label="Volume général" aria-valuemin="0" aria-valuemax="150"><div class="stem"></div><div class="unity"></div><div class="kn"></div></div>
         <span class="pct"></span><div class="ms" style="visibility:hidden"><button>M</button></div><span class="lbl">Général</span></div>`;
     const kinds = new Set(stems.map((x) => x.kind));

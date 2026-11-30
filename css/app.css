@@ -335,6 +335,15 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 }
 .fader:active .kn, .fader:focus-visible .kn { transform: scale(1.12); }
 .strip.muted .kn { background: var(--surface-3); }
+/* volume général : à part des pistes (trait de séparation, curseur carré, couleur des accords) */
+.strip.master { position: relative; padding-left: 10px; margin-left: 4px; }
+.strip.master::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 34px; width: 1px; background: var(--line-2); }
+.strip.master .fader .stem { width: 8px; margin-left: -4px; background: linear-gradient(var(--chord), color-mix(in srgb, var(--chord) 35%, var(--ink))); opacity: 1; }
+.strip.master .fader .kn { width: 36px; height: 22px; margin: -11px 0 0 -18px; border-radius: 7px; border: 3px solid var(--ink); background: var(--chord);
+  box-shadow: 0 2px 8px rgba(0,0,0,.22), inset 0 -3px 0 rgba(0,0,0,.18); }
+.strip.master .fader .kn::after { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px; background: rgba(0,0,0,.35); }
+.strip.master .lbl { color: var(--chord); font-weight: 800; overflow: visible; }
+.strip.master .pct { color: var(--chord); font-weight: 700; }
 .strip.muted .stem { opacity: .35; }
 .strip .lbl { font-size: 10.5px; font-weight: 700; color: var(--ink-2); text-align: center; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .ms { display: flex; gap: 2px; }
