@@ -158,10 +158,60 @@ class App extends EventTarget {
     if (files.length) this.handleFiles(files);
   }
 
+  /** Fenêtre d'attente pendant un import long (la page ne paraît plus figée). on : true / false / null = mise à jour */
+  busy(on, msg, frac) {
+    let el = document.getElementById('busy');
+    if (on === false) { el?.remove(); return; }
+    if (!el) {
+      if (on !== true) return;
+      el = document.createElement('div');
+      el.id = 'busy';
+      el.setAttribute('role', 'status');
+      el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:color-mix(in srgb,var(--bg,#f7f3ee) 82%,transparent);backdrop-filter:blur(2px)';
+      el.innerHTML = '<div style="width:min(420px,86vw);padding:22px 24px;border-radius:18px;background:var(--surface,#fff);box-shadow:0 10px 40px rgba(0,0,0,.18);font:600 15px/1.4 var(--font-ui,system-ui)"><div data-m></div><div style="margin-top:14px;height:6px;border-radius:6px;background:rgba(0,0,0,.08);overflow:hidden"><i data-b style="display:block;height:100%;width:3%;background:var(--chord,#e8902a);transition:width .3s"></i></div><p style="margin:10px 0 0;font-weight:500;font-size:13px;opacity:.7">Laisse MusiMix ouvert, ça peut prendre une à deux minutes.</p></div>';
+      document.body.appendChild(el);
+    }
+    if (msg) el.querySelector('[data-m]').textContent = msg;
+    if (frac != null) el.querySelector('[data-b]').style.width = Math.max(3, Math.min(100, frac * 100)) + '%';
+  }
+
+  /** Un MIDI déposé dans la bibliothèque : le jouer au piano (immédiat) ou en faire un morceau (son calculé, long). */
+  async midiChoice(midis) {
+    const one = midis.length === 1;
+    const { done } = dialog(`<div class="dlg"><h2>${one ? `« ${esc(midis[0].name)} »` : `${midis.length} fichiers MIDI`}</h2>
+      <p>Pour jouer au piano avec les notes qui tombent, mets ${one ? 'ce MIDI' : 'ces MIDI'} dans <b>Mes morceaux</b> du Piano : ça s’ouvre tout de suite.</p>
+      <p class="note">« Bibliothèque » en fait un morceau MusiMix (paroles, accords, mixage) : le son est calculé avec les vrais instruments, compte une à deux minutes pour un long morceau.</p>
+      <div class="actions"><button class="btn ghost" data-close="lib">Bibliothèque</button><button class="btn primary" data-close="piano">${icon('piano')} Jouer au piano</button></div></div>`);
+    return done;
+  }
+
   async handleFiles(files) {
+    files = [...files];
+    const isMid = (f) => /\.(mid|midi|kar|rmi)$/i.test(f.name);
+    const midis = files.filter(isMid);
+    if (midis.length) {
+      const choice = await this.midiChoice(midis);
+      if (!choice) { files = files.filter((f) => !isMid(f)); if (!files.length) return; }
+      else if (choice === 'piano') {
+        try {
+          const [{ addFiles }, { loadFiles }] = await Promise.all([import('./keys/mylib.js'), import('./keys/model.js')]);
+          const syn = files.filter((f) => /\.synthesia$/i.test(f.name));
+          const added = await addFiles([...midis, ...syn], async (group) => {
+            const song = await loadFiles(group);
+            const n = song.tracks.reduce((a, t) => a + t.notes.length, 0);
+            if (!n) throw new Error(`Pas de notes dans « ${group[0].name} »`);
+            return { title: song.synthesia?.title || '', composer: song.artist || '', notes: n, duration: song.duration };
+          });
+          const rest = files.filter((f) => !isMid(f) && !/\.synthesia$/i.test(f.name));
+          if (!rest.length) { location.href = `piano.html#my-${encodeURIComponent(added[0].id)}`; return; }
+          toast(`Dans « Mes morceaux » du Piano : ${added.map((r) => r.title).join(', ')}`, 5000);
+          files = rest;
+        } catch (e) { console.error(e); toast(e.message || 'Import impossible', 6000); return; }
+      } else if (choice === 'lib') this.busy(true, 'Calcul du son du morceau (vrais instruments)…');
+    }
     try {
       let lastMsg = 0;
-      const { songs, audioOnly, extras } = await importFiles(files, (m) => { if (Date.now() - lastMsg > 400) { lastMsg = Date.now(); toast(m, 4000); } });
+      const { songs, audioOnly, extras } = await importFiles(files, (m, f) => { this.busy(null, m, f); if (Date.now() - lastMsg > 400) { lastMsg = Date.now(); toast(m, 4000); } }).finally(() => this.busy(false));
       if (songs.length) {
         toast(songs.length === 1 ? `Ajouté : ${songs[0].title}` : `${songs.length} morceaux ajoutés`);
         if (songs.length === 1 && !audioOnly.length) { this.go(`#/play/${songs[0].id}`); return; }

@@ -42,6 +42,9 @@ addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.c
 
 // morceau de la bibliothèque MusiMix (piano.html#song-<id>)
 async function openFromHash() {
+  // piano.html#my-<id> : un morceau de « Mes morceaux » (MIDI déposé dans la bibliothèque MusiMix)
+  const my = /^#my-(.+)$/.exec(location.hash)?.[1];
+  if (my) { history.replaceState(null, '', location.pathname); await school.openMine(decodeURIComponent(my)); return; }
   const id = /^#song-(.+)$/.exec(location.hash)?.[1];
   if (!id) return;
   const ms = await db.getSong(decodeURIComponent(id));
