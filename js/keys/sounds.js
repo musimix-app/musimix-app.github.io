@@ -74,6 +74,12 @@ export function instrumentForProgram(p = 0) {
   return 'grand';
 }
 
+// bruits mécaniques ajoutés au piano (étouffoir au relâché, pédale) : 0 = aucun, 1 = normal, 2 = fort.
+// Réglage commun à tout MusiMix, gardé sur l'appareil.
+const MECH = { vol: (() => { try { const v = parseFloat(localStorage.getItem('mm-keynoise')); return Number.isFinite(v) ? v : 1; } catch { return 1; } })() };
+export const mechVol = () => MECH.vol;
+export function setMechVol(v) { MECH.vol = Math.max(0, Math.min(2, v)); try { localStorage.setItem('mm-keynoise', String(MECH.vol)); } catch { /* */ } }
+
 let shared = null;
 /**
  * Banque unique pour toute l'appli (Piano, Composition, import MIDI) : chaque son n'est
@@ -198,9 +204,9 @@ class Instrument {
       voice.src.stop(when + tc * 8);
     } catch { /* */ }
     const rb = this.rel.get(voice.pitch);
-    if (rb && damped && dest) {
+    if (rb && damped && dest && MECH.vol > 0) {
       const s = ctx.createBufferSource(); s.buffer = rb;
-      const rg = ctx.createGain(); rg.gain.value = 0.055 * (0.4 + voice.vel);
+      const rg = ctx.createGain(); rg.gain.value = 0.055 * (0.4 + voice.vel) * MECH.vol;
       s.connect(rg).connect(dest); s.start(when);
       voice.relSrc = s;
     }
@@ -208,9 +214,9 @@ class Instrument {
 
   pedalNoise(ctx, dest, down, when) {
     const b = this.pedal[down ? 'down' : 'up'];
-    if (!b) return;
+    if (!b || MECH.vol <= 0) return;
     const s = ctx.createBufferSource(); s.buffer = b;
-    const g = ctx.createGain(); g.gain.value = 0.12;
+    const g = ctx.createGain(); g.gain.value = 0.12 * MECH.vol;
     s.connect(g).connect(dest); s.start(when);
   }
 

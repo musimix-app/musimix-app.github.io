@@ -7,7 +7,7 @@ import { midi, nameChord } from '../midi-input.js';
 import { KeysRoll, PALETTE, lowerBound, hexA, noteLabel } from './roll.js';
 import { KeysSynth } from './synth.js';
 import { Transport, Practice, TOLERANCE } from './practice.js';
-import { INSTRUMENTS, DRUM_KITS, CREDITS, instrumentForProgram } from './sounds.js';
+import { INSTRUMENTS, mechVol, setMechVol, DRUM_KITS, CREDITS, instrumentForProgram } from './sounds.js';
 import { ROLE_LABELS, makeGridTrack } from './model.js';
 import { addTime, addRun } from './stats.js';
 import { autoFingers } from './fingering.js';
@@ -1121,6 +1121,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       <p class="muted small">Ta Yamaha a son propre son : coupe ici pour n’entendre que le piano, ou coupe le son du piano (Local Control) pour n’entendre que l’appli.</p>
       <label class="fld"><span>Instrument</span><select data-set="liveInst">${instOptions(S.liveInst)}</select></label>
       <label class="fld"><span>Volume</span><input type="range" min="0" max="130" value="${Math.round(S.liveVol * 100)}" data-set="liveVol"></label>
+      <label class="fld"><span>Bruits du piano <small class="muted">(étouffoirs au relâché, pédale)</small></span><input type="range" min="0" max="200" value="${Math.round(mechVol() * 100)}" data-keynoise aria-label="Volume des bruits du piano"><output data-keynoise-v>${mechVol() ? Math.round(mechVol() * 100) + ' %' : 'aucun'}</output></label>
       <div class="try">${['grand', 'epiano', 'strings', 'organ', 'nylon', 'choir'].map((id) => `<button class="chip ${S.liveInst === id ? 'on' : ''}" data-try="${id}">${esc(INSTRUMENTS.find((i) => i.id === id).name)}</button>`).join('')}</div>
       <details class="adv"><summary>Réglages avancés</summary>
       <label class="fld"><span>Toucher</span><select data-set="velCurve">
@@ -1203,6 +1204,13 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     renderDrawer();
   }
   function onDrawerInput(e) {
+    if (e.target.matches?.('[data-keynoise]')) {
+      const v = +e.target.value / 100;
+      setMechVol(v);
+      const o = e.target.parentElement.querySelector('[data-keynoise-v]');
+      if (o) o.textContent = v ? Math.round(v * 100) + ' %' : 'aucun';
+      return;
+    }
     const t = e.target;
     const k = t.dataset.k, set = t.dataset.set;
     if (k) {
