@@ -19,6 +19,8 @@ import { printDialog } from './print.js';
 import { isAsciiTab } from './asciitab.js';
 import { SCORE_EXT } from './score.js';
 import { zoomDialog } from './zoom.js';
+import { keepScreenOn } from './wakelock.js';
+keepScreenOn();
 
 class App extends EventTarget {
   constructor() {

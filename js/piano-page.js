@@ -5,6 +5,8 @@ import { mountKeys } from './keys/view.js';
 import { loadFiles, demoSong, fromMusimixSong } from './keys/model.js';
 import { db } from './db.js';
 import { mountSchool } from './keys/school.js';
+import { keepScreenOn } from './wakelock.js';
+keepScreenOn();
 
 const app = mountKeys(document.getElementById('app'), { soundsBase: 'assets/sounds/' });
 const input = document.getElementById('file');
