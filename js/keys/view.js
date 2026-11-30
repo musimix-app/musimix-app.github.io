@@ -14,6 +14,7 @@ import { autoFingers } from './fingering.js';
 import { StaffView } from './staff.js';
 import { takeNotes, takeToMidi, renderTake, download } from './recorder.js';
 import { addFiles } from './mylib.js';
+import { AudioIn } from './audioin.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -27,6 +28,7 @@ const DEFAULTS = {
   sectAuto: true, sectStart: 0.6,
   mode: 'listen', wait: false, rate: 1, look: 3.2, labels: 'c', range: 'auto', tol: 'normal', latency: 0,
   liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false,
+  guideMute: false, audioIn: false, inVol: 1, inDevice: '',
 };
 
 const STEM_COL = { vocals: '#ff62b6', backing: '#ff9bcf', drums: '#ffb52e', bass: '#ff8a4c', guitar: '#3fd3dc', piano: '#7aa7ff', other: '#9aa0ab', instrumental: '#3fd3dc', mix: '#9aa0ab', take: '#e5484d' };
@@ -70,6 +72,13 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   let lesson = null; // leçon en cours (parcours)
   let raf = 0, lastLyric = -2, lastChord = null;
 
+  let audioIn = null, inDevices = [];
+  const guideVol = () => (S.guideMute ? 0 : S.hearMine);
+  function applyGuide() {
+    synth?.setBus('mine', guideVol());
+    $('#btn-guide', root)?.classList.toggle('on', !S.guideMute);
+  }
+
   async function audio() {
     if (!ctx) {
       ctx = await engine.ensureContext();
@@ -83,6 +92,10 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       synth.bank.addEventListener('loaded', soundStatus);
       synth.bank.load('grand');
       synth.bank.load(S.liveInst);
+      audioIn = new AudioIn(ctx, synth.out);
+      audioIn.setVol(S.inVol);
+      audioIn.onended = () => { toast('Entrée audio débranchée'); if (!el.drawer.hidden) renderDrawer(); };
+      if (S.audioIn && AudioIn.supported()) audioIn.start(S.inDevice).then(() => { if (!el.drawer.hidden) renderDrawer(); }).catch(() => { S.audioIn = false; saveSettings(); });
     } else if (ctx.state !== 'running') { try { await ctx.resume(); } catch { /* */ } }
     return ctx;
   }
@@ -207,7 +220,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const anySolo = song.tracks.some((x) => x.solo) || song.stems.some((x) => x.solo);
     for (const t of song.tracks) synth.setBus(t.id, audible(t) ? t.vol : 0);
     for (const st of song.stems) engine.setTrack(st.id, { vol: st.vol, mute: st.mute || (anySolo && !st.solo), solo: false });
-    synth.setBus('mine', S.hearMine);
+    applyGuide();
   }
   function saveMix() {
     if (!song) return;
@@ -298,7 +311,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       if (n.t < T - 0.04 || n.hand === 'X') continue;
       const t = n.track;
       if (!audible(t) || t.vol <= 0) continue;
-      if (n.play && S.hearMine <= 0) continue;
+      if (n.play && guideVol() <= 0) continue;
       const when = Math.max(ctx.currentTime, transport.ctxTimeOf(n.t));
       synth.note(n.pitch, n.vel, when, Math.max(0.08, (n.ring || n.d) / rate), { bus: n.play ? 'mine' : t.id, inst: t.inst, drum: t.isDrum, program: t.program });
     }
@@ -902,7 +915,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     el.drawer.hidden = same;
     el.drawer.dataset.tab = tab;
     root.classList.toggle('drawer-open', !same);
-    if (!same) renderDrawer();
+    if (!same) { renderDrawer(); refreshInDevices(); }
   }
   el.drawer.addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) { el.drawer.hidden = true; root.classList.remove('drawer-open'); }
@@ -929,7 +942,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
   const openTracks = new Set(); // pistes dépliées (rôle, son)
   function mixHtml() {
-    if (!song) return '<p class="muted">Ouvre un morceau pour régler ses pistes.</p>';
+    if (!song) return meHtml() + '<p class="muted">Ouvre un morceau pour régler ses pistes.</p>';
     const line = (item, label, sub, more, meter = false) => `
         <div class="trk-head"><i class="dot"></i><span class="trk-name"><b>${esc(label)}</b>${sub ? `<span class="trk-sub">${esc(sub)}</span>` : ''}</span>${meter ? '<span class="meter"><i></i></span>' : ''}</div>
         <div class="trk-line">
@@ -961,13 +974,59 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     }).join('');
     const hiddenGrid = song.tracks.find((t) => t.kind === 'grid' && t.role === 'off' && !openTracks.has(t.id) && song.tracks.some((x) => x.kind === 'midi'));
     return `
+      ${meHtml()}
       ${stems ? `<h3>Pistes audio</h3>${stems}` : ''}
       ${tracks ? `<h3>Notes</h3>${tracks}` : ''}
       ${hiddenGrid ? '<button class="chip" data-x="showgrid">+ Jouer aussi la grille d’accords</button>' : ''}
-      <details class="adv"><summary>Ta partie</summary>
-        <label class="fld"><span>Entendre la partie que tu joues</span><input type="range" min="0" max="100" value="${Math.round(S.hearMine * 100)}" data-set="hearMine"></label>
-      </details>
       <p class="muted small">Le mixage est gardé pour ce morceau sur cet appareil.</p>`;
+  }
+
+  // « Toi et le guide » : le guide (ta partie jouée par l'appli), le son de tes touches MIDI, l'entrée audio
+  function meHtml() {
+    const row = (id, col, label, sub, set, vol, max, muted, { meter = false, more = '' } = {}) => `
+      <div class="trk me ${more && openTracks.has('me-' + id) ? 'open' : ''}" data-me="${id}" style="--c:${col}">
+        <div class="trk-head"><i class="dot"></i><span class="trk-name"><b>${esc(label)}</b><span class="trk-sub">${esc(sub)}</span></span>${meter ? '<span class="meter"><i></i></span>' : ''}</div>
+        <div class="trk-line">
+          <input type="range" min="0" max="${max}" value="${Math.round(vol * 100)}" data-set="${set}" aria-label="Volume ${esc(label)}">
+          <button class="ms ${muted ? 'on' : ''}" data-me-mute="${id}" title="${muted ? 'Rallumer' : 'Couper'}">M</button>
+          ${more ? `<button class="trk-x" data-x="me-more" aria-label="Plus de réglages">${CHEV}</button>` : ''}
+        </div>
+        ${more ? `<div class="trk-more">${more}</div>` : ''}
+      </div>`;
+    const guideSub = !song ? 'ouvre un morceau' : S.mode === 'listen' ? 'sert en Main droite, Main gauche et Deux mains' : S.guideMute ? 'coupé : tu n’entends que toi' : 'les notes de ta partie, jouées par l’appli';
+    const liveSub = !S.liveSound ? 'coupé : tu entends seulement le son de ton piano' : midi.devices?.length ? `${midi.devices.join(', ')} · ${INSTRUMENTS.find((i) => i.id === S.liveInst)?.name || ''}` : 'aussi les touches à l’écran et le clavier de l’ordinateur';
+    const inOn = !!audioIn?.on;
+    const inSub = !AudioIn.supported() ? 'pas disponible sur ce navigateur' : inOn ? audioIn.label : 'éteinte : touche M pour l’allumer';
+    const devs = inDevices.length ? inDevices : [{ id: '', label: 'Entrée par défaut' }];
+    const inMore = `
+          <label>Entrée<select data-set="inDevice">${devs.map((d) => `<option value="${esc(d.id)}" ${d.id === (S.inDevice || audioIn?.deviceId || '') ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
+          <p class="muted small">Branche la sortie casque (Phones) de la P-95 sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
+    return `
+      <h3>Toi et le guide</h3>
+      ${row('guide', '#ffb52e', 'Guide (notes de la partition)', guideSub, 'hearMine', S.hearMine, 100, S.guideMute)}
+      ${row('live', PALETTE.R.glow, 'Mon clavier (MIDI)', liveSub, 'liveVol', S.liveVol, 130, !S.liveSound)}
+      ${row('in', '#ff62b6', 'Mon piano (entrée audio)', inSub, 'inVol', S.inVol, 200, !inOn, { meter: true, more: inMore })}`;
+  }
+  async function refreshInDevices() {
+    const list = await AudioIn.devices();
+    const same = list.length === inDevices.length && list.every((d, i) => d.id === inDevices[i].id && d.label === inDevices[i].label);
+    inDevices = list;
+    if (!same && !el.drawer.hidden && (el.drawer.dataset.tab || 'mix') === 'mix') renderDrawer();
+  }
+  async function toggleMe(id) {
+    if (id === 'guide') { S.guideMute = !S.guideMute; saveSettings(); applyGuide(); toast(S.guideMute ? 'Guide coupé : tu n’entends plus que ton clavier' : 'Guide rallumé'); }
+    if (id === 'live') { S.liveSound = !S.liveSound; saveSettings(); synth?.setBus('live', S.liveSound ? S.liveVol : 0); }
+    if (id === 'in') {
+      if (!AudioIn.supported()) { toast('Entrée audio indisponible sur ce navigateur'); return; }
+      await audio();
+      if (audioIn.on) { audioIn.stop(); S.audioIn = false; }
+      else {
+        try { await audioIn.start(S.inDevice); S.audioIn = true; toast(`Entrée audio : ${audioIn.label}`); refreshInDevices(); }
+        catch (err) { S.audioIn = false; toast(err.name === 'NotAllowedError' ? 'Accès au micro refusé : autorise-le dans le navigateur' : 'Impossible d’ouvrir l’entrée audio', 5000); }
+      }
+      saveSettings();
+    }
+    if (!el.drawer.hidden) renderDrawer();
   }
 
   function soundsHtml() {
@@ -1034,6 +1093,18 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (x === 'more') { const card = e.target.closest('[data-track]'); const id = card.dataset.track; if (openTracks.has(id)) openTracks.delete(id); else openTracks.add(id); card.classList.toggle('open'); }
     if (x === 'showgrid') { const g = song.tracks.find((t) => t.kind === 'grid'); if (g) { openTracks.add(g.id); renderDrawer(); } }
   });
+  el.drawer.addEventListener('click', (e) => {
+    const mm = e.target.closest('[data-me-mute]');
+    if (mm) { toggleMe(mm.dataset.meMute); return; }
+    if (e.target.closest('[data-x="me-more"]')) {
+      const card = e.target.closest('[data-me]'); const id = 'me-' + card.dataset.me;
+      if (openTracks.has(id)) openTracks.delete(id); else { openTracks.add(id); refreshInDevices(); }
+      card.classList.toggle('open');
+    }
+  });
+  const guideBtn = $('#btn-guide', root);
+  guideBtn?.classList.toggle('on', !S.guideMute);
+  guideBtn?.addEventListener('click', () => toggleMe('guide'));
   function findItem(node) {
     const st = node.closest('[data-stem]')?.dataset.stem, tr = node.closest('[data-track]')?.dataset.track;
     return st ? song.stems.find((x) => x.id === st) : tr ? song.tracks.find((x) => x.id === tr) : null;
@@ -1060,14 +1131,24 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       return;
     }
     if (!set) return;
+    if (set === 'inDevice') {
+      if (e.type !== 'change') return;
+      S.inDevice = t.value; saveSettings();
+      if (audioIn?.on) audioIn.start(S.inDevice).then(() => { toast(`Entrée audio : ${audioIn.label}`); renderDrawer(); }).catch(() => toast('Impossible d’ouvrir cette entrée', 5000));
+      return;
+    }
     let v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
-    if (['hearMine', 'liveVol', 'master', 'metroVol'].includes(set)) v /= 100;
+    if (['hearMine', 'liveVol', 'inVol', 'master', 'metroVol'].includes(set)) v /= 100;
+    // bouger le curseur du guide ou du clavier les rallume s'ils étaient coupés
+    if (set === 'hearMine' && S.guideMute && v > 0) { S.guideMute = false; t.closest('.trk')?.querySelector('.ms')?.classList.remove('on'); }
+    if (set === 'liveVol' && !S.liveSound && v > 0) { S.liveSound = true; t.closest('.trk')?.querySelector('.ms')?.classList.remove('on'); }
     if (set === 'look') v /= 10;
     S[set] = v; saveSettings();
     const em = t.parentElement.querySelector('em');
     if (em) em.textContent = set === 'look' ? `${v.toFixed(1)} s` : `${v} ms`;
     if (!synth) return;
-    if (set === 'hearMine') applyGains();
+    if (set === 'inVol') audioIn?.setVol(v);
+    if (set === 'hearMine') applyGuide();
     if (set === 'liveSound' || set === 'liveVol') synth.setBus('live', S.liveSound ? S.liveVol : 0);
     if (set === 'liveInst') { synth.liveInst = v; synth.bank.load(v); }
     if (set === 'master') synth.out.gain.setTargetAtTime(v, ctx.currentTime, 0.03);
@@ -1078,7 +1159,10 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
 
   // vumètres des pistes audio
   setInterval(() => {
-    if (el.drawer.hidden || !song?.stems.length || !engine.ctx) return;
+    if (el.drawer.hidden) return;
+    const im = el.drawer.querySelector('[data-me="in"] .meter i');
+    if (im) im.style.transform = `scaleX(${audioIn?.level() || 0})`;
+    if (!song?.stems.length || !engine.ctx) return;
     const lv = engine.levels();
     el.drawer.querySelectorAll('[data-stem]').forEach((d) => { const i = d.querySelector('.meter i'); if (i) i.style.transform = `scaleX(${lv[d.dataset.stem] || 0})`; });
   }, 80);
