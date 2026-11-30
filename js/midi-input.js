@@ -42,6 +42,16 @@ export function matchesChord(notes, name) {
   return required.every((p) => pcs.has(p)) && [...pcs].every((p) => want.includes(p));
 }
 
+/** Erreur MIDI du navigateur → explication en français, avec quoi faire. */
+export function midiError(e) {
+  const m = String(e?.message || e || '');
+  if (e?.name === 'SecurityError' || e?.name === 'NotAllowedError') return new Error('Accès au MIDI refusé : autorise-le pour MusiMix (cadenas à gauche de l’adresse → Appareils MIDI), puis réessaie.');
+  if (/platform dependent|initiali[sz]ation failed|AbortError|NotSupported|InvalidState/i.test(m + ' ' + (e?.name || ''))) {
+    return Object.assign(new Error('La tablette n’arrive pas à ouvrir le MIDI. Débranche puis rebranche le câble du piano, ferme les autres applis ou onglets qui utilisent le piano, puis réessaie. Si ça persiste : ferme complètement Chrome (fenêtres récentes → balayer) et rouvre MusiMix.'), { code: 'midi-init' });
+  }
+  return new Error(m || 'MIDI indisponible');
+}
+
 export class Midi extends EventTarget {
   constructor() {
     super();
@@ -55,10 +65,24 @@ export class Midi extends EventTarget {
   get supported() { return !!navigator.requestMIDIAccess; }
   get devices() { return this.access ? [...this.access.inputs.values()].map((i) => i.name || 'Clavier MIDI') : []; }
 
-  async enable() {
+  async enable({ retries = 3 } = {}) {
     if (this.access) return true;
     if (!this.supported) throw new Error('Ce navigateur ne gère pas le MIDI (utilise Chrome ou Edge ; Safari et iPhone ne le permettent pas).');
-    this.access = await navigator.requestMIDIAccess({ sysex: false });
+    // un seul essai à la fois (plusieurs écrans peuvent demander le MIDI en même temps)
+    if (this._enabling) return this._enabling;
+    this._enabling = (async () => {
+      let err = null;
+      for (let k = 0; k <= retries && !this.access; k++) {
+        try { this.access = await navigator.requestMIDIAccess({ sysex: false }); } catch (e) {
+          err = e;
+          if (e?.name === 'SecurityError' || e?.name === 'NotAllowedError') break;
+          // Chrome Android échoue parfois juste après un branchement : on réessaie un peu plus tard
+          await new Promise((r) => setTimeout(r, 900 * (k + 1)));
+        }
+      }
+      if (!this.access) throw midiError(err);
+    })().finally(() => { this._enabling = null; });
+    await this._enabling;
     this._bind();
     this.access.onstatechange = () => { this._bind(); this.dispatchEvent(new Event('devices')); };
     return true;

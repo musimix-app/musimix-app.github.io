@@ -865,7 +865,7 @@ export class ComposeView {
     const cp = this.cap;
     if (!cp) return `<button class="cp-rec-btn" data-a="cap" title="Joue l’accord au piano (MIDI) ou à la guitare (micro) : il est reconnu et mis dans la case">${icon('rec')}<span><b>Jouer l’accord pour remplir</b><small>piano MIDI ou guitare au micro, case après case</small></span></button>`;
     const src = (k, l) => `<button data-a="cap-src" data-v="${k}" class="${cp.src === k ? 'on' : ''}">${l}</button>`;
-    const st = cp.err ? `<span class="bad">${esc(cp.err)}</span>`
+    const st = cp.err ? `<span class="bad">${esc(cp.err)}</span> <button class="btn small" data-a="cap-src" data-v="${cp.src}">Réessayer</button>`
       : cp.heard ? `J’entends <b>${esc(cp.heard)}</b>${cp.src === 'mic' ? ' <span class="note">· garde-le une demi-seconde</span>' : ''}`
       : cp.src === 'midi' ? (midi.devices.length ? `Joue l’accord sur <b>${esc(midi.devices[0])}</b>…` : '<span class="note">Branche ton clavier (USB-MIDI), Chrome ou Edge</span>') : 'Joue l’accord, j’écoute…';
     return `<div class="cp-rec on">
