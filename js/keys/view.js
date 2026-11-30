@@ -15,7 +15,7 @@ import { StaffView } from './staff.js';
 import { takeNotes, takeToMidi, renderTake, download } from './recorder.js';
 import { addFiles } from './mylib.js';
 import { AudioIn } from './audioin.js';
-import { ChordListener, recognize } from '../chordlisten.js';
+import { ChordListener, recognize, chordSet } from '../chordlisten.js';
 import { NoteDetector } from './audionotes.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -30,7 +30,7 @@ const DEFAULTS = {
   sectAuto: true, sectStart: 0.6,
   mode: 'listen', wait: false, rate: 1, look: 3.2, labels: 'c', range: 'auto', tol: 'normal', latency: 0,
   liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false, freeAudio: null,
-  guideMute: false, audioIn: false, inVol: 1, inDevice: '', audioNotes: false,
+  guideMute: false, audioIn: false, inVol: 1, inDevice: '', audioNotes: false, noteSens: 0.5,
 };
 
 const STEM_COL = { vocals: '#ff62b6', backing: '#ff9bcf', drums: '#ffb52e', bass: '#ff8a4c', guitar: '#3fd3dc', piano: '#7aa7ff', other: '#9aa0ab', instrumental: '#3fd3dc', mix: '#9aa0ab', take: '#e5484d' };
@@ -595,7 +595,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
         const src = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(1024, 1, 1);
         const sink = ctx.createGain(); sink.gain.value = 0;
-        const det = new NoteDetector(ctx.sampleRate);
+        const det = new NoteDetector(ctx.sampleRate, { sens: S.noteSens });
         src.connect(proc); proc.connect(sink).connect(ctx.destination);
         const inLat = (stream.getAudioTracks()[0]?.getSettings?.().latency || 0.02) * 1000;
         proc.onaudioprocess = (e) => {
@@ -604,8 +604,11 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
           const nowP = performance.now();
           for (const ev of evs) {
             const ts = nowP - (det.t - ev.t) * 1000 - inLat;
-            if (ev.on) keyDown(ev.note, ev.vel, ts, 'audio');
-            else if (pressed.get(ev.note)?.src === 'audio') keyUp(ev.note, 'audio');
+            if (ev.silence) {
+              // jeu libre : un accord dure jusqu'au silence (touches et pédale relâchées)
+              for (const m of [...pressed.keys()]) if (pressed.get(m)?.src === 'audio') keyUp(m, 'audio');
+            } else if (ev.on) keyDown(ev.note, ev.vel, ts, 'audio');
+            else if (pressed.get(ev.note)?.src === 'audio' && !free) keyUp(ev.note, 'audio');
           }
         };
         noteIn = { src, proc, own, det };
@@ -635,8 +638,11 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       const box = $('#free', root);
       if (!box) return;
       // notes venues du son : l'accord est donné par l'écoute (plus fiable) ; ici seulement la note seule
-      const fromAudio = listener && notes.length >= 2 && notes.every((n) => pressed.get(n)?.src === 'audio' || ringing.has(n));
-      if (fromAudio) return;
+      // notes venues du son : elles s'accumulent jusqu'au silence ; si elles ne forment pas un accord connu,
+      // on laisse l'écoute globale (harmonie) le nommer
+      // notes venues du son : l'accord est nommé par l'écoute de l'harmonie (plus sûre qu'une note en trop)
+      const fromAudio = notes.length >= 2 && notes.every((n) => pressed.get(n)?.src === 'audio' || ringing.has(n));
+      if (fromAudio && listener) { audioNotesText(); return; }
       const ch = notes.length >= 2 ? nameChord(notes) : null;
       box.querySelector('[data-f="notes"]').textContent = notes.length ? [...new Set(notes.map((n) => FR_NOTES[n % 12]))].join(' · ') : '';
       if (!notes.length) { if (performance.now() - lastAudioChord > 1500) box.classList.add('idle'); return; }
@@ -700,6 +706,16 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     lastAudioChord = performance.now();
     const pcs = L.chroma.map((v, k) => [v, k]).filter(([v]) => v > 0.45).sort((a, b) => b[0] - a[0]).slice(0, 5).map(([, k]) => FR_NOTES[k]);
     showChord(r.name, pcs.join(' · '));
+    audioNotesText();
+  }
+  /** Notes reconnues de l'accord en cours (seulement celles qui en font partie, de la plus grave à la plus aiguë). */
+  function audioNotesText() {
+    const box = $('#free', root);
+    const aud = [...pressed.keys()].filter((n) => pressed.get(n)?.src === 'audio').sort((a, b) => a - b);
+    if (!box || !aud.length) return;
+    const set = shownChord ? chordSet(shownChord)?.set : null;
+    const keep = set ? aud.filter((n) => set.has(n % 12)) : aud;
+    if (keep.length) box.querySelector('[data-f="notes"]').textContent = [...new Set(keep.map((n) => FR_NOTES[n % 12]))].join(' · ');
   }
 
   async function startFree() {
@@ -1185,6 +1201,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const devs = inDevices.length ? inDevices : [{ id: '', label: 'Entrée par défaut' }];
     const inMore = `
           <label class="sw-line"><input type="checkbox" data-set="audioNotes" ${S.audioNotes ? 'checked' : ''}> <span><b>Reconnaître mes notes dans le son</b><br><small class="muted">notes qui tombent, score et « Attendre » avec ton piano branché en audio, sans MIDI</small></span></label>
+          <label class="fld"><span>Sensibilité de l’écoute <small class="muted">(plus haut : plus de notes dans les accords, plus de risque de notes en trop)</small></span><input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-set="noteSens" aria-label="Sensibilité de l’écoute des notes"></label>
           <label>Entrée<select data-set="inDevice">${devs.map((d) => `<option value="${esc(d.id)}" ${d.id === (S.inDevice || audioIn?.deviceId || '') ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
           <p class="muted small">Branche la sortie casque (Phones) de la P-95 sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
     return `
@@ -1335,7 +1352,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     }
     if (set === 'audioNotes') { audioNotes(t.checked); return; }
     let v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
-    if (['hearMine', 'liveVol', 'inVol', 'master', 'metroVol'].includes(set)) v /= 100;
+    if (['hearMine', 'liveVol', 'inVol', 'master', 'metroVol', 'noteSens'].includes(set)) v /= 100;
     // bouger le curseur du guide ou du clavier les rallume s'ils étaient coupés
     if (set === 'hearMine' && S.guideMute && v > 0) { S.guideMute = false; t.closest('.trk')?.querySelector('.ms')?.classList.remove('on'); }
     if (set === 'liveVol' && !S.liveSound && v > 0) { S.liveSound = true; t.closest('.trk')?.querySelector('.ms')?.classList.remove('on'); }
@@ -1345,6 +1362,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (em) em.textContent = set === 'look' ? `${v.toFixed(1)} s` : `${v} ms`;
     if (!synth) return;
     if (set === 'inVol') audioIn?.setVol(v);
+    if (set === 'noteSens' && noteIn) noteIn.det.o.sens = v;
     if (set === 'hearMine') applyGuide();
     if (set === 'liveSound' || set === 'liveVol') synth.setBus('live', S.liveSound ? S.liveVol : 0);
     if (set === 'liveInst') { synth.liveInst = v; synth.bank.load(v); }

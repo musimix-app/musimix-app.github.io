@@ -108,6 +108,9 @@ export class NoteDetector {
     for (let k = 8; k < NL / 2 && (k * sr) / NL < 5000; k += 4) { nAvg += Nz[k]; nc++; }
     nAvg /= nc || 1;
     const gate = top > this.absMin && top > nAvg * (12 + 20 * (1 - this.o.sens));
+    // silence (plus de touche ni de pédale) : signalé une fois, ~0,15 s après la fin du son
+    if (gate) { this.quietF = 0; this.heard = true; }
+    else if (++this.quietF === 7 && this.heard) { this.heard = false; ev.push({ silence: true, t: now }); }
     // niveau de référence qui suit doucement le volume (le grave de la P-95 comme un micro lointain)
     this.level = Math.max(top, this.level * 0.995, 1e-6);
     const floor = Math.max(this.level * (0.012 + 0.03 * (1 - this.o.sens)), nAvg * 3);
@@ -136,20 +139,37 @@ export class NoteDetector {
       let sup = 0; for (const [v] of hs) if (v > floor * 2.5) sup++;
       return { s, hs, sup, f1, best };
     };
+    // harmonie entendue (énergie de chaque note Do..Si, toutes octaves) : une note qui en fait partie
+    // est acceptée plus facilement dans un accord ; une note étrangère doit être nette
+    const chroma = new Float32Array(12);
+    for (let k = 2; k < NL / 2 && (k * sr) / NL < 2200; k++) {
+      if (!pk[k] || M[k] < floor) continue;
+      const f = (k * sr) / NL; if (f < 60) continue;
+      const mm = 69 + 12 * Math.log2(f / 440), r = Math.round(mm);
+      if (Math.abs(mm - r) > 0.3) continue;
+      chroma[((r % 12) + 12) % 12] += Math.pow(M[k], 0.7) * (f < 500 ? 1.2 : 1);
+    }
+    const cmax = Math.max(...chroma, 1e-9);
+    const ch = this.ch || (this.ch = new Float32Array(12));
+    for (let c = 0; c < 12; c++) ch[c] = ch[c] * 0.5 + (chroma[c] / cmax) * 0.5;
+    const inHarm = (m) => ch[m % 12] > 0.4 - 0.15 * this.o.sens;
     const found = [];
     let first = 0;
+    const thr = Math.pow(this.level, 0.7) * (0.04 + 0.08 * (1 - this.o.sens));
     for (let it = 0; gate && it < this.o.poly; it++) {
       let bm = -1, bs = 0, bh = null;
       for (let m = LO; m <= HI; m++) {
         if (found.some((f) => f.m === m)) continue;
         const r = sal(m, R);
-        // après la 1re note, ce qui reste doit ressembler à une vraie note (fondamentale + plusieurs harmoniques)
-        if (it > 0 && (r.sup < Math.min(3, r.hs.length) || r.f1 < r.best * 0.3)) continue;
+        if (it > 0) {
+          const h = inHarm(m);
+          // après la 1re note, ce qui reste doit ressembler à une vraie note (fondamentale + harmoniques)
+          if (r.sup < Math.min(h ? 2 : 3, r.hs.length) || r.f1 < r.best * (h ? 0.15 : 0.3)) continue;
+          if (r.s < first * (h ? this.o.rel * 0.35 : this.o.rel) || r.s < thr * (h ? 0.5 : 1)) continue;
+        } else if (r.s < thr) continue;
         if (r.s > bs) { bs = r.s; bm = m; bh = r.hs; }
       }
       if (bm < 0) break;
-      const thr = Math.pow(this.level, 0.7) * (0.05 + 0.08 * (1 - this.o.sens));
-      if (bs < thr || (first && bs < first * this.o.rel)) break;
       if (!first) first = bs;
       found.push({ m: bm, s: bs, hs: bh });
       // retire ses harmoniques du spectre restant
@@ -195,11 +215,14 @@ export class NoteDetector {
         if (f.s > a.peak) a.peak = f.s;
       }
     }
-    // fin des notes : disparues 3 fois de suite, ou retombées bien en dessous de leur attaque
+    // fin des notes : une note allumée reste tant que ses propres harmoniques sonnent encore
+    // (pédale, son qui diminue), même si d'autres notes plus fortes sont arrivées
     for (const [m, a] of [...this.active]) {
-      const f = cand.get(m);
-      if (!f) a.low++;
-      if (a.low >= 6 || (f && f.s < a.peak * 0.08)) { this.active.delete(m); this.ended.set(m, now); ev.push({ off: true, note: m, t: now - lag }); }
+      const own = amp(m, M).slice(0, 4).reduce((s, [v]) => s + Math.max(0, v - nAvg * 2), 0);
+      a.own = own; a.ownPeak = Math.max(a.ownPeak || 0, own);
+      const alive = own > a.ownPeak * (0.035 - 0.02 * this.o.sens) && own > nAvg * 6;
+      if (cand.has(m) || alive) a.low = 0; else a.low++;
+      if (a.low >= 4) { this.active.delete(m); this.ended.set(m, now); ev.push({ off: true, note: m, t: now - lag }); }
     }
   }
 
