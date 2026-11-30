@@ -687,7 +687,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       }
     }
     $('#free [data-f="ear"]', root)?.classList.toggle('on', !!listener);
-    const sv = $('#free [data-f="sens"]', root); if (sv) sv.hidden = !listener;
+
     const lv = $('#free [data-f="lv"]', root); if (lv) lv.hidden = !listener;
   }
   function onListen(L) {
@@ -736,7 +736,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       box.id = 'free'; box.className = 'idle';
       box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em><span class="flv" data-f="lv" hidden><i></i></span></div>
         <div class="fh" data-f="hist"></div>
-        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><label class="fsens" data-f="sens" hidden title="Sensibilité de l’écoute : plus à droite, plus de notes dans les accords">Sensibilité <input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-f="sensv"></label><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
+        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><label class="fsens" data-f="sens" title="Sensibilité de l’écoute : plus à droite, plus de notes dans les accords">Sensibilité <input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-f="sensv"></label><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
       el.stage.appendChild(box);
       box.addEventListener('input', (e) => {
         if (e.target.dataset.f !== 'sensv') return;
@@ -1412,6 +1412,8 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
 
   return {
     open, toast, audio, startFree,
+    // occupé : lecture, enregistrement de ta prise, calage du clavier (pas de rechargement à ce moment-là)
+    isBusy: () => !!(transport?.playing || rec || calib?.running || waiting),
     notes: noteBus,
     synth: () => synth,
     /** jouer / relâcher une note depuis une autre interface (exercices) */

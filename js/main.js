@@ -847,15 +847,11 @@ class App extends EventTarget {
   }
 
   registerSW() {
-    if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
-    navigator.serviceWorker.register('sw.js').then((reg) => {
-      reg.addEventListener('updatefound', () => {
-        const w = reg.installing;
-        w?.addEventListener('statechange', () => {
-          if (w.state === 'installed' && navigator.serviceWorker.controller) toast('Nouvelle version installée : elle sera active au prochain lancement.', 5000);
-        });
-      });
-    }).catch(() => {});
+    // nouvelle version : rechargement automatique dès que rien n'est en cours (lecture, séparation, calage…)
+    import('./swupdate.js').then(({ autoUpdate }) => autoUpdate({
+      canReload: () => !this.engine?.playing && !this.jobs.size && !document.getElementById('busy') && !document.querySelector('dialog[open]') && !this.app?.recording,
+      notify: () => toast('Nouvelle version prête : elle s’installera dès la fin de ce que tu fais.', 5000),
+    }));
   }
 }
 

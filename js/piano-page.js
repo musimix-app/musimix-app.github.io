@@ -11,6 +11,11 @@ keepScreenOn();
 const app = mountKeys(document.getElementById('app'), { soundsBase: 'assets/sounds/' });
 const input = document.getElementById('file');
 window.mmxPiano = app; // pour les tests
+// la page Piano vérifie aussi les mises à jour (sinon elle pouvait rester longtemps sur une ancienne version)
+import('./swupdate.js').then(({ autoUpdate }) => autoUpdate({
+  canReload: () => !app.isBusy?.(),
+  notify: () => app.toast?.('Nouvelle version prête : elle s’installera à la prochaine pause.', 5000),
+}));
 const school = mountSchool(document.body, app);
 window.mmxSchool = school;
 document.getElementById('btn-school').addEventListener('click', () => school.show());
