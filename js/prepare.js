@@ -129,14 +129,14 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
   // ── 6. tablature texte jointe : chaque note calée sur la guitare (ou le morceau entier)
   if (tabsync && fresh.score?.fmt === 'asciitab') {
     try {
-      const [{ parseAsciiTab }, TS, { decodeAt }] = await Promise.all([import('./asciitab.js'), import('./tabsync.js'), import('./wav.js')]);
+      const [{ parseAsciiTab, applyRepeats }, TS, { decodeAt }] = await Promise.all([import('./asciitab.js'), import('./tabsync.js'), import('./wav.js')]);
       const gtr = fresh.stems.find((x) => x.kind === 'guitar' && x.sep);
       const src = gtr || fresh.stems.find((x) => x.kind === 'mix') || fresh.stems[0];
       onProgress({ progress: 0.98, message: 'Calage de la tablature…' });
       const buf = await decodeAt(await db.getBlob(src.blobId), TS.TS_SR);
       const x = new Float32Array(buf.length);
       for (let c = 0; c < buf.numberOfChannels; c++) { const ch = buf.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += ch[i] / buf.numberOfChannels; }
-      const parsed = parseAsciiTab(await (await db.getBlob(fresh.score.blobId)).text());
+      const parsed = applyRepeats(parseAsciiTab(await (await db.getBlob(fresh.score.blobId)).text()), fresh.score.repeats);
       const r = await TS.alignTab(parsed, x, { onProgress: (p) => onProgress({ progress: 0.98 + 0.02 * (p.progress || 0), message: 'Tablature : ' + (p.message || '') }), startAt: fresh.score.tabStart ?? null });
       fresh.score.tabSync = { v: 1, ev: r.events, conf: r.conf, src: gtr ? 'guitar' : 'mix', at: Date.now() };
       report.tab = { notes: r.events.length, conf: r.conf };

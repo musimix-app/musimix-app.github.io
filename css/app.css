@@ -1708,6 +1708,9 @@ html, body { touch-action: pan-x pan-y; }
 .atab-h { margin: 18px 0 2px; font: 700 12px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
 .atab-rep { margin-left: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--chord) 55%, transparent); color: var(--chord); letter-spacing: 0; text-transform: none; font-weight: 700; white-space: nowrap; }
 .atab-pass { font-weight: 800; }
+.atab-h { cursor: pointer; } .atab-h:hover .atab-rep { background: color-mix(in srgb, var(--chord) 12%, transparent); }
+.atab-rep.auto { opacity: .45; border-style: dashed; } .atab-h:hover .atab-rep.auto { opacity: 1; }
+.atab-np { opacity: .7; }
 .atab-sys { display: block; margin: 4px 0 10px; max-width: 100%; height: auto; break-inside: avoid; }
 .atab-sys .tl { stroke: var(--line-2, #999); stroke-width: 1; }
 .atab-sys .tb { stroke: var(--ink-3); stroke-width: 1.2; }

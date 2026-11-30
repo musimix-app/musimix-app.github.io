@@ -147,7 +147,7 @@ export function columnTemplates(tab) {
  * Cale la tab sur l'audio. Renvoie { times: [t par événement], conf (0..1), start, end }.
  * x : Float32Array mono à TS_SR.
  */
-export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, hpen: 0, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04, jump: 0.4 };
+export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, hpen: 0, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04, jump: 0.4, jumpAuto: 1.2 };
 
 /**
  * Reprises : une partie notée « x4 » est recopiée 4 fois ; une partie « à répéter tout au long » (repeat: 'loop')
@@ -162,7 +162,7 @@ function unroll(parsed) {
   return { parsed: { systems }, orig, pass, loops: systems.map((sys) => sys.repeat === 'loop') };
 }
 
-export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = null } = {}) {
+export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = null, autoRepeat = true } = {}) {
   const O = TS_OPT;
   const U = unroll(parsedIn);
   const parsed = U.parsed;
@@ -193,8 +193,12 @@ export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = n
   // retours possibles : début d'une partie en boucle ← fin de cette partie ou de n'importe quelle partie après elle
   const backTo = new Map(); // ligne de début → [lignes de fin]
   const endRows = new Set([S - 1]);
+  // aucune reprise écrite : la tab est souvent notée une fois par partie alors que le morceau les rejoue.
+  // On autorise alors à reprendre n'importe quelle partie (plus coûteux qu'une reprise écrite).
+  const auto = autoRepeat && !parsedIn.systems.some((x) => x.repeat && x.repeat !== 1);
+  const jumpCost = auto ? O.jumpAuto : O.jump;
   U.loops.forEach((lp, k) => {
-    if (!lp || span[k].a < 0) return;
+    if (!(lp || (auto && parsed.systems[k].repeat !== 1)) || span[k].a < 0) return;
     const src = [];
     for (let j = k; j < span.length; j++) if (span[j].b >= 0) { src.push(span[j].b); endRows.add(span[j].b); }
     backTo.set(span[k].a, src);
@@ -231,7 +235,7 @@ export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = n
         if (a <= b && a <= l) { v = a; d = 0; } else if (b <= l) { v = b; d = 1; } else { v = l; d = 2; }
       }
       const srcs = t ? backTo.get(i) : null;
-      if (srcs) for (const j of srcs) { const w = prev[j] + c + O.jump; if (w < v) { v = w; d = 4; jumpFrom.set(i * T + t, j); } }
+      if (srcs) for (const j of srcs) { const w = prev[j] + c + jumpCost; if (w < v) { v = w; d = 4; jumpFrom.set(i * T + t, j); } }
       cur[i] = v; dir[i * T + t] = d;
     }
     for (const r of endRows) if (cur[r] < best.v) best = { v: cur[r], i: r, t };
@@ -333,15 +337,17 @@ export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = n
   let lastSys = -1;
   for (let e = 0; e < nE; e++) {
     const sy = evOf[e].sys, o = U.orig[sy];
+    const lp = U.loops[sy] || (auto && parsed.systems[sy].repeat !== 1);
     if (sy !== lastSys || occ[e].jumped) {
-      if (U.loops[sy]) seen.set(o, (seen.get(o) || 0) + 1);
+      if (lp) seen.set(o, (seen.get(o) || 0) + 1);
       lastSys = sy;
     }
-    passes.push(U.loops[sy] ? seen.get(o) : U.pass[sy]);
+    passes.push(lp ? seen.get(o) : U.pass[sy]);
   }
   const loopN = Math.max(0, ...[...seen.values()]);
+  const repeated = [...seen].filter(([, n]) => n > 1).map(([k, n]) => [k, n]);
   return {
     times, conf: +conf.toFixed(3), start: times.find((x) => x != null), end: [...times].reverse().find((x) => x != null),
-    events: evOf.map((e, k) => [U.orig[e.sys], e.col, times[k], passes[k]]), loops: loopN,
+    events: evOf.map((e, k) => [U.orig[e.sys], e.col, times[k], passes[k]]), loops: loopN, repeated, auto,
   };
 }

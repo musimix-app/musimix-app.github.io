@@ -58,6 +58,17 @@ export function parseAsciiTab(text) {
   return { systems };
 }
 
+/** Reprises choisies à la main (score.repeats : { n° de partie : 1 | 2… | 'loop' }) : remplacent celles du texte. */
+export function applyRepeats(parsed, repeats) {
+  for (const [k, v] of Object.entries(repeats || {})) {
+    const sys = parsed.systems[+k];
+    if (!sys) continue;
+    if (v === 'auto' || v == null) continue;
+    sys.repeat = v === 1 ? 1 : v;
+  }
+  return parsed;
+}
+
 export function isAsciiTab(text) { return parseAsciiTab(text).systems.length >= 1; }
 
 /** Jetons d'une corde : frettes (nombres), x, techniques, barres. */
@@ -137,8 +148,8 @@ export function renderAsciiTab(parsed, { width = 700, scale = 1 } = {}) {
     let cols = Math.max(...sys.rows.map((r) => r.length));
     // tirets vides en queue retirés une fois pour toutes
     while (cols > 1 && sys.rows.every((r) => (r[cols - 1] || '-') === '-' || r[cols - 1] === ' ')) cols--;
-    const rp = sys.repeat === 'loop' ? '↻ en boucle' : sys.repeat ? `× ${sys.repeat}` : '';
-    if (sys.label || rp) html += `<h4 class="atab-h" data-sys="${si}">${sys.label ? esc(sys.label) : ''}${rp ? ` <span class="atab-rep" title="${sys.repeat === 'loop' ? 'Rejouée autant de fois que dans le morceau' : `Jouée ${sys.repeat} fois`}">${rp}<b class="atab-pass"></b></span>` : ''}</h4>`;
+    const rp = sys.repeat === 'loop' ? '↻ en boucle' : sys.repeat > 1 ? `× ${sys.repeat}` : sys.repeat === 1 ? '1 fois' : '';
+    html += `<h4 class="atab-h" data-sys="${si}" title="Touche pour dire combien de fois cette partie est jouée">${sys.label ? esc(sys.label) : `<span class="atab-np">Partie ${si + 1}</span>`} <span class="atab-rep${rp ? '' : ' auto'}">${rp || '↻'}<b class="atab-pass"></b></span></h4>`;
     const cuts = cutCols(sys.rows, cols);
     let c0 = 0;
     while (c0 < cols) {
@@ -157,7 +168,7 @@ export class AsciiTabView {
   get cfg() { return this.o.song.score; }
   async mount(bytes) {
     this.text = new TextDecoder().decode(bytes);
-    this.parsed = parseAsciiTab(this.text);
+    this.parsed = applyRepeats(parseAsciiTab(this.text), this.cfg.repeats);
     this.setSync(this.cfg.tabSync, false);
     this.draw();
     this._ro = new ResizeObserver(() => { const w = this.host.clientWidth; if (Math.abs(w - (this._w || 0)) > 20) this.draw(); });
@@ -207,8 +218,9 @@ export class AsciiTabView {
     if (e.sys !== this._passSys || e.pass !== this._pass) {
       this.host.querySelectorAll('.atab-pass').forEach((b) => { b.textContent = ''; });
       const sys = this.parsed.systems[e.sys];
-      const b = sys?.repeat && this.host.querySelector(`.atab-h[data-sys="${e.sys}"] .atab-pass`);
-      if (b) b.textContent = ` · passage ${e.pass}${typeof sys.repeat === 'number' ? ` / ${sys.repeat}` : ''}`;
+      const b = sys && this.host.querySelector(`.atab-h[data-sys="${e.sys}"] .atab-pass`);
+      const many = this.ev.some((x) => x.sys === e.sys && x.pass > 1);
+      if (b && many) b.textContent = ` passage ${e.pass}${typeof sys.repeat === 'number' && sys.repeat > 1 ? ` / ${sys.repeat}` : ''}`;
       this._passSys = e.sys; this._pass = e.pass;
     }
     if (scroll && sv !== this._svg) {
@@ -218,6 +230,8 @@ export class AsciiTabView {
     this._svg = sv;
   }
   onClick(e) {
+    const h = e.target.closest('.atab-h');
+    if (h) { this.o.onRepeat?.(+h.dataset.sys, h); return; }
     if (!this.ev?.length) return;
     const el = e.target.closest('.atab-sys');
     const sv = el && this.svgs.find((s) => s.el === el);
@@ -235,6 +249,8 @@ export class AsciiTabView {
     }
     if (best) this.o.engine?.seek?.(Math.max(0, best.t - 0.05));
   }
+  /** Reprises changées à la main : on relit la tab et on redessine. */
+  reparse() { this.parsed = applyRepeats(parseAsciiTab(this.text), this.cfg.repeats); this.draw(); }
   setScale(f) { this.cfg.scale = Math.max(0.6, Math.min(2, Math.round(f * 10) / 10)); this.o.save?.(); this.draw(); }
   setLayout() {} setTrack() {} nudge() {} applySync() {} autoStart() {} userPlay() {}
   scoreLyrics() { return null; }
