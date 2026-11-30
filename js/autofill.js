@@ -158,7 +158,8 @@ export function autofill(comp, key, { inScope = () => true, count = 3, seed = Da
       for (let h = 0; h < halves; h++) {
         const nm = b.c[h] || '', sug = !!b.s?.[h];
         const target = (!nm || sug) && inScope(si, bi);
-        slots.push({ si, bi, h, kind: s.kind, pos: bi, n: s.bars.length, lastHalf: h === halves - 1, fixed: target ? null : nm || null });
+        // out : case vide hors de la portée choisie (ex. « Seulement l'intro ») : jamais remplie
+        slots.push({ si, bi, h, kind: s.kind, pos: bi, n: s.bars.length, lastHalf: h === halves - 1, fixed: target ? null : nm || null, out: !target && !nm });
       }
     });
   });
@@ -242,7 +243,7 @@ export function autofill(comp, key, { inScope = () => true, count = 3, seed = Da
   }
   // propositions différentes les unes des autres (au moins un quart des cases change)
   runs.sort((a, b) => b.clean - a.clean);
-  const tIdx = slots.map((s, i) => (s.fixed ? -1 : i)).filter((i) => i >= 0);
+  const tIdx = slots.map((s, i) => (s.fixed || s.out ? -1 : i)).filter((i) => i >= 0);
   const sets = [];
   for (const r of runs) {
     const names = tIdx.map((i) => r.seq[i].name);
