@@ -2770,6 +2770,10 @@ export class PlayerView {
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
+          { icon: 'mix', label: this.r20On ? '✓ Zoom R20 : potards et lecture (activé)' : 'Zoom R20 : piloter avec ses potards', action: () => {
+            this.r20On = !this.r20On; this.app.setPref('r20', this.r20On);
+            if (this.r20On) this.r20Start(true); else { this.r20Stop(); toast('R20 : pilotage coupé'); }
+          } },
           { head: 'Finaliser et partager' },
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
           { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
