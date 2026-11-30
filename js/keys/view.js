@@ -15,6 +15,7 @@ import { StaffView } from './staff.js';
 import { takeNotes, takeToMidi, renderTake, download } from './recorder.js';
 import { addFiles } from './mylib.js';
 import { AudioIn } from './audioin.js';
+import { ChordListener, recognize } from '../chordlisten.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -27,7 +28,7 @@ const store = {
 const DEFAULTS = {
   sectAuto: true, sectStart: 0.6,
   mode: 'listen', wait: false, rate: 1, look: 3.2, labels: 'c', range: 'auto', tol: 'normal', latency: 0,
-  liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false,
+  liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false, freeAudio: null,
   guideMute: false, audioIn: false, inVol: 1, inDevice: '',
 };
 
@@ -591,22 +592,68 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       if (!box) return;
       const ch = notes.length >= 2 ? nameChord(notes) : null;
       box.querySelector('[data-f="notes"]').textContent = notes.length ? [...new Set(notes.map((n) => FR_NOTES[n % 12]))].join(' · ') : '';
-      if (!notes.length) { box.classList.add('idle'); return; }
+      if (!notes.length) { if (performance.now() - lastAudioChord > 1500) box.classList.add('idle'); return; }
+      lastMidiChord = performance.now();
       box.classList.remove('idle');
-      if (ch && ch !== shownChord) {
-        shownChord = ch;
-        const big = box.querySelector('[data-f="chord"]');
-        big.textContent = ch; big.classList.remove('flip'); void big.offsetWidth; big.classList.add('flip');
-        box.querySelector('[data-f="fr"]').textContent = frChord(ch);
-        if (chordHist[chordHist.length - 1] !== ch) { chordHist.push(ch); if (chordHist.length > 12) chordHist.shift(); }
-        box.querySelector('[data-f="hist"]').innerHTML = chordHist.map((c, i) => `<span class="${i === chordHist.length - 1 ? 'on' : ''}">${esc(c)}</span>`).join('');
-      } else if (!ch && notes.length === 1) {
+      if (ch && ch !== shownChord) showChord(ch);
+      else if (!ch && notes.length === 1) {
         shownChord = null;
         box.querySelector('[data-f="chord"]').textContent = FR_NOTES[notes[0] % 12];
         box.querySelector('[data-f="fr"]').textContent = noteLabel(notes[0]);
       }
     }, 60);
   }
+  function showChord(ch, notesText = null) {
+    const box = $('#free', root);
+    if (!box) return;
+    box.classList.remove('idle');
+    if (notesText != null) box.querySelector('[data-f="notes"]').textContent = notesText;
+    if (ch === shownChord) return;
+    shownChord = ch;
+    const big = box.querySelector('[data-f="chord"]');
+    big.textContent = ch; big.classList.remove('flip'); void big.offsetWidth; big.classList.add('flip');
+    box.querySelector('[data-f="fr"]').textContent = frChord(ch);
+    if (chordHist[chordHist.length - 1] !== ch) { chordHist.push(ch); if (chordHist.length > 12) chordHist.shift(); }
+    box.querySelector('[data-f="hist"]').innerHTML = chordHist.map((c, i) => `<span class="${i === chordHist.length - 1 ? 'on' : ''}">${esc(c)}</span>`).join('');
+  }
+
+  // ── jeu libre à l'oreille : l'accord est reconnu dans le son (piano branché en audio, Zoom R20, micro)
+  let listener = null, lastMidiChord = 0, lastAudioChord = 0, cand = null, candN = 0, quiet = 0;
+  async function freeListen(on) {
+    listener?.stop(); listener = null;
+    S.freeAudio = on; saveSettings();
+    if (on) {
+      try {
+        listener = new ChordListener();
+        await listener.start(S.inDevice || undefined);
+        listener.onFrame = onListen;
+        toast(`J’écoute l’accord dans le son${audioIn?.label ? ` (${audioIn.label})` : ''}`);
+      } catch (err) {
+        listener = null; S.freeAudio = false; saveSettings();
+        toast(err?.name === 'NotAllowedError' ? 'Accès au micro refusé : autorise-le dans le navigateur' : 'Impossible d’écouter cette entrée audio', 5000);
+      }
+    }
+    $('#free [data-f="ear"]', root)?.classList.toggle('on', !!listener);
+    const lv = $('#free [data-f="lv"]', root); if (lv) lv.hidden = !listener;
+  }
+  function onListen(L) {
+    if (!free) return;
+    const lv = $('#free [data-f="lv"] i', root);
+    if (lv) lv.style.transform = `scaleX(${Math.min(1, (L.rms || 0) * 12)})`;
+    // le clavier MIDI a la priorité quand il joue
+    if (performance.now() - lastMidiChord < 1500 || pressed.size) return;
+    const box = $('#free', root);
+    if (!L.active) { if (++quiet >= 6 && box && !pressed.size) { box.classList.add('idle'); cand = null; candN = 0; } return; }
+    quiet = 0;
+    const r = recognize(L.chroma);
+    if (!r || r.score < 0.8) return;
+    if (r.name === cand) candN++; else { cand = r.name; candN = 1; }
+    if (candN < 3) return; // ~0,3 s stable
+    lastAudioChord = performance.now();
+    const pcs = L.chroma.map((v, k) => [v, k]).filter(([v]) => v > 0.45).sort((a, b) => b[0] - a[0]).slice(0, 5).map(([, k]) => FR_NOTES[k]);
+    showChord(r.name, pcs.join(' · '));
+  }
+
   async function startFree() {
     await audio().catch(() => {});
     if (transport) { transport.pause(); synth?.stopAll(); }
@@ -622,22 +669,27 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (!box) {
       box = document.createElement('div');
       box.id = 'free'; box.className = 'idle';
-      box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em></div>
+      box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em><span class="flv" data-f="lv" hidden><i></i></span></div>
         <div class="fh" data-f="hist"></div>
-        <div class="fa"><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
+        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
       el.stage.appendChild(box);
       box.addEventListener('click', (e) => {
         const f = e.target.closest('[data-f]')?.dataset.f;
         if (f === 'clear') { chordHist.length = 0; trails.length = 0; shownChord = null; box.querySelector('[data-f="hist"]').innerHTML = ''; box.querySelector('[data-f="chord"]').textContent = 'Joue un accord'; box.querySelector('[data-f="fr"]').textContent = ''; }
         if (f === 'quit') stopFree(true);
+        if (f === 'ear') freeListen(!listener);
       });
     }
     box.hidden = false;
-    if (!midi.devices.length) toast('Joue avec ta P-95 (MIDI), les touches à l’écran ou le clavier de l’ordinateur', 5000);
+    // à l'oreille : choix gardé ; la première fois, automatique s'il n'y a pas de clavier MIDI ou si l'entrée audio est allumée
+    const ear = S.freeAudio ?? (!midi.devices.length || !!audioIn?.on);
+    if (ear) freeListen(true);
+    else if (!midi.devices.length) toast('Joue avec ta P-95 (MIDI), les touches à l’écran, ou touche « Écouter le son » si le piano est branché en audio', 6000);
   }
   function stopFree(toHome = false) {
     if (!free) return;
     free = false; trails.length = 0; ringing.clear();
+    listener?.stop(); listener = null;
     root.classList.remove('free-mode');
     const box = $('#free', root); if (box) box.hidden = true;
     if (toHome) { el.empty.hidden = false; el.title.textContent = 'Aucun morceau'; el.artist.textContent = 'Dépose un MIDI, un pack MusiMix ou une grille'; }
