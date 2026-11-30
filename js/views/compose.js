@@ -157,6 +157,13 @@ export class ComposeView {
   bindDrag() {
     if (this._dragBound) return;
     this._dragBound = true;
+    // poignée ⠿ d'une partie : glisser pour changer l'ordre (souris et tactile)
+    this.el.addEventListener('pointerdown', (e) => {
+      const g = e.target.closest('[data-grip]');
+      if (!g || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      this.secDrag(e, g);
+    });
     this.el.addEventListener('pointerdown', (e) => {
       const bar = e.target.closest('.cp-bar');
       if (!bar || e.pointerType !== 'mouse' || e.button !== 0 || e.shiftKey) return;
@@ -175,6 +182,115 @@ export class ComposeView {
       this.el.querySelectorAll('.cp-bar').forEach((x) => x.classList.toggle('cp-rng', this.inRange(+x.dataset.si, +x.dataset.bi)));
     });
     document.addEventListener('pointerup', () => { if (this._dragFrom && this._dragged) { this._noClickUntil = performance.now() + 120; this.render(); } this._dragFrom = null; this._dragged = false; });
+  }
+
+  /**
+   * Glisser une partie (couplet, refrain…) à une autre place.
+   * Les parties se replient en douceur, celle qu'on tient suit le doigt, les autres s'écartent (animations FLIP),
+   * puis tout se redéplie à la nouvelle place.
+   */
+  secDrag(e, grip) {
+    const secEl = grip.closest('.cp-sec'), wrap = secEl?.parentElement;
+    if (!wrap) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const EASE = 'cubic-bezier(.2,.8,.2,1)';
+    const scroller = (() => { for (let n = wrap.parentElement; n; n = n.parentElement) { const o = getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n; } return document.scrollingElement; })();
+    const view = () => (scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect());
+    const secs = () => [...wrap.querySelectorAll(':scope > .cp-sec')];
+    const tops = () => new Map(secs().map((x) => [x, x.getBoundingClientRect().top]));
+    // FLIP : chaque partie (sauf celle qu'on tient) glisse de son ancienne place à la nouvelle
+    const flip = (before, ms = 220) => {
+      if (calm) return;
+      for (const x of secs()) {
+        if (x === secEl || !before.has(x)) continue;
+        const d = before.get(x) - x.getBoundingClientRect().top;
+        if (!d) continue;
+        x.style.transition = 'none'; x.style.transform = `translateY(${d}px)`;
+        x.getBoundingClientRect();
+        x.style.transition = `transform ${ms}ms ${EASE}`; x.style.transform = '';
+      }
+    };
+    const y0 = e.clientY;
+    let started = false, lastY = y0, grab = 0, raf = 0;
+    // place « au repos » de la partie tenue (sans son décalage)
+    const restTop = () => secEl.getBoundingClientRect().top - (parseFloat(secEl.dataset.dy) || 0);
+    const follow = () => { const dy = lastY - grab - restTop(); secEl.dataset.dy = dy; secEl.style.transform = `translateY(${dy}px) scale(1.02)`; };
+    const place = () => {
+      const r = secEl.getBoundingClientRect(), mid = r.top + r.height / 2;
+      const list = secs(), at = list.indexOf(secEl);
+      const prev = list[at - 1], next = list[at + 1];
+      const before = tops();
+      if (prev && mid < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) wrap.insertBefore(secEl, prev);
+      else if (next && mid > next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2) next.after(secEl);
+      else return;
+      flip(before, 200);
+      follow();
+    };
+    const loop = () => {
+      raf = 0;
+      if (!started) return;
+      const v = view(), d = lastY < v.top + 70 ? -(v.top + 70 - lastY) / 5 : lastY > v.bottom - 70 ? (lastY - (v.bottom - 70)) / 5 : 0;
+      if (d) scroller.scrollBy(0, Math.max(-18, Math.min(18, d)));
+      follow(); place();
+      if (d) raf = requestAnimationFrame(loop);
+    };
+    const begin = () => {
+      started = true;
+      const before = tops();
+      const grabIn = y0 - secEl.getBoundingClientRect().top;
+      wrap.classList.add('cp-reorder');
+      secEl.classList.add('cp-dragging');
+      secEl.style.transition = 'none';
+      // la partie tenue reste sous le doigt : on fait défiler pour compenser le repli
+      const r = secEl.getBoundingClientRect();
+      grab = Math.min(grabIn, r.height / 2);
+      scroller.scrollBy(0, r.top - (y0 - grab));
+      flip(before, 260);
+      follow();
+    };
+    const move = (ev) => {
+      lastY = ev.clientY;
+      if (!started) { if (Math.abs(lastY - y0) < 5) return; begin(); }
+      if (!raf) raf = requestAnimationFrame(loop);
+    };
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      cancelAnimationFrame(raf); raf = 0;
+      if (!started) return;
+      const order = secs().map((x) => +x.dataset.si);
+      const ids = this.c.sections.map((x) => x.id);
+      const finish = () => {
+        // place de chaque partie (repliée) juste avant de tout redéplier
+        const before = new Map(secs().map((x) => [ids[+x.dataset.si], x.getBoundingClientRect().top]));
+        const changed = !order.every((v, k) => v === k);
+        if (changed) {
+          this.snap();
+          const old = this.c.sections;
+          this.c.sections = order.map((k) => old[k]);
+          this.sel = null; this.range = null;
+          this.changed({ snap: false });
+        } else this.render();
+        // redéplier en douceur : chaque partie part de sa place repliée
+        if (!calm) for (const x of this.el.querySelectorAll('.cp-sec')) {
+          const id = this.c.sections[+x.dataset.si]?.id;
+          const d = before.has(id) ? before.get(id) - x.getBoundingClientRect().top : 0;
+          x.style.transition = 'none'; x.style.transform = d ? `translateY(${d}px)` : ''; x.style.opacity = '.6';
+          x.getBoundingClientRect();
+          x.style.transition = `transform 320ms ${EASE}, opacity 320ms ease`; x.style.transform = ''; x.style.opacity = '';
+        }
+        const moved = this.el.querySelectorAll('.cp-sec')[order.indexOf(+secEl.dataset.si)];
+        if (moved && changed) { moved.classList.add('cp-dropped'); setTimeout(() => moved.classList.remove('cp-dropped'), 900); moved.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }); }
+        if (changed) toast('Ordre des parties changé (Annuler pour revenir)');
+      };
+      // la partie tenue se pose à sa place, puis tout se redéplie
+      if (calm) { finish(); return; }
+      secEl.style.transition = `transform 180ms ${EASE}`;
+      secEl.style.transform = 'translateY(0) scale(1)';
+      secEl.dataset.dy = 0;
+      setTimeout(finish, 170);
+    };
+    // écoute sur la fenêtre : la partie change de place dans la page pendant le glisser (une capture du pointeur serait perdue)
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
 
   /** Forme imposée pour une case (dessinée ou position choisie) : { frets } guitare, { notes } piano. */
@@ -271,6 +387,7 @@ export class ComposeView {
       }).join('');
       return `<section class="cp-sec k-${s.kind}${s.collapsed ? ' closed' : ''}" data-si="${si}">
         <div class="cp-sec-h">
+          <button class="cp-grip" data-grip="${si}" title="Glisser pour changer l’ordre des parties" aria-label="Déplacer « ${esc(s.label)} »"><svg viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg></button>
           <button class="cp-fold" data-a="fold" data-si="${si}" aria-label="${s.collapsed ? 'Déplier' : 'Replier'}">▾</button>
           <i class="cp-kbar"></i>
           <input class="cp-sec-name" data-f="label" data-si="${si}" value="${esc(s.label)}" aria-label="Nom de la partie" size="${Math.max(4, s.label.length + 1)}">

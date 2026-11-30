@@ -1429,6 +1429,17 @@ body.noselect, body.noselect * { user-select: none !important; -webkit-user-sele
 .compose .cp-sec.closed .cp-sec-h { margin-bottom: 0; }
 .cp-fold { width: 26px; height: 26px; border: 0; background: none; color: var(--ink-2); cursor: pointer; font-size: 15px; border-radius: 6px; transition: transform .15s; }
 .cp-fold:hover { background: var(--surface-2); }
+.cp-grip { width: 22px; height: 30px; margin-right: -6px; border: 0; background: none; color: var(--ink-3); cursor: grab; border-radius: 6px; display: grid; place-items: center; touch-action: none; flex: none; }
+.cp-grip svg { width: 10px; height: 15px; }
+.cp-grip:hover { background: var(--surface-2); color: var(--ink); }
+.cp-reorder .cp-sec .cp-bars, .cp-reorder .cp-sec .cp-sec-acc { display: none; }
+.cp-reorder .cp-sec-h { margin-bottom: 0; }
+.cp-sec.cp-dragging { position: relative; z-index: 5; box-shadow: 0 18px 40px rgba(0,0,0,.24); outline: 2px solid var(--chord); will-change: transform; }
+.cp-reorder .cp-sec:not(.cp-dragging) { will-change: transform; }
+.cp-sec.cp-dropped { animation: cpdrop .9s ease-out; }
+@keyframes cpdrop { 0% { box-shadow: 0 0 0 3px var(--chord); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.cp-sec.cp-dragging .cp-grip { cursor: grabbing; color: var(--chord); }
+.cp-reorder, .cp-reorder * { user-select: none; cursor: grabbing; }
 .cp-sec.closed .cp-fold { transform: rotate(-90deg); }
 .cp-kbar { width: 4px; height: 20px; border-radius: 2px; background: var(--k); flex: none; }
 .compose .cp-sec-name { color: var(--ink); font: 700 15px var(--font-ui); letter-spacing: .06em; }
