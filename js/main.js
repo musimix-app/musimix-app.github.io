@@ -64,7 +64,8 @@ class App extends EventTarget {
   livePill() {
     const L = this.live;
     let el = document.getElementById('live-pill');
-    if (!L.role) { el?.remove(); return; }
+    // seulement sur l'appareil qui suit (son coupé / remis) ; la tablette qui diffuse n'en a pas besoin
+    if (L.role !== 'follow') { el?.remove(); return; }
     if (!el) {
       el = document.createElement('button');
       el.id = 'live-pill';
