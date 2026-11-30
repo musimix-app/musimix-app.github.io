@@ -323,7 +323,12 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 
 /* table de mixage façon logo : tiges noires, boutons de couleur */
 .mixer { display: grid; grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); gap: 14px 4px; padding: 4px 0 6px; }
-@media (max-width: 520px) { .mixer { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(44px, 1fr); overflow-x: auto; scrollbar-width: none; padding-bottom: 8px; } }
+@media (max-width: 520px) {
+  .mixer { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(40px, 1fr); gap: 14px 2px; overflow-x: auto; scrollbar-width: none; padding: 4px 4px 8px; }
+  /* jusqu'à 8 pistes + Général : tout tient sur l'écran, colonnes égales */
+  .mixer:not(:has(> .strip:nth-child(10))) { grid-auto-columns: minmax(0, 1fr); overflow-x: visible; }
+  .mixer .strip .lbl { font-size: 10px; }
+}
 .strip { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .fader { position: relative; width: 38px; height: 140px; touch-action: none; cursor: ns-resize; }
 .fader .stem { position: absolute; left: 50%; top: 10px; bottom: 10px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--ink); opacity: .9; }
@@ -336,13 +341,15 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .fader:active .kn, .fader:focus-visible .kn { transform: scale(1.12); }
 .strip.muted .kn { background: var(--surface-3); }
 /* volume général : même famille que les pistes, mais à part (léger fond, bouton blanc cerclé d'orange) */
-.strip.master { position: relative; padding: 0 6px; margin-left: 2px; border-radius: 14px; background: color-mix(in srgb, var(--chord) 7%, transparent); }
+.strip.master { position: relative; isolation: isolate; }
+.strip.master::before { content: ''; position: absolute; z-index: -1; inset: -2px -1px; border-radius: 14px; background: color-mix(in srgb, var(--chord) 8%, transparent); }
 .strip.master .fader .stem { background: var(--ink); }
 .strip.master .fader .kn { width: 32px; height: 32px; margin: -16px 0 0 -16px; background: var(--surface, #fff); border: 5px solid var(--chord);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chord) 22%, transparent), 0 2px 6px rgba(0,0,0,.18); }
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--chord) 22%, transparent), 0 2px 6px rgba(0,0,0,.18); }
 .strip.master .fader .kn::after { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: var(--chord); }
-.strip.master .lbl { color: var(--ink); font-weight: 800; overflow: visible; }
+.strip.master .lbl { color: var(--ink); font-weight: 800; }
 .strip.master .pct { color: var(--chord); font-weight: 700; }
+.strip .pct { white-space: nowrap; }
 .strip.muted .stem { opacity: .35; }
 .strip .lbl { font-size: 10.5px; font-weight: 700; color: var(--ink-2); text-align: center; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .ms { display: flex; gap: 2px; }
