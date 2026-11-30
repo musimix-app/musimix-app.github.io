@@ -16,6 +16,7 @@ import { takeNotes, takeToMidi, renderTake, download } from './recorder.js';
 import { addFiles } from './mylib.js';
 import { AudioIn } from './audioin.js';
 import { ChordListener, recognize } from '../chordlisten.js';
+import { NoteDetector } from './audionotes.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -29,7 +30,7 @@ const DEFAULTS = {
   sectAuto: true, sectStart: 0.6,
   mode: 'listen', wait: false, rate: 1, look: 3.2, labels: 'c', range: 'auto', tol: 'normal', latency: 0,
   liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false, freeAudio: null,
-  guideMute: false, audioIn: false, inVol: 1, inDevice: '',
+  guideMute: false, audioIn: false, inVol: 1, inDevice: '', audioNotes: false,
 };
 
 const STEM_COL = { vocals: '#ff62b6', backing: '#ff9bcf', drums: '#ffb52e', bass: '#ff8a4c', guitar: '#3fd3dc', piano: '#7aa7ff', other: '#9aa0ab', instrumental: '#3fd3dc', mix: '#9aa0ab', take: '#e5484d' };
@@ -100,7 +101,8 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       audioIn = new AudioIn(ctx, synth.out);
       audioIn.setVol(S.inVol);
       audioIn.onended = () => { toast('Entrée audio débranchée'); if (!el.drawer.hidden) renderDrawer(); };
-      if (S.audioIn && AudioIn.supported()) audioIn.start(S.inDevice).then(() => { if (!el.drawer.hidden) renderDrawer(); }).catch(() => { S.audioIn = false; saveSettings(); });
+      if (S.audioIn && AudioIn.supported()) audioIn.start(S.inDevice).then(() => { if (!el.drawer.hidden) renderDrawer(); if (S.audioNotes && !noteIn) audioNotes(true); }).catch(() => { S.audioIn = false; saveSettings(); });
+      else if (S.audioNotes) setTimeout(() => { if (!noteIn) audioNotes(true); }, 0);
     } else if (ctx.state !== 'running') { try { await ctx.resume(); } catch { /* */ } }
     return ctx;
   }
@@ -539,7 +541,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   // ───────────────────────────────────────── clavier MIDI, écran, ordinateur ──
 
   function curve(v) { return S.velCurve === 'soft' ? v ** 0.7 : S.velCurve === 'hard' ? v ** 1.45 : v; }
-  async function keyDown(pitch, vel = 0.7, ts) {
+  async function keyDown(pitch, vel = 0.7, ts, src = 'midi') {
     // âge du message MIDI : si l'écran était occupé, on juge la note à l'instant où elle a été jouée
     const age = ts != null ? Math.max(0, Math.min(0.5, (performance.now() - ts) / 1000)) : 0;
     if (pressed.has(pitch)) keyUp(pitch);
@@ -547,7 +549,8 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (!wakeLock) keepAwake();
     if (!ctx || ctx.state !== 'running') await audio();
     vel = curve(vel);
-    if (S.liveSound) synth.liveOn(pitch, vel);
+    // notes venues du son : ton piano sonne déjà, l'appli ne les rejoue pas
+    if (S.liveSound && src !== 'audio') synth.liveOn(pitch, vel);
     if (rec) rec.events.push({ t: ctx.currentTime - age, type: 'on', pitch, vel });
     if (calib?.running) { calib.presses.push(ctx.currentTime - age); pressed.set(pitch, { col: '#ffd27a', kind: 'free' }); calibTick(); return; }
     let kind = 'free';
@@ -555,23 +558,64 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       // même repère que l'affichage (latence de sortie) + réglage « décalage du clavier »
       const lat = (ctx.outputLatency || ctx.baseLatency || 0) + S.latency / 1000;
       const T = waiting ? stopAt : transport.time - (lat + age) * transport.rate;
-      kind = practice.press(pitch, T, transport.rate, vel);
+      kind = practice.press(pitch, T, transport.rate, vel, { lenient: src === 'audio' });
     }
     noteBus.dispatchEvent(new CustomEvent('note', { detail: { note: pitch, vel } }));
     const col = kind === 'ok' ? PALETTE.ok : kind === 'bad' ? PALETTE.bad : '#ffd27a';
-    pressed.set(pitch, { col, kind });
+    pressed.set(pitch, { col, kind, src });
     if (kind === 'free') roll.burst(pitch, free ? (pitch < 60 ? 'L' : 'R') : 'R', 0.35);
     if (free) { for (const t of trails) if (t.pitch === pitch && t.t1 == null) t.t1 = performance.now(); trails.push({ pitch, t0: performance.now(), t1: null, vel, hand: pitch < 60 ? 'L' : 'R' }); freeChord(); }
   }
-  function keyUp(pitch) {
+  function keyUp(pitch, src = 'midi') {
     if (rec && pressed.has(pitch)) rec.events.push({ t: ctx.currentTime, type: 'off', pitch });
     pressed.delete(pitch);
-    synth?.liveOff(pitch);
+    if (src !== 'audio') synth?.liveOff(pitch);
     if (free) {
       for (const t of trails) if (t.pitch === pitch && t.t1 == null) t.t1 = performance.now();
-      if (pedalDown) ringing.add(pitch);
+      if (pedalDown && src !== 'audio') ringing.add(pitch);
       freeChord();
     }
+  }
+
+  // ── mes notes reconnues dans le son (entrée audio, Zoom R20, micro) : comme un clavier MIDI, sans son ajouté
+  let noteIn = null;
+  async function audioNotes(on) {
+    if (noteIn) { try { noteIn.proc.disconnect(); noteIn.src.disconnect(); } catch { /* */ } noteIn.own?.getTracks().forEach((t) => t.stop()); for (const m of [...pressed.keys()]) if (pressed.get(m)?.src === 'audio') keyUp(m, 'audio'); noteIn = null; }
+    S.audioNotes = on; saveSettings();
+    if (on) {
+      try {
+        await audio();
+        // le flux de l'entrée audio si elle est allumée (écoute), sinon un flux à part, sans écoute
+        let stream = audioIn?.stream, own = null;
+        if (!stream) {
+          const a = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+          if (S.inDevice) a.deviceId = { ideal: S.inDevice };
+          own = stream = await navigator.mediaDevices.getUserMedia({ audio: a });
+        }
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(1024, 1, 1);
+        const sink = ctx.createGain(); sink.gain.value = 0;
+        const det = new NoteDetector(ctx.sampleRate);
+        src.connect(proc); proc.connect(sink).connect(ctx.destination);
+        const inLat = (stream.getAudioTracks()[0]?.getSettings?.().latency || 0.02) * 1000;
+        proc.onaudioprocess = (e) => {
+          const evs = det.push(e.inputBuffer.getChannelData(0));
+          if (!evs.length) return;
+          const nowP = performance.now();
+          for (const ev of evs) {
+            const ts = nowP - (det.t - ev.t) * 1000 - inLat;
+            if (ev.on) keyDown(ev.note, ev.vel, ts, 'audio');
+            else if (pressed.get(ev.note)?.src === 'audio') keyUp(ev.note, 'audio');
+          }
+        };
+        noteIn = { src, proc, own, det };
+        toast('Je reconnais tes notes dans le son. Avec un micro, mets un casque : sinon j’entends aussi l’appli.', 5000);
+      } catch (err) {
+        noteIn = null; S.audioNotes = false; saveSettings();
+        toast(err?.name === 'NotAllowedError' ? 'Accès au micro refusé : autorise-le dans le navigateur' : 'Impossible d’écouter cette entrée audio', 5000);
+      }
+    }
+    if (!el.drawer.hidden) renderDrawer();
   }
 
   // ── mode libre : accord joué en direct
@@ -590,10 +634,13 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       const notes = [...new Set([...pressed.keys(), ...ringing])].sort((a, b) => a - b);
       const box = $('#free', root);
       if (!box) return;
+      // notes venues du son : l'accord est donné par l'écoute (plus fiable) ; ici seulement la note seule
+      const fromAudio = listener && notes.length >= 2 && notes.every((n) => pressed.get(n)?.src === 'audio' || ringing.has(n));
+      if (fromAudio) return;
       const ch = notes.length >= 2 ? nameChord(notes) : null;
       box.querySelector('[data-f="notes"]').textContent = notes.length ? [...new Set(notes.map((n) => FR_NOTES[n % 12]))].join(' · ') : '';
       if (!notes.length) { if (performance.now() - lastAudioChord > 1500) box.classList.add('idle'); return; }
-      lastMidiChord = performance.now();
+      if (notes.some((n) => pressed.get(n)?.src !== 'audio')) lastMidiChord = performance.now();
       box.classList.remove('idle');
       if (ch && ch !== shownChord) showChord(ch);
       else if (!ch && notes.length === 1) {
@@ -641,9 +688,10 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const lv = $('#free [data-f="lv"] i', root);
     if (lv) lv.style.transform = `scaleX(${Math.min(1, (L.rms || 0) * 12)})`;
     // le clavier MIDI a la priorité quand il joue
-    if (performance.now() - lastMidiChord < 1500 || pressed.size) return;
+    const midiHeld = [...pressed.values()].some((p) => p.src !== 'audio');
+    if (performance.now() - lastMidiChord < 1500 || midiHeld) return;
     const box = $('#free', root);
-    if (!L.active) { if (++quiet >= 6 && box && !pressed.size) { box.classList.add('idle'); cand = null; candN = 0; } return; }
+    if (!L.active) { if (++quiet >= 6 && box && !midiHeld) { box.classList.add('idle'); cand = null; candN = 0; } return; }
     quiet = 0;
     const r = recognize(L.chroma);
     if (!r || r.score < 0.8) return;
@@ -677,13 +725,13 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
         const f = e.target.closest('[data-f]')?.dataset.f;
         if (f === 'clear') { chordHist.length = 0; trails.length = 0; shownChord = null; box.querySelector('[data-f="hist"]').innerHTML = ''; box.querySelector('[data-f="chord"]').textContent = 'Joue un accord'; box.querySelector('[data-f="fr"]').textContent = ''; }
         if (f === 'quit') stopFree(true);
-        if (f === 'ear') freeListen(!listener);
+        if (f === 'ear') { const on = !listener; freeListen(on); if (on !== !!noteIn) audioNotes(on); }
       });
     }
     box.hidden = false;
     // à l'oreille : choix gardé ; la première fois, automatique s'il n'y a pas de clavier MIDI ou si l'entrée audio est allumée
     const ear = S.freeAudio ?? (!midi.devices.length || !!audioIn?.on);
-    if (ear) freeListen(true);
+    if (ear) { freeListen(true); if (!noteIn) audioNotes(true); }
     else if (!midi.devices.length) toast('Joue avec ta P-95 (MIDI), les touches à l’écran, ou touche « Écouter le son » si le piano est branché en audio', 6000);
   }
   function stopFree(toHome = false) {
@@ -1136,6 +1184,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const inSub = !AudioIn.supported() ? 'pas disponible sur ce navigateur' : inOn ? audioIn.label : 'éteinte : touche M pour l’allumer';
     const devs = inDevices.length ? inDevices : [{ id: '', label: 'Entrée par défaut' }];
     const inMore = `
+          <label class="sw-line"><input type="checkbox" data-set="audioNotes" ${S.audioNotes ? 'checked' : ''}> <span><b>Reconnaître mes notes dans le son</b><br><small class="muted">notes qui tombent, score et « Attendre » avec ton piano branché en audio, sans MIDI</small></span></label>
           <label>Entrée<select data-set="inDevice">${devs.map((d) => `<option value="${esc(d.id)}" ${d.id === (S.inDevice || audioIn?.deviceId || '') ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
           <p class="muted small">Branche la sortie casque (Phones) de la P-95 sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
     return `
@@ -1162,6 +1211,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
         catch (err) { S.audioIn = false; toast(err.name === 'NotAllowedError' ? 'Accès au micro refusé : autorise-le dans le navigateur' : 'Impossible d’ouvrir l’entrée audio', 5000); }
       }
       saveSettings();
+      if (S.audioNotes) audioNotes(true); // reprend le bon flux
     }
     if (!el.drawer.hidden) renderDrawer();
   }
@@ -1279,9 +1329,11 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (set === 'inDevice') {
       if (e.type !== 'change') return;
       S.inDevice = t.value; saveSettings();
-      if (audioIn?.on) audioIn.start(S.inDevice).then(() => { toast(`Entrée audio : ${audioIn.label}`); renderDrawer(); }).catch(() => toast('Impossible d’ouvrir cette entrée', 5000));
+      if (audioIn?.on) audioIn.start(S.inDevice).then(() => { toast(`Entrée audio : ${audioIn.label}`); renderDrawer(); if (S.audioNotes) audioNotes(true); }).catch(() => toast('Impossible d’ouvrir cette entrée', 5000));
+      else if (S.audioNotes) audioNotes(true);
       return;
     }
+    if (set === 'audioNotes') { audioNotes(t.checked); return; }
     let v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
     if (['hearMine', 'liveVol', 'inVol', 'master', 'metroVol'].includes(set)) v /= 100;
     // bouger le curseur du guide ou du clavier les rallume s'ils étaient coupés

@@ -76,7 +76,8 @@ export class Practice extends EventTarget {
   }
 
   /** Une touche jouée au temps T du morceau (rate = vitesse, pour la tolérance). Retourne 'ok' | 'bad'. */
-  press(pitch, T, rate = 1, vel = null) {
+  /** lenient : notes venues du son (micro, entrée audio) — une note en trop n'est pas comptée fausse, une erreur d'octave est acceptée. */
+  press(pitch, T, rate = 1, vel = null, { lenient = false } = {}) {
     const tol = this.tol * rate;
     let best = null, bd = Infinity;
     const from = lower(this.notes, T - tol - 0.01);
@@ -89,6 +90,14 @@ export class Practice extends EventTarget {
     }
     // en mode attente, la note attendue compte même si l'horloge est arrêtée un peu avant
     if (!best && this.waitingFor) best = this.waitingFor.find((n) => n.pitch === pitch && !n.state) || null;
+    if (!best && lenient) {
+      for (let i = from; i < this.notes.length; i++) {
+        const n = this.notes[i];
+        if (n.t > T + tol + (this.wait ? 0.35 * rate : 0)) break;
+        if (!n.state && Math.abs(n.pitch - pitch) === 12 && Math.abs(n.t - T) < bd) { bd = Math.abs(n.t - T); best = n; }
+      }
+      if (!best && this.waitingFor) best = this.waitingFor.find((n) => Math.abs(n.pitch - pitch) === 12 && !n.state) || null;
+    }
     if (best) {
       best.state = 'hit';
       best.hitDelta = best.t - T;
@@ -99,6 +108,7 @@ export class Practice extends EventTarget {
       this.dispatchEvent(new CustomEvent('hit', { detail: { note: best, perfect: bd < 0.07 * rate } }));
       return 'ok';
     }
+    if (lenient) return 'free';
     this.stats.wrong++; this.stats.streak = 0;
     this.wrongs.push({ t: T, pitch });
     this.dispatchEvent(new CustomEvent('wrong', { detail: { pitch } }));
