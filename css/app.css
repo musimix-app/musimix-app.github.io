@@ -1470,6 +1470,21 @@ body.noselect, body.noselect * { user-select: none !important; -webkit-user-sele
 .cp-panel-open { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 20; width: 30px; height: 64px; border: 1px solid var(--line); border-right: 0; border-radius: 12px 0 0 12px; background: var(--surface); color: var(--ink-2); font-size: 18px; cursor: pointer; }
 @media (min-width: 961px) { .compose .cp-wrap.no-panel { grid-template-columns: minmax(0, 1fr) 0; } }
 .compose .cp-entry { position: relative; }
+/* composer : enregistrer l'accord joué (piano MIDI / micro) */
+.cp-rec-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--pink) 55%, transparent); background: color-mix(in srgb, var(--pink) 6%, transparent); text-align: left; color: var(--ink); cursor: pointer; }
+.cp-rec-btn:hover { background: color-mix(in srgb, var(--pink) 12%, transparent); }
+.cp-rec-btn svg { flex: none; width: 20px; height: 20px; color: var(--pink); }
+.cp-rec-btn span { display: flex; flex-direction: column; } .cp-rec-btn b { font-size: 14px; } .cp-rec-btn small { font-size: 12px; color: var(--ink-3); }
+.cp-rec { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--pink) 55%, transparent); background: color-mix(in srgb, var(--pink) 7%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.cp-rec-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .cp-rec-h b { font-size: 14px; flex: 1; }
+.cp-rec-h .seg button { font-size: 12px; padding: 4px 9px; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pink); animation: recpulse 1.2s ease-in-out infinite; flex: none; }
+@keyframes recpulse { 50% { opacity: .35; transform: scale(.8); } }
+.cp-rec-st { font-size: 15px; min-height: 22px; } .cp-rec-st b { color: var(--chord); font-size: 18px; } .cp-rec-st .bad { color: var(--pink); }
+.cp-rec-opt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.cp-rec .note { margin: 0; font-size: 12px; }
+.cp-bar.cp-flash { animation: cpflash .6s ease-out; }
+@keyframes cpflash { 0% { box-shadow: 0 0 0 3px var(--pink); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .compose .cp-entry .cp-in { width: 100%; font: 800 26px var(--font-ui); color: var(--chord); padding: 8px 54px 8px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); }
 .compose .cp-entry .cp-in.sug { color: var(--sug); }
 .cp-in-play { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; }

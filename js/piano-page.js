@@ -31,6 +31,7 @@ async function openFiles(files) {
 
 input.addEventListener('change', () => { openFiles(input.files); input.value = ''; });
 for (const id of ['btn-open', 'btn-open2']) document.getElementById(id).addEventListener('click', () => input.click());
+for (const id of ['btn-free', 'btn-free2']) document.getElementById(id).addEventListener('click', () => { school.hide?.(); app.startFree(); });
 document.getElementById('btn-demo').addEventListener('click', async () => { await app.audio(); await app.open(demoSong()); });
 
 let depth = 0;

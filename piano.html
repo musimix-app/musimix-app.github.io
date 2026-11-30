@@ -68,6 +68,19 @@ button{cursor:pointer;border:0;background:none}
 .chord{position:absolute;left:18px;top:16px;display:flex;align-items:baseline;gap:12px;pointer-events:none}
 #chord-now{font:700 clamp(34px,5vw,52px)/1 var(--ui);color:var(--amber);text-shadow:0 0 24px rgba(255,181,46,.55),0 0 2px rgba(255,220,150,.9);letter-spacing:-.01em}
 #chord-now.flip{animation:flip .45s var(--ease)}
+#free{position:absolute;left:0;right:0;top:14px;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none;z-index:3;text-align:center}
+#free .fc{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 26px 12px;border-radius:22px;background:rgba(10,12,22,.42);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);min-width:220px}
+#free [data-f="chord"]{font:800 clamp(48px,9vw,104px)/1 var(--ui);color:var(--amber);text-shadow:0 0 30px rgba(255,181,46,.55),0 0 2px rgba(255,220,150,.9);letter-spacing:-.02em}
+#free [data-f="chord"].flip{animation:flip .45s var(--ease)}
+#free [data-f="fr"]{font:600 16px/1.2 var(--ui);color:var(--ink-2)}
+#free [data-f="notes"]{font-style:normal;font:500 14px/1.2 var(--ui);color:var(--ink-3);min-height:17px}
+#free.idle [data-f="chord"]{opacity:.55;transition:opacity .6s}
+#free .fh{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(760px,92%)}
+#free .fh span{font:700 14px/1 var(--ui);padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.07);color:var(--ink-2)}
+#free .fh span.on{background:rgba(255,181,46,.18);color:var(--amber)}
+#free .fa{display:flex;gap:8px;pointer-events:auto}
+.free-mode #modes,.free-mode #btn-wait,.free-mode #btn-play,.free-mode .seek,.free-mode #time,.free-mode [data-pop="pop-speed"],.free-mode #btn-rew0{visibility:hidden}
+@media (max-height:520px){#free [data-f="chord"]{font-size:44px}#free .fc{padding:8px 18px}}
 @keyframes flip{0%{transform:translateY(10px) scale(.92);opacity:.2;filter:blur(3px)}100%{transform:none;opacity:1;filter:none}}
 #chord-next{font-weight:600;color:var(--ink-3);font-size:15px}
 
@@ -533,7 +546,7 @@ html,body{touch-action:pan-x pan-y}
         <h1>Les notes tombent,<br><em>tu joues.</em></h1>
         <p>Branche ta P-95, ouvre un morceau et suis les notes lumineuses. MusiMix compte les notes justes et les fausses, affiche la grille d’accords et les paroles, et joue le reste avec un vrai piano à queue.</p>
         <div class="row"><button class="btn primary" id="btn-start">Commencer le parcours</button><button class="btn" id="btn-lib">Bibliothèque</button><button class="btn" id="btn-fm">Formation musicale</button></div>
-        <div class="row sub"><button class="btn ghost" id="btn-demo">▶ Démo</button><button class="btn ghost" id="btn-open2">Ouvrir un fichier</button></div>
+        <div class="row sub"><button class="btn ghost" id="btn-free">🎹 Jeu libre</button><button class="btn ghost" id="btn-demo">▶ Démo</button><button class="btn ghost" id="btn-open2">Ouvrir un fichier</button></div>
         <div class="formats"><span>.mid · .kar</span><span>.synthesia</span><span>pack MusiMix .zip</span><span>mp3 + grille .cho / .txt</span><span>.lrc</span></div>
       </div>
     </div>
@@ -575,6 +588,7 @@ html,body{touch-action:pan-x pan-y}
           <button class="pop-item" id="btn-guide" title="Les notes de ta partie jouées par l’appli"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>Notes guide<i class="sw"></i></button>
           <div class="pop-item loop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg>Boucle<span class="ab"><button class="tg" id="btn-a" title="Début de boucle">A</button><button class="tg" id="btn-b" title="Fin de boucle">B</button></span></div>
           <button class="pop-item" id="btn-fs" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Plein écran<i class="sw"></i></button>
+          <button class="pop-item" id="btn-free2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v9M12 5v9M16 5v9"/></svg>Jeu libre (accords en direct)</button>
           <button class="pop-item" id="btn-rew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>Reculer de 5 secondes</button>
         </div>
       </div>

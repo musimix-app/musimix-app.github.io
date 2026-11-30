@@ -258,9 +258,40 @@ export class KeysRoll {
       ctx.globalCompositeOperation = 'source-over';
     }
 
+    if (st.trails?.length) this._trails(st.trails, now);
     this._particles(dt);
     this._hitLine(wall, st);
     this._keyboard(st, now);
+  }
+
+  /** Mode libre : les notes jouées montent depuis le clavier (t0 = appui, t1 = relâché, en ms). */
+  _trails(trails, now) {
+    const { ctx } = this;
+    const speed = this.hitY / 5; // px par seconde : une note met ~5 s à sortir de l'écran
+    for (const tr of trails) {
+      const k = this.keyX.get(tr.pitch);
+      if (!k) continue;
+      const top = this.hitY - ((now - tr.t0) / 1000) * speed;
+      const bot = tr.t1 == null ? this.hitY : this.hitY - ((now - tr.t1) / 1000) * speed;
+      if (bot < -10) continue;
+      const pal = PALETTE[tr.hand || 'R'];
+      const pad = k.black ? 0.5 : Math.max(1.5, k.w * 0.1);
+      const x = k.x + pad, w = k.w - pad * 2, h = Math.max(4, bot - Math.max(top, -10));
+      const fade = Math.max(0.15, Math.min(1, bot / this.hitY + 0.25));
+      ctx.globalAlpha = (0.35 + 0.65 * (tr.vel ?? 0.7)) * fade;
+      const grd = ctx.createLinearGradient(0, top, 0, bot);
+      grd.addColorStop(0, pal.b); grd.addColorStop(1, pal.a);
+      ctx.fillStyle = grd;
+      roundRect(ctx, x, Math.max(top, -10), w, h, Math.min(7, w * 0.35, h / 2)); ctx.fill();
+      if (tr.t1 == null) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = pal.glow;
+        roundRect(ctx, x - 2, Math.max(top, -10) - 2, w + 4, h + 4, 8); ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   _background(wall) {

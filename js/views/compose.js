@@ -72,7 +72,7 @@ export class ComposeView {
 
   }
 
-  close() { cancelAnimationFrame(this._raf); this.player.stop(); document.removeEventListener('keydown', this.keyH); this.midiOff(true); this.listener?.stop(); this.el?.remove(); }
+  close() { cancelAnimationFrame(this._raf); this.player.stop(); document.removeEventListener('keydown', this.keyH); this.capStop(); this.midiOff(true); this.listener?.stop(); this.el?.remove(); }
 
   async persist() {
     if (this.c) { this.c.updatedAt = Date.now(); const i = this.list.findIndex((x) => x.id === this.c.id); if (i >= 0) this.list[i] = this.c; else this.list.unshift(this.c); }
@@ -633,6 +633,7 @@ export class ComposeView {
         <input class="cp-in${b.s?.[sel.h] ? ' sug' : ''}" data-f="chord" value="${esc(cur)}" placeholder="Accord (ex. Am7, F/A, G)" autocomplete="off" spellcheck="false">
         <button class="cp-in-play" data-a="${cur ? 'hear-slot' : 'noop'}" aria-label="Écouter" ${cur ? '' : 'disabled'}>${icon('play')}</button>
       </div>
+      ${this.capHtml()}
       <div class="cp-dcard">
         ${(() => { const lab = cur ? `<span class="cp-dname"><small>${esc(frChord(cur))}</small>${rn ? `<i class="cp-rnb">${esc(rn)}</i>` : ''}</span>` : ''; return inst === 'piano' ? this.drawPiano(cur, b, lab) : this.drawNeck(cur, b, lab); })()}
       </div>
@@ -740,6 +741,121 @@ export class ComposeView {
     if (keep?.notes) { (b.p ||= [])[sel.h] = keep.notes; }
     if (play && nm) { this.voicingsAuto(); this.hearSlot(sel.si, sel.bi, sel.h); }
     this.save(); this.render();
+  }
+
+  // ─────────────────────────────── enregistrer l'accord joué (piano MIDI ou micro) ──
+  capHtml() {
+    const cp = this.cap;
+    if (!cp) return `<button class="cp-rec-btn" data-a="cap" title="Joue l’accord au piano (MIDI) ou à la guitare (micro) : il est reconnu et mis dans la case">${icon('rec')}<span><b>Jouer l’accord pour remplir</b><small>piano MIDI ou guitare au micro, case après case</small></span></button>`;
+    const src = (k, l) => `<button data-a="cap-src" data-v="${k}" class="${cp.src === k ? 'on' : ''}">${l}</button>`;
+    const st = cp.err ? `<span class="bad">${esc(cp.err)}</span>`
+      : cp.heard ? `J’entends <b>${esc(cp.heard)}</b>${cp.src === 'mic' ? ' <span class="note">· garde-le une demi-seconde</span>' : ''}`
+      : cp.src === 'midi' ? (midi.devices.length ? `Joue l’accord sur <b>${esc(midi.devices[0])}</b>…` : '<span class="note">Branche ton clavier (USB-MIDI), Chrome ou Edge</span>') : 'Joue l’accord, j’écoute…';
+    return `<div class="cp-rec on">
+      <div class="cp-rec-h"><i class="rec-dot"></i><b>J’enregistre</b><span class="seg">${src('midi', 'Piano MIDI')}${src('mic', 'Micro')}</span><button class="btn small ghost" data-a="cap">Arrêter</button></div>
+      <div class="cp-rec-st" data-r="cap-st">${st}</div>
+      <label class="cp-rec-opt"><input type="checkbox" data-f="cap-next" ${cp.next ? 'checked' : ''}> Passer à la case suivante après chaque accord</label>
+      ${cp.src === 'mic' ? '<p class="note">Pour remettre le même accord dans la case suivante : étouffe les cordes, puis rejoue-le.</p>' : '<p class="note">Relâche les touches entre deux accords. La position jouée est gardée pour le piano.</p>'}
+    </div>`;
+  }
+
+  async capStart(src = localStorage.getItem('mm-compo-cap') || 'midi') {
+    this.capStop(false);
+    const cp = this.cap = { src, next: this.cap?.next ?? localStorage.getItem('mm-compo-cap-next') !== '0', armed: true, last: null, heard: '', err: '' };
+    localStorage.setItem('mm-compo-cap', src);
+    if (!this.sel) this.sel = { si: 0, bi: 0, h: 0 };
+    if (src === 'midi') {
+      try {
+        await midi.enable();
+        midi.skipSurface = true; midi._bind?.();
+        cp.onNotes = (e) => this.capMidi(e.detail.notes);
+        cp.onDev = () => this.capPaint();
+        // le son des touches (si la vue « Clavier MIDI » ne le fait pas déjà)
+        cp.on = (e) => { if (this._midiH) return; const tone = this.liveTone(); if (tone) noteOn(e.detail.note, e.detail.vel, tone); };
+        cp.off = (e) => { if (!this._midiH) noteOff(e.detail.note); };
+        cp.sus = (e) => { if (!this._midiH) sustainPedal(e.detail.down); };
+        midi.addEventListener('notes', cp.onNotes); midi.addEventListener('devices', cp.onDev);
+        midi.addEventListener('noteon', cp.on); midi.addEventListener('noteoff', cp.off); midi.addEventListener('sustain', cp.sus);
+        const lt = this.liveTone(); if (lt) prepareLive(lt);
+        if (!midi.devices.length) toast('Aucun clavier MIDI détecté : branche-le, ou choisis « Micro »', 5000);
+      } catch (err) { cp.err = err.message || 'MIDI indisponible'; }
+    } else {
+      try {
+        const prefs = (await this.app.prefs?.()) || {};
+        cp.L = new ChordListener();
+        await cp.L.start(prefs.micId);
+        cp.cand = null; cp.n = 0; cp.quiet = 0;
+        cp.L.onFrame = (L) => this.capMic(L);
+        if (this.player.on) toast('Mets un casque : sinon le micro entend aussi MusiMix', 4000);
+      } catch (err) { cp.err = err?.name === 'NotAllowedError' ? 'Accès au micro refusé : autorise-le dans le navigateur' : err?.name === 'NotFoundError' ? 'Aucun micro trouvé' : 'Micro indisponible'; }
+    }
+    this.render();
+  }
+
+  capStop(render = true) {
+    const cp = this.cap;
+    if (!cp) return;
+    if (cp.onNotes) {
+      midi.removeEventListener('notes', cp.onNotes); midi.removeEventListener('devices', cp.onDev);
+      midi.removeEventListener('noteon', cp.on); midi.removeEventListener('noteoff', cp.off); midi.removeEventListener('sustain', cp.sus);
+      if (!this._midiH) allNotesOff();
+    }
+    clearTimeout(cp.t);
+    cp.L?.stop();
+    this.cap = null;
+    if (render) this.render();
+  }
+
+  capPaint() {
+    const box = this.el?.querySelector('[data-r="cap-st"]');
+    if (!box || !this.cap) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = this.capHtml();
+    box.replaceWith(tmp.querySelector('[data-r="cap-st"]'));
+  }
+
+  capMidi(notes) {
+    const cp = this.cap;
+    if (!cp) return;
+    clearTimeout(cp.t);
+    if (notes.length < 2) { if (!notes.length) cp.armed = true; cp.heard = notes.length ? '' : cp.heard; this.capPaint(); return; }
+    const nm = nameChord(notes);
+    cp.heard = nm || 'accord non reconnu';
+    this.capPaint();
+    if (!nm || !cp.armed) return;
+    // l'accord doit rester posé un instant (pas les notes de passage)
+    cp.t = setTimeout(() => {
+      const now = [...midi.held].sort((a, b) => a - b);
+      if (now.join() !== notes.join()) return;
+      cp.armed = false;
+      this.capPut(nm, this.c.instrument === 'piano' ? { notes } : null);
+    }, 280);
+  }
+
+  capMic(L) {
+    const cp = this.cap;
+    if (!cp) return;
+    const active = L.active && Math.max(...L.chroma) > 0.05;
+    if (!active) { if (++cp.quiet >= 3) { cp.armed = true; cp.cand = null; cp.n = 0; if (cp.heard) { cp.heard = ''; this.capPaint(); } } return; }
+    cp.quiet = 0;
+    const r = recognize(L.chroma);
+    if (!r || r.score < 0.86) { cp.cand = null; cp.n = 0; return; }
+    if (r.name === cp.cand) cp.n++; else { cp.cand = r.name; cp.n = 1; }
+    if (cp.heard !== r.name) { cp.heard = r.name; this.capPaint(); }
+    // ~0,4 s stable ; le même accord qui sonne encore n'est pas remis dans la case suivante
+    if (cp.n >= 4 && (cp.armed || r.name !== cp.last)) { cp.armed = false; cp.last = r.name; this.capPut(r.name); }
+  }
+
+  capPut(nm, keep = null) {
+    const cp = this.cap;
+    if (!cp || !this.sel) return;
+    const s0 = this.sel, sec = this.c.sections[s0.si];
+    const where = `${sec.label} · mesure ${s0.bi + 1}${sec.bars[s0.bi].c.length > 1 ? (s0.h ? ' (2e moitié)' : ' (1re moitié)') : ''}`;
+    if (cp.src === 'mic') cp.last = nm;
+    this.setChord(nm, { play: false, keep });
+    if (cp.next) { this.advance(); this.render(); }
+    toast(`${nm} → ${where}`, 1800);
+    this.el?.querySelector('.cp-bar.cp-sel')?.classList.add('cp-flash');
   }
 
   advance() {
@@ -1037,6 +1153,8 @@ export class ComposeView {
       case 'root': this.root = v; this.render(); break;
       case 'qual': { const r = this.root || parseChord(this.c.sections[this.sel.si].bars[this.sel.bi].c[this.sel.h])?.rootName || 'C'; this.setChord(r + v); break; }
       case 'use': this.setChord(v); break;
+      case 'cap': if (this.cap) this.capStop(); else this.capStart(); break;
+      case 'cap-src': this.capStart(v); break;
       case 'hear': playChord(v, c.instrument); break;
       case 'ptab': this.ptab = this.ptab === v ? null : v; this.render(); break;
       case 'hear-slot': this.hearSlot(this.sel.si, this.sel.bi, this.sel.h); break;
@@ -1107,6 +1225,7 @@ export class ComposeView {
     else if (f === 'label') { const s = c.sections[+e.target.dataset.si]; s.label = e.target.value.trim() || s.label; this.save(); }
     else if (f === 'name') { c.name = e.target.value.trim() || c.name; this.save(); }
     else if (f === 'chord') this.commitInput(e.target);
+    else if (f === 'cap-next' && this.cap) { this.cap.next = e.target.checked; try { localStorage.setItem('mm-compo-cap-next', e.target.checked ? '1' : '0'); } catch { /* */ } }
   }
 
   onInput(e) {

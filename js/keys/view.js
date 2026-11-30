@@ -3,7 +3,7 @@
 // mountKeys(root, { soundsBase }) → { open(song), destroy() }
 
 import { Engine } from '../engine.js';
-import { midi } from '../midi-input.js';
+import { midi, nameChord } from '../midi-input.js';
 import { KeysRoll, PALETTE, lowerBound, hexA, noteLabel } from './roll.js';
 import { KeysSynth } from './synth.js';
 import { Transport, Practice, TOLERANCE } from './practice.js';
@@ -68,6 +68,10 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   const practice = new Practice();
   let song = null, flat = [], schedPtr = 0, clickPtr = 0, fxPtr = 0, loop = null, waiting = false, stopAt = null, ended = false;
   const pressed = new Map();
+  // mode libre : juste le clavier, les notes qui montent et l'accord joué en direct
+  let free = false;
+  const trails = [], ringing = new Set(), chordHist = [];
+  let pedalDown = false, chordT = 0, shownChord = null;
   const noteBus = new EventTarget(); // toutes les notes jouées (MIDI, écran, ordinateur) : pour les exercices
   let lesson = null; // leçon en cours (parcours)
   let raf = 0, lastLyric = -2, lastChord = null;
@@ -112,6 +116,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
 
   async function open(s, opts = {}) {
     lesson = opts.lesson ? opts : null;
+    stopFree();
     keepAwake();
     await audio().catch(() => {});
     if (transport) { transport.pause(); synth.stopAll(); }
@@ -258,7 +263,11 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     raf = requestAnimationFrame(frame);
     quality(now || performance.now());
     countTime(now || performance.now());
-    if (!transport || !song) { roll.draw(0, { keys: pressed, sounding: new Map(), playing: false }); return; }
+    if (!transport || !song) {
+      if (free) { const lim = performance.now() - 9000; while (trails.length && trails[0].t1 != null && trails[0].t1 < lim) trails.shift(); }
+      roll.draw(0, { keys: pressed, sounding: new Map(), playing: false, trails: free ? trails : null });
+      return;
+    }
     // ce qu'on voit = ce qu'on entend : on retire la latence de sortie audio
     const Traw = transport.time;
     const rate = transport.rate;
@@ -550,18 +559,94 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     noteBus.dispatchEvent(new CustomEvent('note', { detail: { note: pitch, vel } }));
     const col = kind === 'ok' ? PALETTE.ok : kind === 'bad' ? PALETTE.bad : '#ffd27a';
     pressed.set(pitch, { col, kind });
-    if (kind === 'free') roll.burst(pitch, 'R', 0.35);
+    if (kind === 'free') roll.burst(pitch, free ? (pitch < 60 ? 'L' : 'R') : 'R', 0.35);
+    if (free) { for (const t of trails) if (t.pitch === pitch && t.t1 == null) t.t1 = performance.now(); trails.push({ pitch, t0: performance.now(), t1: null, vel, hand: pitch < 60 ? 'L' : 'R' }); freeChord(); }
   }
   function keyUp(pitch) {
     if (rec && pressed.has(pitch)) rec.events.push({ t: ctx.currentTime, type: 'off', pitch });
     pressed.delete(pitch);
     synth?.liveOff(pitch);
+    if (free) {
+      for (const t of trails) if (t.pitch === pitch && t.t1 == null) t.t1 = performance.now();
+      if (pedalDown) ringing.add(pitch);
+      freeChord();
+    }
+  }
+
+  // ── mode libre : accord joué en direct
+  const FR_NOTES = ['Do', 'Do♯', 'Ré', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
+  const FR_ROOT = { C: 'Do', 'C#': 'Do♯', Db: 'Ré♭', D: 'Ré', 'D#': 'Ré♯', Eb: 'Mi♭', E: 'Mi', F: 'Fa', 'F#': 'Fa♯', Gb: 'Sol♭', G: 'Sol', 'G#': 'Sol♯', Ab: 'La♭', A: 'La', 'A#': 'La♯', Bb: 'Si♭', B: 'Si' };
+  const FR_QUAL = { '': 'majeur', m: 'mineur', 7: 'septième', m7: 'mineur 7', maj7: 'majeur 7', sus4: 'sus 4', sus2: 'sus 2', dim: 'diminué', aug: 'augmenté', 6: 'sixte', m6: 'mineur 6', add9: 'add 9', m7b5: 'demi-diminué', 5: 'quinte (power chord)' };
+  function frChord(name) {
+    const m = /^([A-G][#b]?)([^/]*)(?:\/([A-G][#b]?))?$/.exec(name || '');
+    if (!m) return '';
+    return `${FR_ROOT[m[1]]} ${FR_QUAL[m[2]] ?? m[2]}${m[3] ? `, basse ${FR_ROOT[m[3]]}` : ''}`;
+  }
+  function freeChord() {
+    clearTimeout(chordT);
+    // laisse les notes d'un accord arriver ensemble
+    chordT = setTimeout(() => {
+      const notes = [...new Set([...pressed.keys(), ...ringing])].sort((a, b) => a - b);
+      const box = $('#free', root);
+      if (!box) return;
+      const ch = notes.length >= 2 ? nameChord(notes) : null;
+      box.querySelector('[data-f="notes"]').textContent = notes.length ? [...new Set(notes.map((n) => FR_NOTES[n % 12]))].join(' · ') : '';
+      if (!notes.length) { box.classList.add('idle'); return; }
+      box.classList.remove('idle');
+      if (ch && ch !== shownChord) {
+        shownChord = ch;
+        const big = box.querySelector('[data-f="chord"]');
+        big.textContent = ch; big.classList.remove('flip'); void big.offsetWidth; big.classList.add('flip');
+        box.querySelector('[data-f="fr"]').textContent = frChord(ch);
+        if (chordHist[chordHist.length - 1] !== ch) { chordHist.push(ch); if (chordHist.length > 12) chordHist.shift(); }
+        box.querySelector('[data-f="hist"]').innerHTML = chordHist.map((c, i) => `<span class="${i === chordHist.length - 1 ? 'on' : ''}">${esc(c)}</span>`).join('');
+      } else if (!ch && notes.length === 1) {
+        shownChord = null;
+        box.querySelector('[data-f="chord"]').textContent = FR_NOTES[notes[0] % 12];
+        box.querySelector('[data-f="fr"]').textContent = noteLabel(notes[0]);
+      }
+    }, 60);
+  }
+  async function startFree() {
+    await audio().catch(() => {});
+    if (transport) { transport.pause(); synth?.stopAll(); }
+    song = null; flat = []; free = true;
+    trails.length = 0; ringing.clear(); chordHist.length = 0; shownChord = null;
+    root.classList.remove('has-song'); root.classList.add('free-mode');
+    el.empty.hidden = true;
+    el.title.textContent = 'Jeu libre';
+    el.artist.textContent = 'Joue : les notes montent et l’accord s’affiche';
+    $('.chord', root).hidden = true; el.lyrics.hidden = true; el.hud.hidden = true;
+    roll.setRange(S.range === 'auto' ? '88' : S.range, []);
+    let box = $('#free', root);
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'free'; box.className = 'idle';
+      box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em></div>
+        <div class="fh" data-f="hist"></div>
+        <div class="fa"><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
+      el.stage.appendChild(box);
+      box.addEventListener('click', (e) => {
+        const f = e.target.closest('[data-f]')?.dataset.f;
+        if (f === 'clear') { chordHist.length = 0; trails.length = 0; shownChord = null; box.querySelector('[data-f="hist"]').innerHTML = ''; box.querySelector('[data-f="chord"]').textContent = 'Joue un accord'; box.querySelector('[data-f="fr"]').textContent = ''; }
+        if (f === 'quit') stopFree(true);
+      });
+    }
+    box.hidden = false;
+    if (!midi.devices.length) toast('Joue avec ta P-95 (MIDI), les touches à l’écran ou le clavier de l’ordinateur', 5000);
+  }
+  function stopFree(toHome = false) {
+    if (!free) return;
+    free = false; trails.length = 0; ringing.clear();
+    root.classList.remove('free-mode');
+    const box = $('#free', root); if (box) box.hidden = true;
+    if (toHome) { el.empty.hidden = false; el.title.textContent = 'Aucun morceau'; el.artist.textContent = 'Dépose un MIDI, un pack MusiMix ou une grille'; }
   }
 
   midi.skipSurface = true; // le Zoom R20 (surface de contrôle) ne joue pas de notes ici
   midi.addEventListener('noteon', (e) => keyDown(e.detail.note, e.detail.vel, e.detail.ts));
   midi.addEventListener('noteoff', (e) => keyUp(e.detail.note));
-  midi.addEventListener('sustain', (e) => { synth?.setSustain(e.detail.down); if (rec && ctx) rec.events.push({ t: ctx.currentTime, type: 'ped', down: e.detail.down }); el.midiPill.classList.toggle('ped-on', e.detail.down); });
+  midi.addEventListener('sustain', (e) => { pedalDown = e.detail.down; if (!pedalDown && ringing.size) { ringing.clear(); if (free) freeChord(); } synth?.setSustain(e.detail.down); if (rec && ctx) rec.events.push({ t: ctx.currentTime, type: 'ped', down: e.detail.down }); el.midiPill.classList.toggle('ped-on', e.detail.down); });
   midi.addEventListener('devices', midiStatus);
   function midiStatus() {
     const d = midi.devices;
@@ -1187,7 +1272,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   frame();
 
   return {
-    open, toast, audio,
+    open, toast, audio, startFree,
     notes: noteBus,
     synth: () => synth,
     /** jouer / relâcher une note depuis une autre interface (exercices) */
