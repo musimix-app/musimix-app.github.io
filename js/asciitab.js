@@ -5,14 +5,33 @@
 const STR_RE = /^\s*([eBGDAEbgdaE])\s*[|:]?(-.*|[|0-9x].*)$/;
 const BODY_OK = /^[-0-9xXhpbrstv~/\\|.*()^<>=\s]+$/;
 
-/** Ligne de corde ? Renvoie { name, body } ou null. */
+// « x4 », « (x2) », « ×3 » écrit au bout d'une corde
+const TAIL_REP = /([|\-])\s+\(?\s*[x×]\s*(\d{1,2})\s*\)?\s*$/;
+
+/** Ligne de corde ? Renvoie { name, body, rep } ou null. */
 function strLine(line) {
-  const m = STR_RE.exec(line.replace(/\s+$/, ''));
+  let l = line.replace(/\s+$/, ''), rep = null;
+  const tr = TAIL_REP.exec(l);
+  if (tr) { rep = +tr[2]; l = l.slice(0, tr.index + 1); }
+  const m = STR_RE.exec(l);
   if (!m) return null;
   const body = m[2];
   if (!BODY_OK.test(body) || (body.match(/-/g) || []).length < 4) return null;
-  return { name: m[1], body };
+  return { name: m[1], body, rep };
 }
+
+/**
+ * Indication de reprise dans un titre de partie ou une ligne de texte :
+ * nombre de fois (« x4 », « 4x », « 4 fois », « repeat 3 ») ou 'loop' (« à répéter tout au long de la chanson », « repeat throughout »).
+ */
+export function repeatOf(text) {
+  const t = String(text || '');
+  const n = /(?:^|[\s([])(?:x|×)\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:x|×|fois|times)\b|\brep(?:eat|é?t[ée]r?)\s*(\d{1,2})\b/i.exec(t);
+  if (n) { const k = +(n[1] || n[2] || n[3]); if (k >= 2 && k <= 64) return k; }
+  if (/tout au long|toute la (?:chanson|musique)|tout le morceau|en boucle|throughout|whole song|all song|entire song|r[ée]p[ée]t|repeat|loop/i.test(t)) return 'loop';
+  return null;
+}
+const REP_ONLY = /^\s*[[(]?\s*(?:[x×]\s*\d{1,2}|\d{1,2}\s*(?:x|×|fois|times))\s*[\])]?\s*$/i;
 
 /** Découpe le texte en systèmes de 4 à 7 cordes, avec leur titre de partie (« Intro », « Verse 1 », …). */
 export function parseAsciiTab(text) {
@@ -23,13 +42,16 @@ export function parseAsciiTab(text) {
     const s = strLine(lines[i]);
     if (!s) {
       const t = lines[i].trim();
-      if (t && !/https?:|www\.|^tab\b|video|^\W+$/i.test(t) && t.length <= 40) label = t;
+      // « x4 » seul sur la ligne juste après une tab : s'applique à cette tab
+      if (t && REP_ONLY.test(t) && systems.length && label == null) { systems[systems.length - 1].repeat = repeatOf(t); continue; }
+      if (t && !/https?:|www\.|^tab\b|video|^\W+$/i.test(t) && t.length <= 60) label = t;
       continue;
     }
     const grp = [s];
     while (i + 1 < lines.length && strLine(lines[i + 1])) grp.push(strLine(lines[++i]));
     if (grp.length < 4 || grp.length > 7) continue;
-    systems.push({ label, strings: grp.map((g) => g.name), rows: grp.map((g) => g.body) });
+    const repeat = grp.find((g) => g.rep)?.rep || repeatOf(label);
+    systems.push({ label, strings: grp.map((g) => g.name), rows: grp.map((g) => g.body), ...(repeat ? { repeat } : {}) });
     label = null;
   }
   // un titre placé juste avant le 1er système et identique au titre du morceau n'apporte rien : gardé quand même (court)
@@ -115,7 +137,8 @@ export function renderAsciiTab(parsed, { width = 700, scale = 1 } = {}) {
     let cols = Math.max(...sys.rows.map((r) => r.length));
     // tirets vides en queue retirés une fois pour toutes
     while (cols > 1 && sys.rows.every((r) => (r[cols - 1] || '-') === '-' || r[cols - 1] === ' ')) cols--;
-    if (sys.label) html += `<h4 class="atab-h">${esc(sys.label)}</h4>`;
+    const rp = sys.repeat === 'loop' ? '↻ en boucle' : sys.repeat ? `× ${sys.repeat}` : '';
+    if (sys.label || rp) html += `<h4 class="atab-h" data-sys="${si}">${sys.label ? esc(sys.label) : ''}${rp ? ` <span class="atab-rep" title="${sys.repeat === 'loop' ? 'Rejouée autant de fois que dans le morceau' : `Jouée ${sys.repeat} fois`}">${rp}<b class="atab-pass"></b></span>` : ''}</h4>`;
     const cuts = cutCols(sys.rows, cols);
     let c0 = 0;
     while (c0 < cols) {
@@ -146,7 +169,7 @@ export class AsciiTabView {
     this.o.onStatus?.(this.ev?.length ? 'Tablature calée sur l’audio : elle suit la musique (touche une note pour y aller).' : 'Tablature texte pas encore calée : « Caler sur l’audio » pour qu’elle suive la musique.');
   }
   setSync(ts, redraw = true) {
-    this.ev = (ts?.ev || []).filter((e) => e[2] != null).map(([sys, col, t]) => ({ sys, col, t })).sort((a, b) => a.t - b.t);
+    this.ev = (ts?.ev || []).filter((e) => e[2] != null).map(([sys, col, t, pass]) => ({ sys, col, t, pass: pass || 1 })).sort((a, b) => a.t - b.t);
     this.cur = -1;
     this.status();
     if (redraw) this.draw();
@@ -180,6 +203,14 @@ export class AsciiTabView {
     r.setAttribute('x', sv.pl + (e.col - sv.c0) * sv.cw - sv.cw * 0.15);
     r.setAttribute('visibility', 'visible');
     sv.el.querySelectorAll(`[data-k="${e.sys}:${e.col}"]`).forEach((x) => x.classList.add('tnow'));
+    // partie répétée : quel passage est joué (« passage 3 »)
+    if (e.sys !== this._passSys || e.pass !== this._pass) {
+      this.host.querySelectorAll('.atab-pass').forEach((b) => { b.textContent = ''; });
+      const sys = this.parsed.systems[e.sys];
+      const b = sys?.repeat && this.host.querySelector(`.atab-h[data-sys="${e.sys}"] .atab-pass`);
+      if (b) b.textContent = ` · passage ${e.pass}${typeof sys.repeat === 'number' ? ` / ${sys.repeat}` : ''}`;
+      this._passSys = e.sys; this._pass = e.pass;
+    }
     if (scroll && sv !== this._svg) {
       const hb = this.host.getBoundingClientRect(), b = sv.el.getBoundingClientRect();
       if (b.top < hb.top + 40 || b.bottom > hb.bottom - 40) this.host.scrollBy({ top: b.top - hb.top - hb.height * 0.3, behavior: 'smooth' });
@@ -194,8 +225,14 @@ export class AsciiTabView {
     const b = el.getBoundingClientRect(), vb = el.viewBox.baseVal;
     const xs = ((e.clientX - b.left) / b.width) * vb.width;
     const col = sv.c0 + (xs - sv.pl) / sv.cw;
+    // note la plus proche ; si la partie est répétée, le passage le plus proche de l'endroit où on en est
+    const now = this.o.engine?.currentTime || 0;
     let best = null;
-    for (const ev of this.ev) if (ev.sys === sv.sys && (!best || Math.abs(ev.col - col) < Math.abs(best.col - col))) best = ev;
+    for (const ev of this.ev) {
+      if (ev.sys !== sv.sys) continue;
+      const dc = Math.abs(ev.col - col), bc = best ? Math.abs(best.col - col) : Infinity;
+      if (!best || dc < bc - 0.5 || (Math.abs(dc - bc) <= 0.5 && Math.abs(ev.t - now) < Math.abs(best.t - now))) best = ev;
+    }
     if (best) this.o.engine?.seek?.(Math.max(0, best.t - 0.05));
   }
   setScale(f) { this.cfg.scale = Math.max(0.6, Math.min(2, Math.round(f * 10) / 10)); this.o.save?.(); this.draw(); }

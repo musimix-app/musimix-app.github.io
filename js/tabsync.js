@@ -147,9 +147,25 @@ export function columnTemplates(tab) {
  * Cale la tab sur l'audio. Renvoie { times: [t par événement], conf (0..1), start, end }.
  * x : Float32Array mono à TS_SR.
  */
-export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, hpen: 0, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04 };
-export async function alignTab(parsed, x, { onProgress = () => {}, startAt = null } = {}) {
+export const TS_OPT = { up: 0.6, onE: 0.35, onS: 0.12, onN: 0.15, win: 1.5, mu: 0.85, hpen: 0, gap: 0.05, lam: 1.2, onG: 0.5, bias: 0.04, jump: 0.4 };
+
+/**
+ * Reprises : une partie notée « x4 » est recopiée 4 fois ; une partie « à répéter tout au long » (repeat: 'loop')
+ * garde une seule copie, que l'alignement peut rejouer autant de fois qu'il le faut (y compris après les parties suivantes).
+ */
+function unroll(parsed) {
+  const systems = [], orig = [], pass = [];
+  parsed.systems.forEach((sys, si) => {
+    const n = typeof sys.repeat === 'number' ? sys.repeat : 1;
+    for (let k = 0; k < n; k++) { systems.push(sys); orig.push(si); pass.push(k + 1); }
+  });
+  return { parsed: { systems }, orig, pass, loops: systems.map((sys) => sys.repeat === 'loop') };
+}
+
+export async function alignTab(parsedIn, x, { onProgress = () => {}, startAt = null } = {}) {
   const O = TS_OPT;
+  const U = unroll(parsedIn);
+  const parsed = U.parsed;
   const tab = tabEvents(parsed);
   if (tab.ev.length < 4) throw new Error('Trop peu de notes dans la tablature');
   onProgress({ progress: 0.02, message: 'Écoute des notes de la guitare…' });
@@ -168,6 +184,21 @@ export async function alignTab(parsed, x, { onProgress = () => {}, startAt = nul
   let gap = 0;
   for (let g = 0; g < M; g++) { if (!isEv[g] && !tpl[g]) { if (++gap > 2) continue; } else gap = 0; keep.push(g); }
   const S = keep.length;
+  // lignes de début et de fin de chaque système dans la séquence compacte
+  const span = tab.cols.map(({ g0, w }) => {
+    let a = -1, b = -1;
+    for (let i = 0; i < S; i++) { if (keep[i] >= g0 && keep[i] < g0 + w + 3) { if (a < 0) a = i; b = i; } }
+    return { a, b };
+  });
+  // retours possibles : début d'une partie en boucle ← fin de cette partie ou de n'importe quelle partie après elle
+  const backTo = new Map(); // ligne de début → [lignes de fin]
+  const endRows = new Set([S - 1]);
+  U.loops.forEach((lp, k) => {
+    if (!lp || span[k].a < 0) return;
+    const src = [];
+    for (let j = k; j < span.length; j++) if (span[j].b >= 0) { src.push(span[j].b); endRows.add(span[j].b); }
+    backTo.set(span[k].a, src);
+  });
   onProgress({ progress: 0.55, message: 'Alignement de la tablature sur l’audio…' });
   // DTW, début et fin libres dans l'audio. Coût local = 1 − cos ; aux colonnes jouées, bonus d'attaque.
   const cost = (i, t) => {
@@ -183,43 +214,63 @@ export async function alignTab(parsed, x, { onProgress = () => {}, startAt = nul
   for (let k = 0; k < 4000; k++) { const i = (k * 7919) % S, t = (k * 104729) % T; mu += cost(i, t); nmu++; }
   mu /= nmu;
   const cst = (i, t) => cost(i, t) - mu * O.mu;
-  const dir = new Uint8Array(S * T); // 0 diag, 1 haut (colonne suivante, même trame), 2 gauche (trame suivante)
-  let prevRow = new Float32Array(T), row = new Float32Array(T);
-  // début libre (ou imposé : la tab ne commence pas avant « startAt − 1 s », ex. guitariste qui s'accorde au début)
+  // parcours trame par trame (les retours en arrière d'une partie en boucle viennent de la trame précédente)
+  // dir : 0 diag, 1 haut (colonne suivante, même trame), 2 gauche (trame suivante), 3 départ, 4 retour au début d'une boucle
+  const dir = new Uint8Array(S * T);
+  const jumpFrom = new Map(); // i*T+t → ligne d'origine du retour
+  let prev = new Float32Array(S).fill(1e9), cur = new Float32Array(S);
   const t0 = startAt != null ? Math.max(0, Math.round((startAt - 1) / F.hop)) : 0;
-  for (let t = 0; t < T; t++) { prevRow[t] = t < t0 ? 1e6 : Math.min(0, cst(0, t)); dir[t] = 3; }
-  for (let i = 1; i < S; i++) {
-    row[0] = prevRow[0] + cst(i, 0); dir[i * T] = 1;
-    for (let t = 1; t < T; t++) {
+  let best = { v: 1e9, i: S - 1, t: 0 };
+  for (let t = 0; t < T; t++) {
+    for (let i = 0; i < S; i++) {
       const c = cst(i, t);
-      const a = prevRow[t - 1] + c, b = prevRow[t] + c + O.up, l = row[t - 1] + c + O.hpen;
-      if (a <= b && a <= l) { row[t] = a; dir[i * T + t] = 0; } else if (b <= l) { row[t] = b; dir[i * T + t] = 1; } else { row[t] = l; dir[i * T + t] = 2; }
+      let v, d;
+      if (i === 0) { v = t < t0 ? 1e6 : Math.min(0, c); d = 3; }
+      else {
+        const a = t ? prev[i - 1] + c : 1e9, b = cur[i - 1] + c + O.up, l = t ? prev[i] + c + O.hpen : 1e9;
+        if (a <= b && a <= l) { v = a; d = 0; } else if (b <= l) { v = b; d = 1; } else { v = l; d = 2; }
+      }
+      const srcs = t ? backTo.get(i) : null;
+      if (srcs) for (const j of srcs) { const w = prev[j] + c + O.jump; if (w < v) { v = w; d = 4; jumpFrom.set(i * T + t, j); } }
+      cur[i] = v; dir[i * T + t] = d;
     }
-    [prevRow, row] = [row, prevRow];
-    if (i % 40 === 0) { onProgress({ progress: 0.55 + 0.35 * (i / S), message: 'Alignement de la tablature sur l’audio…' }); await tick(); }
+    for (const r of endRows) if (cur[r] < best.v) best = { v: cur[r], i: r, t };
+    [prev, cur] = [cur, prev];
+    if (t % 300 === 0) { onProgress({ progress: 0.55 + 0.35 * (t / T), message: 'Alignement de la tablature sur l’audio…' }); await tick(); }
   }
-  // fin libre
-  let tEnd = 0;
-  for (let t = 1; t < T; t++) if (prevRow[t] < prevRow[tEnd]) tEnd = t;
-  // chemin
-  const frameOf = new Int32Array(S).fill(-1);
-  let i = S - 1, t = tEnd;
-  while (i >= 0 && t >= 0) {
-    frameOf[i] = frameOf[i] < 0 ? t : Math.min(frameOf[i], t);
-    const d = dir[i * T + t];
-    if (d === 3) break;
-    if (d === 0) { i--; t--; } else if (d === 1) i--; else t--;
+  // chemin (fin libre : fin du texte, ou fin d'une partie jouée en boucle)
+  const path = [];
+  {
+    let i = best.i, t = best.t;
+    while (i >= 0 && t >= 0) {
+      path.push([i, t]);
+      const d = dir[i * T + t];
+      if (d === 3) break;
+      if (d === 0) { i--; t--; } else if (d === 1) i--; else if (d === 2) t--; else { i = jumpFrom.get(i * T + t); t--; }
+    }
+    path.reverse();
   }
-  for (let k = 1; k < S; k++) if (frameOf[k] < 0) frameOf[k] = frameOf[k - 1];
+  // passages : chaque arrivée sur une colonne jouée = une note, avec sa position « dépliée » (pour le tempo)
+  const occ = []; // { e, frame, pos }
+  {
+    let pos = 0, lastI = -1, jumped = false;
+    for (const [i, t] of path) {
+      if (i === lastI) continue;
+      if (lastI >= 0) { if (i > lastI) pos += keep[i] - keep[lastI]; else { pos += 3; jumped = true; } }
+      lastI = i;
+      const e = evAt[keep[i]];
+      if (e >= 0) { occ.push({ e, frame: t, pos, jumped }); jumped = false; }
+    }
+  }
   onProgress({ progress: 0.92, message: 'Pose de chaque note sur son attaque…' });
   // ── 2e passe, note par note : chaque note choisit une trame à ±R autour du temps DTW ; on maximise
   //    « attaque sur ses hauteurs » + « attaque générale », avec un tempo qui varie doucement (pénalité sur l'écart
   //    au rythme attendu d'après l'espacement du texte et la pente locale du DTW).
-  const nE = tab.ev.length;
-  const est = new Float64Array(nE).fill(NaN);
-  for (let k = 0; k < S; k++) { const e = evAt[keep[k]]; if (e >= 0) est[e] = frameOf[k]; }
-  for (let e = 0; e < nE; e++) if (isNaN(est[e])) est[e] = e ? est[e - 1] : 0;
-  const gOf = tab.ev.map((e) => e.g);
+  const nE = occ.length;
+  if (nE < 4) throw new Error('La tablature ne semble pas suivre cet enregistrement');
+  const est = Float64Array.from(occ, (o) => o.frame);
+  const gOf = occ.map((o) => o.pos);
+  const evOf = occ.map((o) => tab.ev[o.e]);
   const slope = new Float64Array(nE);
   for (let e = 0; e < nE; e++) {
     const a = Math.max(0, e - 10), b = Math.min(nE - 1, e + 10);
@@ -230,7 +281,7 @@ export async function alignTab(parsed, x, { onProgress = () => {}, startAt = nul
   // score d'attaque de chaque note à chaque trame candidate
   const sc = new Float32Array(nE * C);
   for (let e = 0; e < nE; e++) {
-    const ps = tab.ev[e].pitches;
+    const ps = evOf[e].pitches;
     let mx = 1e-6;
     for (let j = 0; j < C; j++) {
       const f = Math.round(est[e]) - Rw + j;
@@ -272,10 +323,25 @@ export async function alignTab(parsed, x, { onProgress = () => {}, startAt = nul
   }
   let sim = 0, nsim = 0;
   for (let e = 0; e < nE; e++) {
-    const g = gOf[e], f = Math.round((times[e] - O.bias) / F.hop) + 2;
+    const g = evOf[e].g, f = Math.round((times[e] - O.bias) / F.hop) + 2;
     if (tpl[g] && f < T) { let d = 0; for (let b = 0; b < NB; b++) d += tpl[g][b] * Pn[f * NB + b]; sim += d; nsim++; }
   }
   onProgress({ progress: 1, message: 'Terminé' });
   const conf = nsim ? sim / nsim : 0;
-  return { times, conf: +conf.toFixed(3), start: times.find((x) => x != null), end: [...times].reverse().find((x) => x != null), events: tab.ev.map((e, k) => [e.sys, e.col, times[k]]) };
+  // passage n° (1, 2, 3…) de chaque partie, pour l'afficher pendant la lecture
+  const seen = new Map(), passes = [];
+  let lastSys = -1;
+  for (let e = 0; e < nE; e++) {
+    const sy = evOf[e].sys, o = U.orig[sy];
+    if (sy !== lastSys || occ[e].jumped) {
+      if (U.loops[sy]) seen.set(o, (seen.get(o) || 0) + 1);
+      lastSys = sy;
+    }
+    passes.push(U.loops[sy] ? seen.get(o) : U.pass[sy]);
+  }
+  const loopN = Math.max(0, ...[...seen.values()]);
+  return {
+    times, conf: +conf.toFixed(3), start: times.find((x) => x != null), end: [...times].reverse().find((x) => x != null),
+    events: evOf.map((e, k) => [U.orig[e.sys], e.col, times[k], passes[k]]), loops: loopN,
+  };
 }

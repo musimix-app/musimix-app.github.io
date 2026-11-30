@@ -1374,7 +1374,7 @@ export class PlayerView {
       <h2>Caler la tablature sur l’audio</h2>
       <p>MusiMix écoute la guitare et pose <b>chaque note de la tablature</b> sur le moment où elle est jouée. Ensuite, la tablature défile avec la musique, et toucher une note y fait sauter la lecture.</p>
       ${gtr ? '' : '<p class="callout">Pas de piste Guitare séparée : le calage écoutera le morceau entier et sera bien moins précis. Pour le meilleur résultat : « Tout préparer » (séparer les pistes) d’abord.</p>'}
-      <p class="note">La tablature doit correspondre à cet enregistrement (même version, mêmes parties). Quelques secondes à une minute selon l’appareil.</p>
+      <p class="note">La tablature doit correspondre à cet enregistrement (même version, mêmes parties). Une partie notée « x4 » est jouée 4 fois ; une partie « à répéter tout au long de la chanson » (ou « repeat », « en boucle ») est rejouée autant de fois que dans le morceau, même entre les autres parties. Quelques secondes à une minute selon l’appareil.</p>
       <label class="field">Début du vrai morceau (facultatif, en secondes)
         <span class="row" style="display:flex;gap:8px;align-items:center"><input type="number" name="start" min="0" step="0.5" placeholder="automatique" value="${sc.tabStart ?? ''}" style="flex:1"><button type="button" class="btn small ghost" data-here>Position actuelle (${fmtT(this.engine.currentTime)})</button></span>
         <small class="note">Utile si l’enregistrement commence par autre chose (guitariste qui s’accorde, bruits, parlé) : rien de la tab ne sera posé avant.</small></label>
@@ -1407,7 +1407,7 @@ export class PlayerView {
         el.querySelector('.cal-prog').hidden = true;
         const box = el.querySelector('.cal-res'); box.hidden = false;
         const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-        box.innerHTML = `<p><b>${r.events.length}</b> notes posées, de ${fmt(r.start)} à ${fmt(r.end)}.</p>
+        box.innerHTML = `<p><b>${r.events.length}</b> notes posées, de ${fmt(r.start)} à ${fmt(r.end)}.${r.loops ? ` La partie à répéter est jouée <b>${r.loops} fois</b>.` : ''}</p>
           <p class="note">${r.conf >= 0.6 ? 'Bonne correspondance entre la tab et l’audio.' : r.conf >= 0.45 ? 'Correspondance moyenne : vérifie en écoutant, certains passages peuvent être décalés.' : 'Correspondance faible : la tab ne semble pas suivre cet enregistrement (autre version ?), ou la guitare est mal isolée.'}</p>
           <p class="note">Lance la lecture : un curseur suit les notes. Touche une note pour y aller.</p>`;
         go.hidden = true;
