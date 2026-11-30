@@ -687,6 +687,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       }
     }
     $('#free [data-f="ear"]', root)?.classList.toggle('on', !!listener);
+    const sv = $('#free [data-f="sens"]', root); if (sv) sv.hidden = !listener;
     const lv = $('#free [data-f="lv"]', root); if (lv) lv.hidden = !listener;
   }
   function onListen(L) {
@@ -735,12 +736,18 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       box.id = 'free'; box.className = 'idle';
       box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em><span class="flv" data-f="lv" hidden><i></i></span></div>
         <div class="fh" data-f="hist"></div>
-        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
+        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><label class="fsens" data-f="sens" hidden title="Sensibilité de l’écoute : plus à droite, plus de notes dans les accords">Sensibilité <input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-f="sensv"></label><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
       el.stage.appendChild(box);
+      box.addEventListener('input', (e) => {
+        if (e.target.dataset.f !== 'sensv') return;
+        S.noteSens = +e.target.value / 100; saveSettings();
+        if (noteIn) noteIn.det.o.sens = S.noteSens;
+      });
       box.addEventListener('click', (e) => {
         const f = e.target.closest('[data-f]')?.dataset.f;
         if (f === 'clear') { chordHist.length = 0; trails.length = 0; shownChord = null; box.querySelector('[data-f="hist"]').innerHTML = ''; box.querySelector('[data-f="chord"]').textContent = 'Joue un accord'; box.querySelector('[data-f="fr"]').textContent = ''; }
         if (f === 'quit') stopFree(true);
+        if (f === 'sens' || f === 'sensv') return;
         if (f === 'ear') { const on = !listener; freeListen(on); if (on !== !!noteIn) audioNotes(on); }
       });
     }
@@ -1200,15 +1207,17 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const inSub = !AudioIn.supported() ? 'pas disponible sur ce navigateur' : inOn ? audioIn.label : 'éteinte : touche M pour l’allumer';
     const devs = inDevices.length ? inDevices : [{ id: '', label: 'Entrée par défaut' }];
     const inMore = `
-          <label class="sw-line"><input type="checkbox" data-set="audioNotes" ${S.audioNotes ? 'checked' : ''}> <span><b>Reconnaître mes notes dans le son</b><br><small class="muted">notes qui tombent, score et « Attendre » avec ton piano branché en audio, sans MIDI</small></span></label>
-          <label class="fld"><span>Sensibilité de l’écoute <small class="muted">(plus haut : plus de notes dans les accords, plus de risque de notes en trop)</small></span><input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-set="noteSens" aria-label="Sensibilité de l’écoute des notes"></label>
           <label>Entrée<select data-set="inDevice">${devs.map((d) => `<option value="${esc(d.id)}" ${d.id === (S.inDevice || audioIn?.deviceId || '') ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
           <p class="muted small">Branche la sortie casque (Phones) de la P-95 sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
     return `
       <h3>Toi et le guide</h3>
       ${row('guide', '#ffb52e', 'Guide (notes de la partition)', guideSub, 'hearMine', S.hearMine, 100, S.guideMute)}
       ${row('live', PALETTE.R.glow, 'Mon clavier (MIDI)', liveSub, 'liveVol', S.liveVol, 130, !S.liveSound)}
-      ${row('in', '#ff62b6', 'Mon piano (entrée audio)', inSub, 'inVol', S.inVol, 200, !inOn, { meter: true, more: inMore })}`;
+      ${row('in', '#ff62b6', 'Mon piano (entrée audio)', inSub, 'inVol', S.inVol, 200, !inOn, { meter: true, more: inMore })}
+      <div class="me-notes">
+        <label class="switch"><input type="checkbox" data-set="audioNotes" ${S.audioNotes ? 'checked' : ''}><span>Reconnaître mes notes dans le son</span></label>
+        ${S.audioNotes ? `<label class="fld"><span>Sensibilité de l’écoute <small class="muted">plus haut : plus de notes dans les accords (et plus de risque de notes en trop)</small></span><input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-set="noteSens" aria-label="Sensibilité de l’écoute des notes"></label>` : '<p class="muted small">Pour jouer avec ton piano branché en audio (Zoom R20, micro), sans MIDI.</p>'}
+      </div>`;
   }
   async function refreshInDevices() {
     const list = await AudioIn.devices();
@@ -1350,7 +1359,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       else if (S.audioNotes) audioNotes(true);
       return;
     }
-    if (set === 'audioNotes') { audioNotes(t.checked); return; }
+    if (set === 'audioNotes') { if (e.type === 'change') audioNotes(t.checked); return; }
     let v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
     if (['hearMine', 'liveVol', 'inVol', 'master', 'metroVol', 'noteSens'].includes(set)) v /= 100;
     // bouger le curseur du guide ou du clavier les rallume s'ils étaient coupés
