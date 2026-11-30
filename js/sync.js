@@ -17,6 +17,10 @@ import { db, dbEvents } from './db.js';
 // fichiers d'un morceau à faire voyager : pistes audio + partition (Guitar Pro / MusicXML)
 const blobsOf = (s) => [...(s?.stems || []), ...(s?.score?.blobId ? [{ blobId: s.score.blobId, mime: s.score.mime }] : []), ...(s?.midi?.blobId ? [{ blobId: s.midi.blobId, mime: 'audio/midi' }] : [])];
 
+// synchro privée : aussi les versions gardées de la séparation (Rapide / Max / Pro)
+const allBlobsOf = (s) => [...blobsOf(s), ...(s?.sepVersions || []).flatMap((v) => v.stems || [])];
+const usesBlob = (s, id) => allBlobsOf(s).some((x) => x.blobId === id);
+
 export const SHARE_API_KEY = 'AIzaSyDbsxDD9xwbEAi6WMmRBzEu4nWWuGbab80';
 
 export const DEFAULT_CLIENT_ID = '408370398326-3l1jrt7rhtd1sp3isfe55br0t1shp6am.apps.googleusercontent.com';
@@ -266,13 +270,13 @@ export class Sync extends EventTarget {
         if (!L) {
           if (!R || R.del) continue;
           const old = await this.api(`${API}/files/${R.id}?alt=media`).catch(() => null);
-          for (const st of old?.stems || []) {
+          for (const st of allBlobsOf(old)) {
             const fid = rAudio.get(st.blobId);
-            if (fid && ![...local.values()].some((s) => s.stems?.some((x) => x.blobId === st.blobId))) { await this.api(`${API}/files/${fid}`, { method: 'DELETE' }, 'none').catch(() => {}); rAudio.delete(st.blobId); }
+            if (fid && ![...local.values()].some((s) => usesBlob(s, st.blobId))) { await this.api(`${API}/files/${fid}`, { method: 'DELETE' }, 'none').catch(() => {}); rAudio.delete(st.blobId); }
           }
           await this.putSmall({ fileId: R.id, appProperties: { sid: id, upd: String(lt), del: '1' }, data: JSON.stringify({ id, deleted: true, updatedAt: lt }) });
         } else {
-          for (const st of blobsOf(L)) {
+          for (const st of allBlobsOf(L)) {
             if (!st.blobId || rAudio.has(st.blobId)) continue;
             const blob = await db.getBlob(st.blobId);
             if (!blob) continue;
@@ -293,7 +297,7 @@ export class Sync extends EventTarget {
         }
         const S = await this.api(`${API}/files/${R.id}?alt=media`);
         if (!S?.id) continue;
-        for (const st of blobsOf(S)) {
+        for (const st of allBlobsOf(S)) {
           if (!st.blobId || (await db.getBlob(st.blobId))) continue;
           const fid = rAudio.get(st.blobId);
           if (!fid) continue;
@@ -302,7 +306,7 @@ export class Sync extends EventTarget {
           await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
         }
         // pistes retirées ailleurs : on libère la place ici
-        for (const st of L?.stems || []) if (st.blobId && !S.stems?.some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
+        for (const st of allBlobsOf(L)) if (st.blobId && !usesBlob(S, st.blobId)) await db.deleteBlob(st.blobId);
         S.updatedAt = rt;
         await db.putSongRaw(S);
         if (tombs.songs?.[id]) delete tombs.songs[id];
@@ -413,7 +417,7 @@ export class Sync extends EventTarget {
       }
       const R = rJson.get(s.id);
       if (!R || R.upd < (s.updatedAt || 0)) {
-        const { shared: _s, playCount, lastPlayedAt, sharedFrom, ...pub } = s;
+        const { shared: _s, playCount, lastPlayedAt, sharedFrom, sepVersions: _v, ...pub } = s; // partage : seulement la séparation active
         const f = await this.putSmall({ fileId: R?.id, name: `morceau-${s.id}.json`, folder, appProperties: { sid: s.id, upd: String(s.updatedAt || 0) }, data: JSON.stringify(pub) });
         rJson.set(s.id, { id: f.id, upd: s.updatedAt || 0 });
         n++;

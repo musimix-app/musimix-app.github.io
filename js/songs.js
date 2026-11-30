@@ -229,7 +229,7 @@ export async function duplicateSong(song, title) {
   const copy = JSON.parse(JSON.stringify(song));
   copy.id = uid();
   copy.title = title || `${song.title} (copie)`;
-  delete copy.shared; delete copy.calUndo;
+  delete copy.shared; delete copy.calUndo; delete copy.sepVersions; // les versions gardées restent dans l'original
   const ids = new Map();
   for (const st of copy.stems) {
     if (!st.blobId) continue;
@@ -244,10 +244,12 @@ export async function duplicateSong(song, title) {
   return copy;
 }
 
-export async function addSeparatedStems(song, list, sourceStemId, model) {
-  const old = song.stems.filter((st) => st.sep);
-  for (const st of old) { if (st.blobId) await db.deleteBlob(st.blobId); delete song.mix[st.id]; }
-  song.stems = song.stems.filter((st) => !st.sep);
+export async function addSeparatedStems(song, list, sourceStemId, model, { keep = true, quality } = {}) {
+  if (keep) archiveSeparation(song);
+  else {
+    for (const st of song.stems.filter((x) => x.sep)) { if (st.blobId) await db.deleteBlob(st.blobId); delete song.mix[st.id]; }
+    song.stems = song.stems.filter((st) => !st.sep);
+  }
   for (const it of list) {
     const blobId = await db.putBlob(it.blob);
     song.stems.push({ id: uid(), kind: it.kind, label: STEM_KINDS[it.kind]?.label || it.kind, blobId, name: it.name, mime: it.blob.type || mimeOf(it.name), size: it.blob.size, sep: model, ...(it.level ? { level: it.level } : {}) });
@@ -256,7 +258,58 @@ export async function addSeparatedStems(song, list, sourceStemId, model) {
   if (orig) { orig.label = 'Morceau original'; }
   finalize(song);
   if (orig && song.mix[orig.id]) song.mix[orig.id].mute = true;
-  song.separation = { model, at: Date.now() };
+  song.separation = { model, at: Date.now(), quality: quality || sepQualityOf(model) };
+}
+
+// ── versions de la séparation : on garde les anciennes pour comparer (Rapide, Max, Pro)
+export const SEP_NAMES = { fast: 'Rapide', best: 'Max', expert: 'Pro', other: 'Studio' };
+/** Qualité d'une séparation d'après le modèle utilisé. */
+export function sepQualityOf(model = '') {
+  if (/expert/i.test(model)) return 'expert';
+  if (/roformer/i.test(model)) return 'best';
+  if (/demucs/i.test(model)) return 'fast';
+  return 'other';
+}
+/** Séparation active du morceau : { quality, name, at, model } ou null. */
+export function sepInfo(song) {
+  const sepStems = (song?.stems || []).filter((x) => x.sep);
+  if (!sepStems.length) return null;
+  const model = song.separation?.model || sepStems[0].sep || '';
+  const quality = song.separation?.quality || sepQualityOf(typeof sepStems[0].sep === 'string' ? model : '');
+  return { quality, name: SEP_NAMES[quality] || 'Studio', at: song.separation?.at || null, model, size: sepStems.reduce((n, x) => n + (x.size || 0), 0) };
+}
+/** Range la séparation active dans song.sepVersions (pistes et réglages du mixage gardés). */
+export function archiveSeparation(song) {
+  const old = song.stems.filter((st) => st.sep);
+  if (!old.length) return null;
+  const info = sepInfo(song);
+  const mix = {};
+  for (const st of old) { if (song.mix[st.id]) mix[st.id] = song.mix[st.id]; delete song.mix[st.id]; }
+  const v = { id: uid(), quality: info.quality, model: info.model, at: info.at || song.createdAt || Date.now(), stems: old, mix };
+  (song.sepVersions ||= []).push(v);
+  song.stems = song.stems.filter((st) => !st.sep);
+  delete song.separation;
+  return v;
+}
+/** Remet une version gardée comme séparation active (l'active actuelle est rangée à sa place). */
+export function useSeparation(song, versionId) {
+  const v = (song.sepVersions || []).find((x) => x.id === versionId);
+  if (!v) return false;
+  song.sepVersions = song.sepVersions.filter((x) => x !== v);
+  archiveSeparation(song);
+  // libellés d'origine (« Autres 2 » → « Autres ») : finalize les redédoublonne
+  for (const st of v.stems) { st.label = STEM_KINDS[st.kind]?.label || st.label; song.stems.push(st); }
+  Object.assign(song.mix, v.mix || {});
+  song.separation = { model: v.model, at: v.at, quality: v.quality };
+  finalize(song);
+  return true;
+}
+/** Supprime définitivement une version gardée (libère la place). */
+export async function deleteSeparation(song, versionId) {
+  const v = (song.sepVersions || []).find((x) => x.id === versionId);
+  if (!v) return;
+  for (const st of v.stems) if (st.blobId) await db.deleteBlob(st.blobId);
+  song.sepVersions = song.sepVersions.filter((x) => x !== v);
 }
 
 function finalize(song) {

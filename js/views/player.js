@@ -1,13 +1,13 @@
 // MusiMix — le lecteur : paroles synchronisées, accords, mixage, options.
 
 import { db } from '../db.js';
-import { esc, icon, fmtTime, toast, openMenu, drag, debounce, dialog } from '../ui.js';
+import { esc, icon, fmtTime, toast, openMenu, drag, debounce, dialog, confirmBox } from '../ui.js';
 import { renderSheet, lyricLine, chordDisplay, songKey, uniqueChords } from '../render.js';
 import { chordTimeline, sectionsOf, tokenize, repairChordLines } from '../sheet.js';
 import { diagramSVG, voicings, chordFormula, loadChordDb, setSongShapes } from '../diagrams.js';
 import { LyricsEditing } from './chord-edit.js';
 import { ensureLevels, isEmptyStem } from '../levels.js';
-import { prepStatus, STEM_KINDS, sortStems, exportPack, download } from '../songs.js';
+import { prepStatus, STEM_KINDS, sortStems, exportPack, download, sepInfo, SEP_NAMES, useSeparation, deleteSeparation } from '../songs.js';
 import { lowerBound } from '../engine.js';
 import { keyName } from '../theory.js';
 import { suggestCapo } from '../capo.js';
@@ -2338,6 +2338,56 @@ export class PlayerView {
     this.el.querySelectorAll('[data-act="chord-sound"]').forEach((x) => { x.value = v; });
   }
 
+  /** Séparation des pistes : version actuelle (Rapide / Max / Pro), versions gardées, refaire. */
+  sepDialog() {
+    const s = this.song;
+    const day = (t) => (t ? new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+    const mb = (n) => (n ? `${Math.max(1, Math.round(n / 1e6))} Mo` : '');
+    const size = (v) => (v.stems || []).reduce((n, x) => n + (x.size || 0), 0);
+    const cur = sepInfo(s), kept = s.sepVersions || [];
+    const tag = (q) => `<i class="sep-q sep-${q || 'other'}">${esc(SEP_NAMES[q] || 'Studio')}</i>`;
+    const d = dialog(`<div class="dlg sep-d">
+      <h2>Séparation des pistes</h2>
+      ${cur ? `<p class="note">Toutes les versions sont gardées dans le morceau. Passe de l’une à l’autre pour comparer, puis supprime celles qui ne servent pas.</p>
+      <ul class="sep-list">
+        <li class="on">${tag(cur.quality)}<span><b>Utilisée maintenant</b><small>${[day(cur.at), mb(cur.size)].filter(Boolean).join(' · ')}</small></span></li>
+        ${kept.map((v) => `<li data-v="${v.id}">${tag(v.quality)}<span><b>Gardée</b><small>${[day(v.at), mb(size(v))].filter(Boolean).join(' · ')}</small></span>
+          <span class="row-r"><button type="button" class="btn small" data-sv="use">Écouter celle-ci</button><button type="button" class="icon-btn" data-sv="del" aria-label="Supprimer cette version">${icon('trash')}</button></span></li>`).join('')}
+      </ul>` : '<p class="note">Les pistes de ce morceau ne sont pas encore séparées.</p>'}
+      <h3 class="prep-h">${cur ? 'Refaire une séparation' : 'Séparer'}</h3>
+      <div class="sep-redo">
+        <button type="button" class="prep-act" data-q="fast">${tag('fast')}<span><b>Rapide</b><small>quelques minutes</small></span></button>
+        <button type="button" class="prep-act" data-q="best">${tag('best')}<span><b>Max</b><small>carte graphique (PC)</small></span></button>
+        <button type="button" class="prep-act" data-q="expert">${tag('expert')}<span><b>Pro</b><small>très long, le plus propre</small></span></button>
+      </div>
+      <p class="note">${cur ? 'La version actuelle est gardée : la nouvelle s’ajoute à la liste.' : ''} Fais-le plutôt sur le PC : le résultat arrive ensuite sur tes autres appareils par la synchro.</p>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'prep-dlg' });
+    d.el.addEventListener('click', async (e) => {
+      const q = e.target.closest('[data-q]')?.dataset.q;
+      if (q) { d.close(); this.app.separateDialog(s, { sepOnly: true, quality: q }); return; }
+      const b = e.target.closest('[data-sv]');
+      if (!b) return;
+      const id = b.closest('[data-v]').dataset.v;
+      const v = kept.find((x) => x.id === id);
+      if (b.dataset.sv === 'del') {
+        if (!(await confirmBox('Supprimer cette version ?', `La séparation ${SEP_NAMES[v.quality] || 'Studio'} du ${day(v.at)} sera effacée${this.app.sync?.enabled ? ' de tous tes appareils' : ''}. Les autres versions ne bougent pas.`, { ok: 'Supprimer', danger: true }))) return;
+        await deleteSeparation(s, id);
+        await db.putSong(s);
+        d.close(); toast('Version supprimée'); this.sepDialog();
+        return;
+      }
+      const t = this.engine.currentTime, was = this.engine.playing;
+      if (!useSeparation(s, id)) return;
+      await db.putSong(s);
+      d.close();
+      await this.loadAudio();
+      this.renderMixer();
+      if (t) await this.engine.seek(t);
+      if (was) this.engine.play();
+      toast(`Séparation ${SEP_NAMES[v.quality] || 'Studio'} en place : écoute-la dans le mixage`);
+    });
+  }
+
   /** Écran « Préparation » : à faire une fois à l'ajout du morceau, puis retouches si besoin. */
   prepDialog() {
     const s = this.song, p = s.prefs;
@@ -2348,7 +2398,7 @@ export class PlayerView {
       <h2>Préparation</h2>
       <p class="note">À faire une fois, quand tu ajoutes le morceau. Ensuite, des retouches seulement si quelque chose n’est pas parfait.</p>
       <ul class="prep-st">
-        ${row(st.stems, 'Pistes séparées', st.stems ? 'voix, instruments : réglables dans le mixage' : 'pour isoler la voix ou un instrument')}
+        ${row(st.stems, 'Pistes séparées', st.stems ? (sepInfo(s) ? `séparation <b>${sepInfo(s).name}</b>${s.sepVersions?.length ? ` · ${s.sepVersions.length + 1} versions` : ''}` : 'voix, instruments : réglables dans le mixage') : 'pour isoler la voix ou un instrument')}
         ${row(st.words ? true : st.synced ? 'half' : false, 'Paroles synchronisées', !st.lyrics ? 'pas encore de paroles' : st.words ? 'calées mot à mot' : st.synced ? 'ligne par ligne : « Caler sur l’audio » pour du mot à mot' : 'pas encore calées')}
         ${row(st.chords ? true : false, 'Accords', st.chords ? `${st.chords} dans la grille${st.bpm ? ` · ${Math.round(st.bpm)} BPM` : ''}` : 'colle une grille ou laisse MusiMix les trouver')}
         ${row(st.score ? (st.tab && !st.tabSynced ? 'half' : true) : false, 'Partition ou tab', st.score ? `${esc(s.score.name || 'partition')}${st.tab ? (st.tabSynced ? ' · calée sur l’audio' : ' · pas encore calée') : ''}` : 'facultatif')}
@@ -2356,6 +2406,7 @@ export class PlayerView {
       <button type="button" class="btn primary prep-main" data-p="all">${icon('mix')} ${st.ready ? 'Refaire la préparation' : 'Tout préparer'}<small>pistes, paroles, accords, tab</small></button>
       <h3 class="prep-h">Retouches</h3>
       <div class="prep-acts">
+        ${act('sep', 'mix', 'Séparation des pistes', sepInfo(s) ? `actuelle : ${sepInfo(s).name}${s.sepVersions?.length ? ` · ${s.sepVersions.length} autre${s.sepVersions.length > 1 ? 's' : ''} gardée${s.sepVersions.length > 1 ? 's' : ''}` : ''} · refaire, comparer` : 'pas encore faite')}
         ${act('cal', 'tap', 'Caler paroles et accords sur l’audio', 'chaque mot sur la voix, chaque accord sur le bon mot')}
         ${s.calUndo ? act('cal-undo', 'undo', 'Annuler le dernier calage', '') : ''}
         <div class="prep-off"><span><b>Décalage des paroles</b><small>+ : plus tôt · « Auto » écoute la voix</small></span><span class="row-r"><span class="stepper"><button type="button" data-p="off-">−</button><output data-r="poff">${fmtOffset(p.offset)}</output><button type="button" data-p="off+">+</button></span> <button type="button" class="btn small ghost" data-p="off-auto">Auto</button></span></div>
@@ -2380,6 +2431,7 @@ export class PlayerView {
       const id = encodeURIComponent(s.id);
       ({
         all: () => this.app.separateDialog(s),
+        sep: () => this.sepDialog(),
         cal: () => this.calibrateAudio(),
         'cal-undo': () => this.undoCalibration(),
         'off-auto': () => this.autoLyrics(),

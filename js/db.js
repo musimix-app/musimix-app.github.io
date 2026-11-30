@@ -61,6 +61,7 @@ export const db = {
   async deleteSongRaw(id) {
     const song = await this.getSong(id);
     if (song) for (const st of song.stems || []) if (st.blobId) await this.deleteBlob(st.blobId);
+    for (const v of song?.sepVersions || []) for (const st of v.stems || []) if (st.blobId) await this.deleteBlob(st.blobId);
     if (song?.midi?.blobId) await this.deleteBlob(song.midi.blobId);
     return tx('songs', 'readwrite', (s) => req2p(s.delete(id)));
   },

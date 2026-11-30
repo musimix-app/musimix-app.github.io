@@ -18,7 +18,7 @@ function pickLyrics(results, duration) {
   return best || null;
 }
 
-export async function prepareSong(songId, { separate = true, quality = 'best', lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
+export async function prepareSong(songId, { separate = true, quality = 'best', keepSep = true, lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
   const report = { separated: false, lyrics: null, chords: 0, bpm: null, key: null };
   let song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
@@ -29,8 +29,10 @@ export async function prepareSong(songId, { separate = true, quality = 'best', l
   // ── 1. pistes (0 → 0,75)
   const span = separate ? 0.75 : 0;
   if (separate) {
-    song = await separateSong(songId, { quality, signal, onProgress: (p) => onProgress({ progress: p.progress * span, message: p.message }) });
+    report.kept = keepSep && song.stems.some((x) => x.sep);
+    song = await separateSong(songId, { quality, keep: keepSep, signal, onProgress: (p) => onProgress({ progress: p.progress * span, message: p.message }) });
     report.separated = true;
+    report.sepQuality = song.separation?.quality;
   }
   if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
 

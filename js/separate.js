@@ -17,7 +17,7 @@ export const QUALITIES = {
   best: { model: 'bs_roformer_sw', label: 'Qualité max (BS-RoFormer, 6 pistes)', webgpu: true, shifts: 1, bitrate: 192000 },
   // Expert : 4 passages décalés moyennés (moins d'artefacts aux coupures), puis la voix refaite par un 2e modèle
   // spécialisé (Mel-Band RoFormer de Kim) et moyennée avec la 1re ; pistes enregistrées en Opus 256 kb/s.
-  expert: { model: 'bs_roformer_sw', label: 'Expert (2 modèles, 4 passages — très long)', webgpu: true, shifts: 4, vocal: { model: 'melband_roformer_kim', shifts: 2 }, bitrate: 256000 },
+  expert: { model: 'bs_roformer_sw', label: 'Pro (2 modèles, 4 passages — très long)', webgpu: true, shifts: 4, vocal: { model: 'melband_roformer_kim', shifts: 2 }, bitrate: 256000 },
   fast: { model: 'htdemucs_6s', label: 'Rapide (Demucs, 6 pistes)', webgpu: false, shifts: 1, bitrate: 160000 },
 };
 
@@ -52,7 +52,7 @@ export async function modelInfo(quality) {
  * Sépare la piste « Morceau » d'un morceau et l'enregistre avec ses nouvelles pistes.
  * onProgress({ progress 0..1, message })
  */
-export async function separateSong(songId, { quality = 'best', onProgress = () => {}, signal } = {}) {
+export async function separateSong(songId, { quality = 'best', keep = true, onProgress = () => {}, signal } = {}) {
   const song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
   const src = song.stems.find((s) => s.kind === 'mix') || song.stems[0];
@@ -125,7 +125,8 @@ export async function separateSong(songId, { quality = 'best', onProgress = () =
     out.push({ kind: KIND[name], blob: file.blob, name: `${name}.${file.ext}`, level: levelOf([L, R]) });
   }
   const fresh = await db.getSong(songId);  // l'utilisateur a pu modifier le morceau pendant ce temps
-  await addSeparatedStems(fresh, out, src.id, q.vocal ? `${q.model} + ${q.vocal.model} (expert)` : q.model);
+  const qKey = Object.keys(QUALITIES).find((k) => QUALITIES[k] === q);
+  await addSeparatedStems(fresh, out, src.id, q.vocal ? `${q.model} + ${q.vocal.model} (expert)` : q.model, { keep, quality: qKey });
   await db.putSong(fresh);
   return fresh;
 }

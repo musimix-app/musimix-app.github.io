@@ -8,7 +8,7 @@ import { QUALITIES, modelInfo } from './separate.js';
 import { prepareSong } from './prepare.js';
 import { SharedView } from './views/shared.js';
 import { esc, icon, toast, dialog, pickFiles, confirmBox } from './ui.js';
-import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC } from './songs.js';
+import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC, sepInfo, SEP_NAMES } from './songs.js';
 import { parseSheet, docFromSongJson, fillLineEnds, looksLikeLRC } from './sheet.js';
 import { LibraryView, SetlistsView, askName } from './views/library.js';
 import { ComposeView } from './views/compose.js';
@@ -315,11 +315,15 @@ class App extends EventTarget {
   /** « Tout préparer » dans le navigateur (sans le Studio) : pistes, paroles synchronisées, accords. */
   async separateDialog(song, pre = {}) {
     if ([...this.jobs.values()].some((j) => j.songId === song.id)) { toast('Préparation déjà en cours pour ce morceau'); return; }
-    let quality = 'best';
-    const already = !!song.separation;
+    const cur = sepInfo(song);
+    const already = !!cur || !!song.separation;
+    const kept = song.sepVersions || [];
+    // « Refaire la séparation » : on propose d'emblée la qualité au-dessus de l'actuelle
+    let quality = pre.quality || (pre.sepOnly && cur ? ({ fast: 'best', best: 'expert' }[cur.quality] || 'best') : 'best');
+    const sepOnly = !!pre.sepOnly;
     const hasChords = song.doc?.lines?.some((l) => l.chords?.length);
     const d = dialog(`<form method="dialog">
-      <h2>Tout préparer</h2>
+      <h2>${sepOnly ? 'Refaire la séparation' : 'Tout préparer'}</h2>
       <p>Directement dans ce navigateur, sans le Studio. Le morceau d’origine reste disponible dans le mixage.</p>
       <div class="two">
         <label class="field">Titre<input type="text" name="title" value="${esc(song.title || '')}"></label>
@@ -335,14 +339,14 @@ class App extends EventTarget {
       <label class="field">Partition ou tablature (facultatif) <span class="hint">Guitar Pro, MusicXML ou tab texte copiée d’un site : affichée dans la vue Partition. Une tab texte est en plus calée note par note sur l’audio.${song.score ? ` Actuelle : <b>${esc(song.score.name || 'partition')}</b>, gardée si tu laisses vide.` : ''}</span>
         <textarea name="tab" rows="4" wrap="off" placeholder="e|-----3---|&#10;B|---3-----|&#10;… ou ouvre un fichier" style="font-family:ui-monospace,monospace;font-size:12px"></textarea></label>
       <div class="file-line"><button type="button" class="btn small ghost" data-pick="score">${icon('upload')} Ouvrir une partition ou une tab</button><span class="note" data-r="score-f"></span></div>
-      <div class="opt-row"><span>Séparer les pistes<br><small class="note">voix, batterie, basse, guitare, piano, autres${already ? ' · déjà fait : refaire ?' : ''}</small></span><label class="switch"><input type="checkbox" name="separate" ${already ? '' : 'checked'}><i></i></label></div>
-      ${already ? `<div class="opt-row" data-r="keeprow"><span>Garder la version actuelle<br><small class="note">la nouvelle séparation va dans une copie du morceau : tu compares les deux</small></span><label class="switch"><input type="checkbox" name="keep" checked><i></i></label></div>` : ''}
-      <div class="opt-row" data-r="qrow"><span>Qualité</span><span class="seg"><button type="button" data-q="fast">Rapide</button><button type="button" data-q="best">Max</button><button type="button" data-q="expert">Expert</button></span></div>
+      <div class="opt-row"><span>Séparer les pistes<br><small class="note">voix, batterie, basse, guitare, piano, autres${cur ? ` · actuelle : <b>${cur.name}</b>${kept.length ? ` (+ ${kept.length} gardée${kept.length > 1 ? 's' : ''} : ${kept.map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')})` : ''}` : already ? ' · déjà fait : refaire ?' : ''}</small></span><label class="switch"><input type="checkbox" name="separate" ${!already || sepOnly ? 'checked' : ''}><i></i></label></div>
+      ${cur ? `<div class="opt-row" data-r="keeprow"><span>Garder la séparation actuelle (${cur.name})<br><small class="note">rangée dans le morceau : tu passes de l’une à l’autre dans Préparation → Séparation des pistes</small></span><label class="switch"><input type="checkbox" name="keep" checked><i></i></label></div>` : ''}
+      <div class="opt-row" data-r="qrow"><span>Qualité</span><span class="seg"><button type="button" data-q="fast">Rapide</button><button type="button" data-q="best">Max</button><button type="button" data-q="expert">Pro</button></span></div>
       <div class="callout" data-r="info">Vérification de la carte graphique…</div>
-      <div class="opt-row"><span>Paroles synchronisées<br><small class="note">trouvées sur LRCLIB${song.doc?.lines?.some((l) => l.type === 'lyric') ? ' · tes paroles sont gardées, seul le minutage est ajouté' : ''}</small></span><label class="switch"><input type="checkbox" name="lyrics" checked><i></i></label></div>
-      <div class="opt-row"><span>Caler mot à mot sur l’audio<br><small class="note">chaque mot posé sur la voix, chaque accord sur le bon mot (sans LRC si besoin)</small></span><label class="switch"><input type="checkbox" name="calibrate" checked><i></i></label></div>
-      <div class="opt-row"><span>Tempo et accords<br><small class="note">${hasChords ? 'ta grille est gardée ; tempo et mesures ajoutés' : 'détectés à l’écoute : une bonne base, à vérifier'}</small></span><label class="switch"><input type="checkbox" name="chords" checked><i></i></label></div>
-      ${song.doc?.lines?.length ? `<div class="opt-row"><span>Repartir de zéro<br><small class="note">remplace les paroles et les accords actuels par ceux trouvés</small></span><label class="switch"><input type="checkbox" name="restart" ${song.prepared ? 'checked' : ''}><i></i></label></div>` : ''}
+      <div class="opt-row"><span>Paroles synchronisées<br><small class="note">trouvées sur LRCLIB${song.doc?.lines?.some((l) => l.type === 'lyric') ? ' · tes paroles sont gardées, seul le minutage est ajouté' : ''}</small></span><label class="switch"><input type="checkbox" name="lyrics" ${sepOnly ? '' : 'checked'}><i></i></label></div>
+      <div class="opt-row"><span>Caler mot à mot sur l’audio<br><small class="note">chaque mot posé sur la voix, chaque accord sur le bon mot (sans LRC si besoin)</small></span><label class="switch"><input type="checkbox" name="calibrate" ${sepOnly ? '' : 'checked'}><i></i></label></div>
+      <div class="opt-row"><span>Tempo et accords<br><small class="note">${hasChords ? 'ta grille est gardée ; tempo et mesures ajoutés' : 'détectés à l’écoute : une bonne base, à vérifier'}</small></span><label class="switch"><input type="checkbox" name="chords" ${sepOnly ? '' : 'checked'}><i></i></label></div>
+      ${song.doc?.lines?.length ? `<div class="opt-row"><span>Repartir de zéro<br><small class="note">remplace les paroles et les accords actuels par ceux trouvés</small></span><label class="switch"><input type="checkbox" name="restart" ${song.prepared && !sepOnly ? 'checked' : ''}><i></i></label></div>` : ''}
       <p class="note">La séparation est longue : de quelques minutes à une demi-heure selon l’ordinateur. Laisse MusiMix ouvert (tu peux l’utiliser). Fais-le plutôt sur le PC : le résultat arrive ensuite sur le téléphone par la synchro.</p>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-go>Préparer</button></div></form>`);
     const el = d.el;
@@ -357,8 +361,9 @@ class App extends EventTarget {
       if (!on) return;
       try {
         const m = await modelInfo(quality);
-        if (!m.usable) { box.innerHTML = '<b>Qualité « Max » et « Expert » indisponibles ici :</b> ce navigateur n’a pas accès à la carte graphique (WebGPU). Utilise Chrome sur le PC, ou le mode Rapide.'; return; }
-        const time = quality === 'expert' ? ' <b>Très long</b> (5 à 10 fois « Max », parfois plus d’une heure) : pour les morceaux que tu travailles vraiment. Voix plus propre, moins d’artefacts, pistes en meilleure qualité.' : quality === 'fast' ? ' Le plus rapide, qualité correcte.' : '';
+        if (!m.usable) { box.innerHTML = '<b>Qualité « Max » et « Pro » indisponibles ici :</b> ce navigateur n’a pas accès à la carte graphique (WebGPU). Utilise Chrome sur le PC, ou le mode Rapide.'; return; }
+        const same = [cur, ...kept].filter(Boolean).some((v) => v.quality === quality) ? ` Tu as déjà une version ${SEP_NAMES[quality]} : la nouvelle s’ajoute, rien n’est effacé.` : '';
+        const time = (quality === 'expert' ? ' <b>Très long</b> (5 à 10 fois « Max », parfois plus d’une heure) : pour les morceaux que tu travailles vraiment. Voix plus propre, moins d’artefacts, pistes en meilleure qualité.' : quality === 'fast' ? ' Le plus rapide, qualité correcte.' : '') + same;
         box.innerHTML = `${QUALITIES[quality].label}.${time} ${m.webgpu ? 'Carte graphique : <b>oui</b>' : 'Carte graphique : <b>non</b> (calcul sur le processeur, plus lent)'}. ${m.cached ? 'Modèle <b>déjà téléchargé</b>.' : `Premier usage : téléchargement du modèle, <b>${m.mb} Mo</b>, une seule fois.`}`;
       } catch (e) { box.textContent = 'Moteur de séparation indisponible : ' + e.message; }
     };
@@ -397,7 +402,7 @@ class App extends EventTarget {
         let sheet = f.sheet.value, lrc = f.lrc.value;
         // un LRC collé par erreur dans « Ta grille » est reconnu
         if (!lrc.trim() && looksLikeLRC(sheet)) { lrc = sheet; sheet = ''; }
-        const opts = { quality, separate: f.separate.checked, lyrics: f.lyrics.checked || !!lrc.trim(), chords: f.chords.checked, calibrate: f.calibrate.checked, restart: !!f.restart?.checked, sheet, lrc, title: f.title.value.trim(), artist: f.artist.value.trim() };
+        const opts = { quality, keepSep: f.keep ? f.keep.checked : true, separate: f.separate.checked, lyrics: f.lyrics.checked || !!lrc.trim(), chords: f.chords.checked, calibrate: f.calibrate.checked, restart: !!f.restart?.checked, sheet, lrc, title: f.title.value.trim(), artist: f.artist.value.trim() };
         // partition / tablature jointe : enregistrée dans le morceau avant la préparation
         const tabTxt = f.tab.value;
         let newScore = null;
@@ -419,15 +424,6 @@ class App extends EventTarget {
         opts.tabsync = song.score?.fmt === 'asciitab' && (!!newScore || !song.score.tabSync);
         if (!opts.separate && !opts.lyrics && !opts.chords && !opts.calibrate) {
           if (!opts.tabsync) return;
-        }
-        if (opts.separate && f.keep?.checked) {
-          // comparaison : la nouvelle séparation se fait sur une copie, l'actuelle reste intacte
-          const { duplicateSong } = await import('./songs.js');
-          const name = { fast: 'Rapide', best: 'Max', expert: 'Expert' }[quality];
-          const copy = await duplicateSong(song, `${opts.title || song.title} (${name})`);
-          toast(`Copie créée : « ${copy.title} ». La séparation ${name} s’y fait ; l’original garde ses pistes.`, 6000);
-          this.runSeparation(copy, { ...opts, title: copy.title });
-          return;
         }
         this.runSeparation(song, opts);
       }
@@ -452,7 +448,7 @@ class App extends EventTarget {
       this.jobs.delete(key);
       this.dispatchEvent(new Event('jobs'));
       const bits = [];
-      if (report.separated) bits.push('pistes séparées');
+      if (report.separated) bits.push(`pistes séparées (${SEP_NAMES[report.sepQuality || opts.quality] || 'Max'})${opts.keepSep !== false && report.kept ? ', ancienne version gardée' : ''}`);
       if (opts.lyrics) bits.push(report.lyrics ? (report.lyrics.source === 'fichier' ? 'paroles calées sur ton .lrc' : 'paroles synchronisées') : 'paroles introuvables sur LRCLIB');
       if (opts.chords) bits.push(report.keptChords ? `tempo ${report.bpm}` : `${report.chords} accords · ${report.key} · ${report.bpm} BPM`);
       if (report.tab) bits.push(`tablature calée (${report.tab.notes} notes)`);
