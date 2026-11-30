@@ -1949,3 +1949,5 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 .live-col[data-r="host"] .live-st, .live-col[data-r="host"] .row { justify-content: center; text-align: center; }
 .live-in { display: flex; gap: 8px; } .live-in input { flex: 1; min-width: 0; font: 700 18px ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
 @media (max-width: 640px) { .live-cols { grid-template-columns: 1fr; } }
+
+.own-mix { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font: 700 11px var(--font-ui); color: var(--chord); border: 1px solid color-mix(in srgb, var(--chord) 50%, transparent); vertical-align: 2px; }

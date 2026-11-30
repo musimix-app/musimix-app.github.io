@@ -45,7 +45,13 @@ export class PlayerView {
     this.mode = 'lyrics';
     this.instrument = 'guitar';
     this.voicingIdx = {};
-    this.saveSong = debounce(() => this.song && db.putSong(this.song), 600);
+    // en direct, sur un appareil qui suit : son propre mixage, gardé sur cet appareil, sans toucher celui de la tablette
+    this.saveSong = debounce(() => {
+      if (!this.song) return;
+      if (!this.ownMix) return db.putSong(this.song);
+      try { localStorage.setItem('mm-mymix-' + this.song.id, JSON.stringify({ mix: this.song.mix, master: this.song.master })); } catch { /* */ }
+      return db.putSong({ ...this.song, mix: this._sharedMix, master: this._sharedMaster });
+    }, 600);
     this.editing = new LyricsEditing(this);
     this._onTime = () => this.frame();
     this._onKey = (e) => this.onKey(e);
@@ -54,6 +60,15 @@ export class PlayerView {
   async open(song, ctx = {}) {
     this.song = song;
     this.ctx = ctx;
+    this.ownMix = this.app.live?.role === 'follow';
+    if (this.ownMix) {
+      this._sharedMix = song.mix; this._sharedMaster = song.master;
+      let mine = null;
+      try { mine = JSON.parse(localStorage.getItem('mm-mymix-' + song.id) || 'null'); } catch { /* */ }
+      // au départ, le mixage de la tablette ; ensuite le tien
+      song.mix = mine?.mix || structuredClone(song.mix || {});
+      song.master = mine?.master ?? song.master;
+    }
     // lignes d'accords seules prises pour des paroles (« B /F# » mal reconnu avant) : réparées une fois
     if (song.doc && repairChordLines(song.doc)) db.putSong(song).catch(() => {});
     this._gsAuto = null; this._clock = null;
@@ -189,7 +204,7 @@ export class PlayerView {
           <div class="formula" data-r="formula"></div>
         </div>
         <div class="rail-sec" data-r="mix-sec">
-          <h3><span>Mixage</span><button class="btn ghost small" data-act="mix-reset">Tout remettre</button></h3>
+          <h3><span>Mixage${this.ownMix ? ' <small class="own-mix" title="Tu suis un autre appareil : ce mixage ne change que ce que tu entends ici">perso · cet appareil</small>' : ''}</span><button class="btn ghost small" data-act="mix-reset">Tout remettre</button></h3>
           <div class="mixer"></div>
           <div class="presets"></div>
         </div>
@@ -230,7 +245,7 @@ export class PlayerView {
         </div>
       </footer>
       <div class="scrim"></div>
-      <div class="sheet-panel" data-sheet="mix" role="dialog" aria-label="Mixage"><div class="grip"></div><div class="rail-sec" style="border:0;padding:4px 0"><h3><span>Mixage</span><button class="btn ghost small" data-act="mix-reset">Tout remettre</button></h3><div class="mixer"></div><div class="presets"></div></div></div>
+      <div class="sheet-panel" data-sheet="mix" role="dialog" aria-label="Mixage"><div class="grip"></div><div class="rail-sec" style="border:0;padding:4px 0"><h3><span>Mixage${this.ownMix ? ' <small class="own-mix">perso · cet appareil</small>' : ''}</span><button class="btn ghost small" data-act="mix-reset">Tout remettre</button></h3><div class="mixer"></div><div class="presets"></div></div></div>
       <div class="sheet-panel" data-sheet="opts" role="dialog" aria-label="Réglages"><div class="grip"></div><div data-r="opts-m"></div></div>`;
     this.el = el;
     this.app.mount(el);
@@ -820,6 +835,7 @@ export class PlayerView {
       if (Math.abs(v - 1) < 0.04) v = 1; // aimant sur 100 %
       if (id === 'master') { this.song.master = v; this.engine.setMaster(v); }
       else { this.song.mix[id] = { ...(this.song.mix[id] || {}), vol: v }; this.engine.setTrack(id, { vol: v }); }
+      this.ownMixHint();
       this.updateStrips();
       this.saveSong();
     };
@@ -844,6 +860,7 @@ export class PlayerView {
     m[field] = !m[field];
     this.song.mix[id] = m;
     this.engine.setTrack(id, { [field]: m[field] });
+    this.ownMixHint();
     this.updateStrips();
     if (this.r20On) this.r20Leds();
     this.saveSong();
@@ -998,6 +1015,14 @@ export class PlayerView {
 
   async requestWake() {
     try { if ('wakeLock' in navigator && !this.wake) { this.wake = await navigator.wakeLock.request('screen'); this.wake.addEventListener('release', () => { this.wake = null; }); } } catch { /* */ }
+  }
+
+  /** Appareil qui suit, son coupé : on rappelle comment entendre son mixage. */
+  ownMixHint() {
+    const L = this.app.live;
+    if (!this.ownMix || L?.role !== 'follow' || L.sound || this._hinted) return;
+    this._hinted = true;
+    toast('Le son est coupé sur cet appareil : touche 🔇 dans le bandeau « Suit… » pour entendre ton mixage', 5000);
   }
 
   releaseWake() { try { this.wake?.release(); } catch { /* */ } this.wake = null; }
