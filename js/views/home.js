@@ -9,6 +9,7 @@ const TILES = [
   { act: 'compo', icon: 'sparkle', t: 'Composer', d: 'Une grille d’accords, avec suggestions et écoute.', c: 'blue' },
   { act: 'setlists', icon: 'list', t: 'Setlists', d: 'Enchaîne tes morceaux pour un concert ou une répét.', c: 'pink' },
   { act: 'tuner', icon: 'tuner', t: 'Accordeur', d: 'Guitare, ukulélé ou tes propres accordages.', c: 'cyan' },
+  { act: 'live', icon: 'wifi', t: 'En direct', d: 'Ton téléphone suit la tablette : même morceau, même endroit.', c: 'cyan' },
   { act: 'settings', icon: 'settings', t: 'Réglages', d: 'Thème, son, Studio, synchro Google Drive.', c: 'grey' },
 ];
 
@@ -115,6 +116,7 @@ export class HomeView {
     else if (a === 'compo') this.app.go('#/compo');
     else if (a === 'setlists') this.app.go('#/setlists');
     else if (a === 'tuner') import('../tuner.js').then((m) => m.tunerDialog(this.app));
+    else if (a === 'live') this.app.liveDialog();
     else if (a === 'settings') this.app.go('#/settings');
     else if (a === 'studio') this.app.studioDialog();
     else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }

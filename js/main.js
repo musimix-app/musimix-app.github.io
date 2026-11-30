@@ -20,6 +20,7 @@ import { isAsciiTab } from './asciitab.js';
 import { SCORE_EXT } from './score.js';
 import { zoomDialog } from './zoom.js';
 import { keepScreenOn } from './wakelock.js';
+import { Live, fmtCode, cleanCode, followUrl } from './live.js';
 keepScreenOn();
 
 class App extends EventTarget {
@@ -29,6 +30,7 @@ class App extends EventTarget {
     this.engine = new Engine();
     this.studio = new Studio();
     this.sync = new Sync(this);
+    this.live = new Live(this);
     this.view = null;
     this.jobs = new Map();
     this._prefs = null;
@@ -50,8 +52,104 @@ class App extends EventTarget {
       if (rt?.id) db.getSong(rt.id).then((song) => song && this.runSeparation(song, rt.opts));
     } catch { /* */ }
     this.registerSW();
+    this.live.addEventListener('change', () => this.livePill());
+    this.live.boot();
     // l'appli peut recevoir des fichiers partagés (PWA installée, Android)
     if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (p.files?.length) this.handleFiles(await Promise.all(p.files.map((h) => h.getFile()))); });
+  }
+
+  // ─────────────────────────────────────────────────────── en direct ──
+
+  /** Petit bandeau en bas à gauche : ce que fait le lien en direct (touche pour ouvrir la fenêtre). */
+  livePill() {
+    const L = this.live;
+    let el = document.getElementById('live-pill');
+    if (!L.role) { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('button');
+      el.id = 'live-pill';
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-snd]')) { L.setSound(!L.sound); return; }
+        this.liveDialog();
+      });
+      document.body.appendChild(el);
+    }
+    const n = L.followers.length, on = L.role === 'host' ? n > 0 : L.dc?.readyState === 'open';
+    el.className = on ? 'on' : '';
+    el.innerHTML = L.role === 'host'
+      ? `${icon('wifi')}<span>${n ? `En direct · ${n} appareil${n > 1 ? 's' : ''}` : 'Diffusion prête'}</span>`
+      : `${icon('wifi')}<span>${on ? `Suit ${esc(L.hostName || 'l’appareil')}` : 'Recherche…'}</span>${on ? `<i data-snd title="${L.sound ? 'Couper le son ici' : 'Mettre le son ici'}">${L.sound ? '🔊' : '🔇'}</i>` : ''}`;
+  }
+
+  async liveDialog() {
+    const L = this.live, p = await this.prefs();
+    const code = await L.code();
+    const { qrSvg } = await import('./vendor/qrcode/qr.js');
+    const { el, close } = dialog(`<div class="dlg live-dlg">
+      <h2>${icon('wifi')} En direct</h2>
+      <p class="note">Un appareil <b>diffuse</b> (la tablette branchée), un autre le <b>suit</b> (ton téléphone) : même morceau, même endroit. Lecture, pause et déplacements faits sur le téléphone pilotent la tablette. Les deux appareils doivent être sur le <b>même Wi-Fi</b>, et le morceau sur les deux (synchro Google Drive).</p>
+      <div class="live-cols">
+        <section class="live-col" data-r="host">
+          <h3>Diffuser cet appareil <small>(${esc(L.name)})</small></h3>
+          <div data-r="hostbody"></div>
+        </section>
+        <section class="live-col" data-r="follow">
+          <h3>Suivre un autre appareil</h3>
+          <div data-r="followbody"></div>
+        </section>
+      </div>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'live-modal' });
+    // sur un téléphone, « Suivre » d'abord
+    if (L.name === 'Téléphone') el.querySelector('.live-cols').classList.add('phone-first');
+    const paint = () => {
+      const hb = el.querySelector('[data-r="hostbody"]'), fb = el.querySelector('[data-r="followbody"]');
+      if (!hb) return;
+      // une seule colonne utile quand un rôle est en cours
+      el.querySelector('[data-r="host"]').hidden = L.role === 'follow';
+      el.querySelector('[data-r="follow"]').hidden = L.role === 'host';
+      el.querySelector('.live-cols').classList.toggle('one', !!L.role);
+      if (L.role === 'host') {
+        const fl = L.followers;
+        hb.innerHTML = `<div class="live-qr">${qrSvg(followUrl(code), { size: 180 })}</div>
+          <p class="live-code">${fmtCode(code)}</p>
+          <p class="note">Sur le téléphone : scanne ce code avec l’appareil photo, ou ouvre MusiMix → En direct → tape ce code. Il est gardé : la prochaine fois, le téléphone se reconnecte d’un geste.</p>
+          <p class="live-st">${fl.length ? `✅ ${fl.map((f) => esc(f.name)).join(', ')} suit cet appareil` : esc(L.status || 'En attente d’un appareil…')}</p>
+          <div class="row"><button class="btn ghost small" data-l="newcode">Nouveau code</button><button class="btn small" data-l="stop">Arrêter la diffusion</button></div>`;
+      } else {
+        hb.innerHTML = `<p class="note">À faire sur la tablette ou le PC qui joue.</p><button class="btn primary" data-l="host">${icon('wifi')} Diffuser</button>`;
+      }
+      if (L.role === 'follow') {
+        const on = L.dc?.readyState === 'open';
+        fb.innerHTML = `<p class="live-st">${on ? `✅ Suit <b>${esc(L.hostName || 'l’appareil')}</b>${L.last?.title ? ` · ${esc(L.last.title)}` : ''}` : esc(L.status || 'Recherche…')}</p>
+          ${L.status && on ? `<p class="note">${esc(L.status)}</p>` : ''}
+          <label class="opt-row"><span>Son sur cet appareil<br><small class="note">coupé par défaut : la tablette joue déjà</small></span><label class="switch"><input type="checkbox" data-l="sound" ${L.sound ? 'checked' : ''}><i></i></label></label>
+          <div class="row"><button class="btn small" data-l="unfollow">Arrêter de suivre</button></div>`;
+      } else {
+        const last = p.liveFollow;
+        fb.innerHTML = `${last && last !== code ? `<button class="btn primary" data-l="again">${icon('wifi')} Suivre ${fmtCode(last)}</button><p class="note">ou un autre code :</p>` : ''}
+          <div class="live-in"><input data-l="code" placeholder="Code (ex. K7QM-4P2X)" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="12"><button class="btn ${last && last !== code ? '' : 'primary'}" data-l="go">Suivre</button></div>`;
+      }
+    };
+    paint();
+    const onChange = () => paint();
+    L.addEventListener('change', onChange);
+    const mo = new MutationObserver(() => { if (!el.isConnected) { L.removeEventListener('change', onChange); mo.disconnect(); } });
+    mo.observe(document.body, { childList: true, subtree: true });
+    el.addEventListener('click', async (e) => {
+      const a = e.target.closest('[data-l]')?.dataset.l;
+      if (a === 'host') await L.host();
+      else if (a === 'stop') L.stop();
+      else if (a === 'newcode') { if (await confirmBox('Nouveau code ?', 'Les téléphones déjà appairés devront scanner le nouveau code.', { ok: 'Changer' })) { await L.newCode(); close(); this.liveDialog(); } }
+      else if (a === 'unfollow') L.stop();
+      else if (a === 'again') L.follow(p.liveFollow).catch((err) => toast(err.message));
+      else if (a === 'go') {
+        const v = cleanCode(el.querySelector('[data-l="code"]').value);
+        if (v === code) { toast('C’est le code de cet appareil : tape celui de l’autre'); return; }
+        L.follow(v).catch((err) => toast(err.message));
+      }
+    });
+    el.addEventListener('change', (e) => { if (e.target.dataset.l === 'sound') L.setSound(e.target.checked); });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.l === 'code') el.querySelector('[data-l="go"]').click(); });
   }
 
   // ─────────────────────────────────────────────────────── réglages ──
@@ -121,6 +219,13 @@ class App extends EventTarget {
       this.view = new SharedView(this);
       document.title = 'Morceaux partagés · MusiMix';
       await this.view.open(id);
+    } else if (name === 'suivre' && id) {
+      // lien du code QR : ce téléphone suit l'appareil qui diffuse
+      history.replaceState(null, '', '#/');
+      this.live.follow(id).catch((e) => toast(e.message));
+      this.go('#/');
+      this.liveDialog();
+      return;
     } else if (name === 'settings') {
       this.view = { close: () => this.settingsEl?.remove() };
       await this.renderSettings();
@@ -668,6 +773,10 @@ class App extends EventTarget {
           <p class="note">Menu d’un morceau → <b>Partager par lien</b>. Les morceaux partagés vont dans un dossier « MusiMix – partagé » de ton Drive, lisible seulement par qui a le lien ; les autres restent privés.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="sharelink">${icon('upload')} Voir mon lien de partage</button></div>
         </div>
+        <div class="group"><h2>En direct</h2>
+          <p class="note">Ton téléphone suit en direct la tablette (ou le PC) : même morceau, même endroit, paroles et accords. Il sert aussi de télécommande.</p>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="live">${icon('wifi')} Appareils en direct</button></div>
+        </div>
         <div class="group"><h2>Matériel</h2>
           <p class="note">Zoom R20, clavier MIDI, micro : vérifie ce que l’appareil voit, choisis le micro utilisé par MusiMix et copie un rapport en cas de souci.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button></div>
@@ -729,6 +838,7 @@ class App extends EventTarget {
       if (a === 'gconnect') { try { await sy.connect(); } catch (err) { toast(err.message, 6000); el.querySelector('[data-r="gid"]').open = true; } }
       if (a === 'gsync') sy.run();
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
+      if (a === 'live') this.liveDialog();
       if (a === 'sharelink') { if (!sy.enabled) toast('Connecte d’abord la synchronisation Google Drive', 5000); else this.shareDialog(); }
       if (a === 'gdisconnect' && (await confirmBox('Déconnecter Google Drive ?', 'Les morceaux restent sur cet appareil et dans ton Drive ; ils ne se synchroniseront plus ici.', { ok: 'Déconnecter' }))) sy.disconnect();
       if (a === 'studio') this.studioDialog();
