@@ -11,6 +11,7 @@
 // à l'ouverture de l'appli, s'il a expiré, un aller-retour éclair chez Google le renouvelle.
 
 import { db, dbEvents } from './db.js';
+import { mergeSeparations } from './songs.js';
 
 // Identifiant client OAuth (Google Cloud → Identifiants). Peut aussi être collé dans Réglages.
 // Clé de lecture publique (restreinte à ce site et à l'API Drive) : lire un dossier partagé sans connexion.
@@ -238,6 +239,18 @@ export class Sync extends EventTarget {
     return up.json();
   }
 
+  /** Télécharge les pistes d'un morceau qui manquent ici. */
+  async fetchBlobs(S, rAudio) {
+    for (const st of allBlobsOf(S)) {
+      if (!st.blobId || (await db.getBlob(st.blobId))) continue;
+      const fid = rAudio.get(st.blobId);
+      if (!fid) continue;
+      this.set('syncing', `Réception de « ${S.title || 'morceau'} »…`);
+      const blob = await this.api(`${API}/files/${fid}?alt=media`, {}, 'blob');
+      await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
+    }
+  }
+
   // ───────────────────────────────────────────── une passe ──
 
   async pass() {
@@ -276,6 +289,14 @@ export class Sync extends EventTarget {
           }
           await this.putSmall({ fileId: R.id, appProperties: { sid: id, upd: String(lt), del: '1' }, data: JSON.stringify({ id, deleted: true, updatedAt: lt }) });
         } else {
+          // avant d'écraser la copie du Drive : on récupère les séparations faites sur un autre appareil
+          if (R && !R.del) {
+            const prevR = await this.api(`${API}/files/${R.id}?alt=media`).catch(() => null);
+            if (prevR?.id && mergeSeparations(L, prevR)) {
+              await this.fetchBlobs(L, rAudio);
+              await db.putSongRaw(L);
+            }
+          }
           for (const st of allBlobsOf(L)) {
             if (!st.blobId || rAudio.has(st.blobId)) continue;
             const blob = await db.getBlob(st.blobId);
@@ -297,17 +318,13 @@ export class Sync extends EventTarget {
         }
         const S = await this.api(`${API}/files/${R.id}?alt=media`);
         if (!S?.id) continue;
-        for (const st of allBlobsOf(S)) {
-          if (!st.blobId || (await db.getBlob(st.blobId))) continue;
-          const fid = rAudio.get(st.blobId);
-          if (!fid) continue;
-          this.set('syncing', `Réception de « ${S.title || 'morceau'} »…`);
-          const blob = await this.api(`${API}/files/${fid}?alt=media`, {}, 'blob');
-          await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
-        }
+        // une séparation qui n'existe qu'ici (faite sur cet appareil) est gardée et renvoyée au Drive
+        const pushBack = L ? mergeSeparations(S, L) : false;
+        await this.fetchBlobs(S, rAudio);
         // pistes retirées ailleurs : on libère la place ici
         for (const st of allBlobsOf(L)) if (st.blobId && !usesBlob(S, st.blobId)) await db.deleteBlob(st.blobId);
-        S.updatedAt = rt;
+        S.updatedAt = pushBack ? Date.now() : rt;
+        if (pushBack) this.again = true;
         await db.putSongRaw(S);
         if (tombs.songs?.[id]) delete tombs.songs[id];
         n++;

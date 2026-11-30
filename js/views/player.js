@@ -94,7 +94,9 @@ export class PlayerView {
     await this.loadAudio();
     song.playCount = (song.playCount || 0) + 1;
     song.lastPlayedAt = Date.now();
-    db.putSong(song);
+    // simple statistique d'écoute : ne rend pas cette copie « plus récente » pour la synchro
+    // (sinon une copie ancienne pouvait écraser sur les autres appareils une séparation faite ailleurs)
+    db.putSongRaw(this.ownMix ? { ...song, mix: this._sharedMix, master: this._sharedMaster } : song);
     document.addEventListener('keydown', this._onKey);
     this.setupMediaSession();
   }

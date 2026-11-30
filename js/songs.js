@@ -258,7 +258,7 @@ export async function addSeparatedStems(song, list, sourceStemId, model, { keep 
   if (orig) { orig.label = 'Morceau original'; }
   finalize(song);
   if (orig && song.mix[orig.id]) song.mix[orig.id].mute = true;
-  song.separation = { model, at: Date.now(), quality: quality || sepQualityOf(model) };
+  song.separation = { model, at: Date.now(), chosenAt: Date.now(), quality: quality || sepQualityOf(model) };
 }
 
 // ── versions de la séparation : on garde les anciennes pour comparer (Rapide, Max, Pro)
@@ -300,7 +300,7 @@ export function useSeparation(song, versionId) {
   // libellés d'origine (« Autres 2 » → « Autres ») : finalize les redédoublonne
   for (const st of v.stems) { st.label = STEM_KINDS[st.kind]?.label || st.label; song.stems.push(st); }
   Object.assign(song.mix, v.mix || {});
-  song.separation = { model: v.model, at: v.at, quality: v.quality };
+  song.separation = { model: v.model, at: v.at, quality: v.quality, chosenAt: Date.now() };
   finalize(song);
   return true;
 }
@@ -310,6 +310,54 @@ export async function deleteSeparation(song, versionId) {
   if (!v) return;
   for (const st of v.stems) if (st.blobId) await db.deleteBlob(st.blobId);
   song.sepVersions = song.sepVersions.filter((x) => x !== v);
+  // pour que la synchro ne la fasse pas revenir depuis un autre appareil
+  song.sepGone = [...new Set([...(song.sepGone || []), ...v.stems.map((x) => x.blobId).filter(Boolean)])].slice(-300);
+}
+
+/**
+ * Synchro : réunit les séparations de deux copies d'un même morceau (Rapide, Max, Pro faites sur des appareils
+ * différents). `win` (la copie gardée) reçoit les versions qui n'existent que dans `other` ; la séparation
+ * utilisée est celle choisie le plus récemment. Les versions supprimées (sepGone) ne reviennent pas.
+ * Renvoie true si `win` a changé.
+ */
+export function mergeSeparations(win, other) {
+  if (!win || !other) return false;
+  const gone = new Set([...(win.sepGone || []), ...(other.sepGone || [])]);
+  const key = (stems) => stems.map((x) => x.blobId).sort().join('|');
+  const setsOf = (s) => {
+    const out = [];
+    const act = (s.stems || []).filter((x) => x.sep);
+    if (act.length) {
+      const mix = {}; for (const st of act) if (s.mix?.[st.id]) mix[st.id] = s.mix[st.id];
+      const i = sepInfo(s);
+      out.push({ active: true, stems: act, mix, quality: i.quality, model: i.model, at: s.separation?.at || i.at || 0, chosen: s.separation?.chosenAt ?? s.separation?.at ?? 0 });
+    }
+    for (const v of s.sepVersions || []) out.push({ active: false, stems: v.stems || [], mix: v.mix || {}, quality: v.quality, model: v.model, at: v.at || 0, chosen: v.chosenAt ?? 0, id: v.id });
+    return out;
+  };
+  const before = JSON.stringify([setsOf(win).map((x) => [key(x.stems), x.active]), win.sepGone || []]);
+  const all = new Map();
+  for (const x of [...setsOf(win), ...setsOf(other)]) {
+    if (!x.stems.length || x.stems.some((st) => gone.has(st.blobId))) continue;
+    const k = key(x.stems);
+    if (!all.has(k)) all.set(k, x);
+    else if (x.active) { const y = all.get(k); y.chosen = Math.max(y.chosen, x.chosen); y.wasActive = true; }
+  }
+  // la séparation utilisée : la plus récemment choisie (création ou « Écouter celle-ci »), parmi les actives des deux côtés
+  let act = null;
+  for (const x of all.values()) if ((x.active || x.wasActive) && (!act || x.chosen > act.chosen)) act = x;
+  const after = JSON.stringify([[...all.values()].map((x) => [key(x.stems), x === act]), [...gone]]);
+  if (before === after) return false;
+  win.stems = [...(win.stems || []).filter((x) => !x.sep), ...(act ? act.stems : [])];
+  win.mix = { ...(win.mix || {}) };
+  for (const x of all.values()) for (const st of x.stems) delete win.mix[st.id];
+  if (act) { Object.assign(win.mix, act.mix); win.separation = { model: act.model, at: act.at, quality: act.quality, chosenAt: act.chosen }; }
+  else delete win.separation;
+  win.sepVersions = [...all.values()].filter((x) => x !== act).map((x) => ({ id: x.id || uid(), quality: x.quality, model: x.model, at: x.at, chosenAt: x.chosen, stems: x.stems, mix: x.mix }));
+  if (gone.size) win.sepGone = [...gone].slice(-300);
+  win.stems = sortStems(win.stems);
+  for (const st of win.stems) if (!win.mix[st.id]) win.mix[st.id] = { vol: 1, mute: false, solo: false, pan: 0 };
+  return true;
 }
 
 function finalize(song) {
