@@ -2426,6 +2426,10 @@ export class PlayerView {
         d.close(); toast('Version supprimée'); this.sepDialog();
         return;
       }
+      // version pas encore reçue sur cet appareil : on la télécharge maintenant
+      try {
+        await this.app.sync?.ensureBlobs?.(v.stems || [], (p) => { if (p < 1) toast(`Téléchargement de la version ${SEP_NAMES[v.quality] || 'Studio'}… ${Math.round(p * 100)} %`, 60000); });
+      } catch (err) { toast(`Version ${SEP_NAMES[v.quality] || 'Studio'} pas disponible ici : ${err.message}`, 6000); return; }
       const t = this.engine.currentTime, was = this.engine.playing;
       if (!useSeparation(s, id)) return;
       await db.putSong(s);

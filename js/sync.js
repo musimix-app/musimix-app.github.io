@@ -154,7 +154,12 @@ export class Sync extends EventTarget {
     this.running = this.pass().then(
       (n) => {
         const c = this.conf; c.last = Date.now(); lsSet(c);
-        this.set('idle', n ? `${n} changement${n > 1 ? 's' : ''} synchronisé${n > 1 ? 's' : ''}` : '');
+        const f = this.failed || [];
+        if (f.length) {
+          const quota = f.some((x) => x.quota);
+          this.set('error', quota ? `Plus assez de place sur cet appareil : ${f.length} morceau${f.length > 1 ? 'x' : ''} pas reçu${f.length > 1 ? 's' : ''}` : `${f.length} morceau${f.length > 1 ? 'x' : ''} pas encore synchronisé${f.length > 1 ? 's' : ''} (${f[0].msg}) : nouvel essai dans 2 min`);
+          this.schedule(120_000);
+        } else this.set('idle', n ? `${n} changement${n > 1 ? 's' : ''} synchronisé${n > 1 ? 's' : ''}` : '');
         if (n) this.dispatchEvent(new Event('pulled'));
       },
       (e) => {
@@ -241,14 +246,42 @@ export class Sync extends EventTarget {
 
   /** Télécharge les pistes d'un morceau qui manquent ici. */
   async fetchBlobs(S, rAudio) {
+    // les pistes utilisées d'abord (obligatoires) ; les versions gardées ensuite, au mieux :
+    // si elles ne passent pas (place, réseau), le morceau arrive quand même et elles se téléchargent au moment de les écouter
+    const need = new Set(blobsOf(S).map((x) => x.blobId));
     for (const st of allBlobsOf(S)) {
       if (!st.blobId || (await db.getBlob(st.blobId))) continue;
       const fid = rAudio.get(st.blobId);
       if (!fid) continue;
       this.set('syncing', `Réception de « ${S.title || 'morceau'} »…`);
-      const blob = await this.api(`${API}/files/${fid}?alt=media`, {}, 'blob');
-      await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
+      try { await this.getAudio(fid, st); }
+      catch (e) { if (need.has(st.blobId) || e.status === 401) throw e; console.warn('[sync] version gardée remise à plus tard', e); }
     }
+  }
+
+  async getAudio(fid, st) {
+    const blob = await this.api(`${API}/files/${fid}?alt=media`, {}, 'blob');
+    try { await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId); }
+    catch (e) { const err = new Error(/quota/i.test(e?.name + e?.message) ? 'plus assez de place sur cet appareil' : (e?.message || 'enregistrement impossible')); err.quota = /quota/i.test(e?.name + e?.message); throw err; }
+  }
+
+  /** Pistes absentes de l'appareil (version gardée pas encore reçue) : téléchargées du Drive. true si tout est là. */
+  async ensureBlobs(stems, onProgress) {
+    const miss = [];
+    for (const st of stems) if (st.blobId && !(await db.getBlob(st.blobId))) miss.push(st);
+    if (!miss.length) return true;
+    if (!this.enabled || !this.tokenValid()) throw new Error('connecte la synchro Google Drive pour télécharger cette version');
+    let i = 0;
+    for (const st of miss) {
+      onProgress?.(i++ / miss.length);
+      const q = encodeURIComponent(`appProperties has { key='bid' and value='${st.blobId}' } and trashed=false`);
+      const r = await this.api(`${API}/files?q=${q}&fields=files(id)&spaces=drive`);
+      const fid = r.files?.[0]?.id;
+      if (!fid) throw new Error('cette version n’est pas (encore) sur le Drive');
+      await this.getAudio(fid, st);
+    }
+    onProgress?.(1);
+    return true;
   }
 
   // ───────────────────────────────────────────── une passe ──
@@ -273,7 +306,8 @@ export class Sync extends EventTarget {
     this.deferred = false;
 
     const ids = new Set([...local.keys(), ...Object.keys(tombs.songs || {}), ...rSongs.keys()]);
-    for (const id of ids) {
+    this.failed = [];
+    for (const id of ids) try {
       const L = local.get(id);
       const lt = L ? L.updatedAt || 0 : tombs.songs?.[id] || 0;
       const R = rSongs.get(id);
@@ -329,6 +363,11 @@ export class Sync extends EventTarget {
         if (tombs.songs?.[id]) delete tombs.songs[id];
         n++;
       }
+    } catch (e) {
+      // un morceau qui coince (réseau, place) ne bloque plus tous les autres : on continue, nouvel essai plus tard
+      if (e.status === 401 || /insufficient/i.test(e.message)) throw e;
+      console.warn('[sync] morceau', id, e);
+      this.failed.push({ title: local.get(id)?.title || 'un morceau', msg: e.message, quota: e.quota });
     }
 
     // ── setlists : fusion élément par élément
