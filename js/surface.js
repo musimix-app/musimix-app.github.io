@@ -5,6 +5,8 @@
 //             SOLO 8–15, MUTE 16–23, SELECT 24–31, BANK ◀ 46 / ▶ 47
 // Événements : 'fader' {ch, v (0–1)}, 'button' {note}, 'devices'.
 
+import { midiError } from './midi-input.js';
+
 export const MCU = { PLAY: 94, STOP: 93, REC: 95, REW: 91, FF: 92, CYCLE: 86, BANK_L: 46, BANK_R: 47, SOLO: 8, MUTE: 16, SELECT: 24 };
 export const isSurfaceName = (n) => /zoom|r20|mackie|mcu/i.test(n || '');
 
@@ -16,9 +18,15 @@ export class Surface extends EventTarget {
   async enable() {
     if (this.access) return;
     if (!this.supported) throw new Error('Ce navigateur ne gère pas le MIDI : utilise Chrome ou Edge sur le PC.');
-    // sysex si possible : sert à la poignée de main Mackie Control (sinon on s'en passe)
-    try { this.access = await navigator.requestMIDIAccess({ sysex: true }); this.sysex = true; }
-    catch { this.access = await navigator.requestMIDIAccess({ sysex: false }); this.sysex = false; }
+    // sysex si possible : sert à la poignée de main Mackie Control (sinon on s'en passe).
+    // Chrome Android rate parfois l'ouverture juste après un branchement : on réessaie un peu plus tard.
+    let err = null;
+    for (let k = 0; k < 4 && !this.access; k++) {
+      try { this.access = await navigator.requestMIDIAccess({ sysex: true }); this.sysex = true; break; } catch (e) { err = e; }
+      try { this.access = await navigator.requestMIDIAccess({ sysex: false }); this.sysex = false; break; } catch (e) { err = e; }
+      await new Promise((r) => setTimeout(r, 900 * (k + 1)));
+    }
+    if (!this.access) throw midiError(err);
     this._bind();
     this.access.onstatechange = () => { this._bind(); this.dispatchEvent(new Event('devices')); };
   }
