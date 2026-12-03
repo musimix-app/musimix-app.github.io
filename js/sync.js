@@ -446,6 +446,63 @@ export class Sync extends EventTarget {
       }
     } catch (e) { console.warn('[piano]', e); }
     try { n += await this.sharePass(); } catch (e) { console.warn('[partage]', e); this.shareError = e.message; }
+    try { n += await this.takesPass(); } catch (e) { console.warn('[prises]', e); }
+    return n;
+  }
+
+  // ───────────────────────────────────────────── prises lisibles sur le PC ──
+  // Copie des prises (pistes enregistrées) dans « Mon Drive › MusiMix – Enregistrements › <morceau> »,
+  // avec des noms lisibles : sur le PC (Google Drive pour ordinateur), Cubase ou Audition les ouvrent directement.
+  // Une prise supprimée dans MusiMix reste dans ce dossier (ce sont tes enregistrements).
+
+  async listQ(q) {
+    const out = [];
+    let page = '';
+    do {
+      const r = await this.api(`${API}/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,appProperties)&pageSize=1000&spaces=drive${page ? '&pageToken=' + page : ''}`);
+      out.push(...r.files);
+      page = r.nextPageToken || '';
+    } while (page);
+    return out;
+  }
+
+  async makeFolder(name, parent, appProperties = {}) {
+    return (await this.api(`${API}/files?fields=id`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent], appProperties }),
+    })).id;
+  }
+
+  async takesPass() {
+    const songs = (await db.allSongs()).filter((x) => x.stems?.some((st) => st.kind === 'take' && st.blobId));
+    if (!songs.length) return 0;
+    const c = this.conf;
+    let root = c.takesFolder;
+    if (root) { try { const f = await this.api(`${API}/files/${root}?fields=id,trashed`); if (f.trashed) root = null; } catch (e) { if (e.status === 404) root = null; else throw e; } }
+    if (!root) {
+      const found = await this.listQ("name='MusiMix – Enregistrements' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'root' in parents");
+      root = found[0]?.id || await this.makeFolder('MusiMix – Enregistrements', 'root', { mmx: 'takesroot' });
+      const c2 = this.conf; c2.takesFolder = root; lsSet(c2);
+    }
+    const have = new Set((await this.listQ("appProperties has { key='mmx' and value='take' } and trashed=false")).map((f) => f.appProperties?.tbid));
+    const dirs = new Map((await this.listQ("appProperties has { key='mmx' and value='takedir' } and trashed=false")).map((f) => [f.appProperties?.sid, f.id]));
+    const safe = (t) => String(t || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Sans titre';
+    let n = 0;
+    for (const song of songs) {
+      for (const st of song.stems.filter((x) => x.kind === 'take' && x.blobId && !have.has(x.blobId))) {
+        const blob = await db.getBlob(st.blobId);
+        if (!blob) continue; // la prise n'est pas sur cet appareil : un autre la copiera
+        let dir = dirs.get(song.id);
+        if (!dir) { dir = await this.makeFolder(safe(`${song.title || 'Sans titre'}${song.artist ? ' – ' + song.artist : ''}`), root, { mmx: 'takedir', sid: song.id }); dirs.set(song.id, dir); }
+        const ext = /wav/i.test(st.mime || blob.type) ? 'wav' : /ogg|opus/i.test(st.mime || blob.type) ? 'ogg' : 'audio';
+        const at = st.take?.at ? new Date(st.take.at) : null;
+        const when = at ? ` ${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')} ${String(at.getHours()).padStart(2, '0')}h${String(at.getMinutes()).padStart(2, '0')}` : '';
+        this.set('syncing', `Copie de ta prise « ${st.label || 'prise'} » (Enregistrements)…`);
+        await this.putAudio({ name: `${safe(st.label || 'Prise')}${when}.${ext}`, folder: dir, appProperties: { mmx: 'take', tbid: st.blobId, sid: song.id }, blob });
+        have.add(st.blobId);
+        n++;
+      }
+    }
     return n;
   }
 
