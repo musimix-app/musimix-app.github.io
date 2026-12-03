@@ -2306,3 +2306,4 @@ dialog.verify-dlg .dlg { padding: 14px 16px; }
 .lp-count.pop { animation: lp-pop .35s var(--ease); }
 @keyframes lp-pop { from { transform: scale(1.18); } to { transform: scale(1); } }
 @media (max-width: 380px) { .lp-tempo { grid-template-columns: 1fr 1fr; } .lp-listen { grid-column: 1 / -1; flex-direction: row; gap: 8px; padding: 8px; } }
+.lp-add.busy { opacity: .7; pointer-events: none; } .lp-add.busy > .i:last-child { animation: spin 1s linear infinite; }

@@ -136,6 +136,7 @@ export class LoopEngine extends EventTarget {
   startFirst() {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
     this.recording = { kind: 'first', from: this.heardNow(), chunks: [] };
+    this.hqStart();
     this.state = 'recFirst';
     this.changed();
   }
@@ -178,11 +179,13 @@ export class LoopEngine extends EventTarget {
     if (fixedBars) {
       this.bars = fixedBars; this.L = this.bars * this.barDur;
       this.recording = { kind: 'fixed', from: this.origin - 0.05, chunks: [], to: this.origin + this.L };
+      this.hqStart();
       clearTimeout(this._autoStop);
       this._autoStop = setTimeout(() => this.recording?.kind === 'fixed' && this.stopRecording(), (this.origin + this.L - this.ctx.currentTime) * 1000 + 220);
     } else {
       this.L = 0;
       this.recording = { kind: 'metro', from: this.origin, chunks: [] };
+      this.hqStart();
     }
     this.changed();
     clearTimeout(this._cntT);
@@ -196,6 +199,7 @@ export class LoopEngine extends EventTarget {
     else if (this.prefs.layerStart === 'bar') from = this.origin + Math.ceil((from - this.origin) / this.barDur) * this.barDur;
     // reprend ce qui est déjà dans le tampon (un appui un peu tardif ne coupe pas l'attaque)
     this.recording = { kind: 'layer', from, chunks: this.chunks.filter((c) => c.t + c.data.length / c.rate > from - 0.1) };
+    this.hqStart();
     if (this.prefs.layerEnd === 'cycle') {
       const end = from + this.L;
       clearTimeout(this._autoStop);
@@ -204,7 +208,43 @@ export class LoopEngine extends EventTarget {
     this.changed();
   }
 
-  cancelRecording() { clearTimeout(this._autoStop); clearTimeout(this._cntT); this.countIn = null; if ((this.recording?.kind === 'fixed' || this.recording?.kind === 'metro') && !this.tracks.length) { this.stopTicker(); this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
+  /** Qualité studio dans l'appli : la couche est refaite en 24 bits dès que le fichier est lu. */
+  hqStart() { if (this.inputHandle?.hq) { this._hq = true; this.inputHandle.hqStart(); } else this._hq = false; }
+  async hqTake() {
+    if (!this._hq || !this.inputHandle?.hq) return null;
+    this._hq = false;
+    try { const h = await this.inputHandle.hqStop(); if (h) h.t -= this.prefs.latencyMs / 1000; return h; } catch (e) { console.warn('[looper] 24 bits', e); return null; }
+  }
+  /** Remplace les données d'une couche au début de son prochain tour (sans coupure). */
+  swapData(t, data) {
+    Object.assign(t, { data, peaks: peaks(data, 160), ver: Date.now() });
+    if (this.playing && t.src) {
+      const c = this.ctx, len = t.mult * this.L;
+      const when = this.origin + Math.ceil((c.currentTime + 0.15 - this.origin) / len) * len;
+      const old = t.src;
+      const b = c.createBuffer(1, data.length, c.sampleRate); b.copyToChannel(data, 0);
+      const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.connect(t.nodes.g);
+      s.start(when, 0);
+      try { old.stop(when); } catch { /* */ }
+      t.src = s;
+    }
+    this.changed();
+  }
+  async upgrade(t, rec, to, kind, mult = 1) {
+    const hq = await this.hqTake();
+    if (!hq || !this.tracks.includes(t)) return;
+    const x = this.render([hq], rec.from, to);
+    if (!this.hasSound(x)) return;
+    if (kind === 'first') {
+      if (!this.first) return;
+      this.first.x = x;
+      this.swapData(t, this.cutFirst().data);
+    } else this.swapData(t, this.placeLayer(x, rec.from, mult).data);
+    t.hq = true;
+    this.changed();
+  }
+
+  cancelRecording() { if (this._hq) this.hqTake(); clearTimeout(this._autoStop); clearTimeout(this._cntT); this.countIn = null; if ((this.recording?.kind === 'fixed' || this.recording?.kind === 'metro') && !this.tracks.length) { this.stopTicker(); this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
 
   async stopRecording(endAt) {
     const rec = this.recording;
@@ -219,16 +259,19 @@ export class LoopEngine extends EventTarget {
     const x = this.render(rec.chunks, rec.from, to);
     if (rec.kind === 'fixed') {
       this.countIn = null;
-      if (!this.hasSound(x)) { this.stopTicker(); this.emit('error', 'Rien entendu sur cette entrée : la boucle n’est pas gardée'); this.L = 0; this.state = 'idle'; this.changed(); return; }
+      if (!this.hasSound(x)) { this.hqTake(); this.stopTicker(); this.emit('error', 'Rien entendu sur cette entrée : la boucle n’est pas gardée'); this.L = 0; this.state = 'idle'; this.changed(); return; }
       const t = this.placeLayer(x, rec.from, 1);
       await this.analyzeChords(t);
       this.startLoopFromRecording(t);
+      this.upgrade(t, rec, to, 'layer', 1);
       return;
     }
-    if (!this.hasSound(x)) { this.emit('error', 'Couche vide : rien n’a été entendu'); this.changed(); return; }
+    if (!this.hasSound(x)) { this.hqTake(); this.emit('error', 'Couche vide : rien n’a été entendu'); this.changed(); return; }
     const d = to - rec.from;
     const mult = d <= this.L * 1.5 ? 1 : Math.min(8, Math.round(d / this.L));
-    this.addTrack(this.placeLayer(x, rec.from, mult), true);
+    const nt = this.placeLayer(x, rec.from, mult);
+    this.addTrack(nt, true);
+    this.upgrade(nt, rec, to, 'layer', mult);
   }
 
   /** Boucle enregistrée au métronome : le tempo et le début sont connus, MusiMix trouve le nombre de mesures. */
@@ -240,7 +283,7 @@ export class LoopEngine extends EventTarget {
     const x = this.render(rec.chunks, rec.from, Math.max(to, this.heardNow()));
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar, bpm: this.prefs.fixedBpm, start: 0 });
-    if (a.error) { this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    if (a.error) { this.hqTake(); this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
     this.first = { x, sr, a, start: 0, fixedOrigin: true };
     this.bpm = this.prefs.fixedBpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
     this.L = this.bars * this.barDur;
@@ -248,6 +291,7 @@ export class LoopEngine extends EventTarget {
     const t = this.cutFirst();
     this.startLoopFromRecording(t, { first: true });
     this.emit('analyzed', a);
+    this.upgrade(t, { from: rec.from }, Math.max(to, this.heardNow()), 'first');
   }
 
   /** Enchaîne la lecture sans s'arrêter : l'origine reste le « Go » du décompte. */
@@ -291,7 +335,7 @@ export class LoopEngine extends EventTarget {
     const x = this.render(rec.chunks, rec.from, to);
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar });
-    if (a.error) { this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    if (a.error) { this.hqTake(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
     this.first = { x, sr, a, start: a.start };
     this.bpm = a.bpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
     this.L = a.loopLen;
@@ -300,6 +344,7 @@ export class LoopEngine extends EventTarget {
     this.state = 'playing';
     this.addTrack(t, true, { first: true });
     this.emit('analyzed', a);
+    this.upgrade(t, rec, to, 'first');
   }
 
   /** Découpe la première boucle : début à ta première note, fin sur la barre de mesure, résonance fondue au début. */
@@ -397,11 +442,18 @@ export class LoopEngine extends EventTarget {
 
   insertBack(t, index) { this.tracks.splice(Math.min(index, this.tracks.length), 0, t); if (this.playing) this.startSource(t); this.mixUpdate(); this.changed(); }
 
+  /** Change un son ou un kit : charge les vrais sons avant de basculer. */
+  async setSound(t, key, value) {
+    this.emit('loading', t.kind);
+    await sharedBank().load(value).catch(() => null);
+    this.emit('loaded', t.kind);
+    this.setProp(t, key, value, true);
+  }
+
   setProp(t, key, value, record = false) {
     const before = t[key];
     t[key] = value;
     if (record && before !== value) { this.undoStack.push({ type: 'prop', track: t, key, before, after: value }); this.redoStack = []; }
-    if (key === 'style' || key === 'sound' || key === 'kit') this.loadBanks();
     this.mixUpdate();
     this.saveSoon();
   }
@@ -561,8 +613,9 @@ export class LoopEngine extends EventTarget {
     o.connect(g).connect(this.clickBus); o.start(t); o.stop(t + 0.06);
   }
 
-  async loadBanks() {
+  async loadBanks(extra) {
     const want = new Set(['drums']);
+    if (extra) { if (extra.kind === 'drums') want.add(extra.kit || 'drums'); if (extra.kind === 'bass') want.add(extra.sound || 'ebass'); if (extra.kind === 'pad') want.add(extra.sound || 'strings'); }
     for (const t of this.tracks) { if (t.kind === 'drums') want.add(t.kit || 'drums'); if (t.kind === 'bass') want.add(t.sound || 'ebass'); if (t.kind === 'pad') want.add(t.sound || 'strings'); }
     await Promise.all([...want].map((n) => sharedBank().load(n).catch(() => null)));
   }
@@ -577,7 +630,9 @@ export class LoopEngine extends EventTarget {
       kit: kind === 'drums' ? this.prefs.kit : undefined,
       sound: kind === 'bass' ? 'ebass' : kind === 'pad' ? 'strings' : undefined,
     };
-    this.loadBanks().then(() => {});
+    this.emit('loading', kind);
+    await this.loadBanks(t);
+    this.emit('loaded', kind);
     this.addTrack(t, true);
     return t;
   }
@@ -627,7 +682,7 @@ export class LoopEngine extends EventTarget {
     const old = list.find((s) => s.id === this.session.id);
     const tracks = [];
     for (const t of this.tracks) {
-      const o = { id: t.id, kind: t.kind, name: t.name, color: t.color, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, style: t.style, sound: t.sound, kit: t.kit, mult: t.mult, input: t.input, first: !!t.first };
+      const o = { hq: !!t.hq, id: t.id, kind: t.kind, name: t.name, color: t.color, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, style: t.style, sound: t.sound, kit: t.kit, mult: t.mult, input: t.input, first: !!t.first };
       if (t.kind === 'audio') {
         const prev = old?.tracks.find((x) => x.id === t.id && x.blobId && x.len === t.data.length && x.ver === t.ver);
         o.blobId = prev ? prev.blobId : await db.putBlob(new Blob([t.data.buffer.slice(0)]));

@@ -75,9 +75,32 @@ async function openNative(ctx, input, onChunk, onLevel) {
     onChunk?.(input.channels.length > 1 ? samples.map((v) => v * 0.7) : samples, rate, heardFromPerf(ctx, perf));
   });
   await new Promise((r) => setTimeout(r, 300));
+  let chain = Promise.resolve();
   return {
-    kind: 'native', rate: Inputs.state?.rate || 44100,
-    async close() { offLv(); await stopListen(); await Inputs.stop(); },
+    kind: 'native', rate: Inputs.state?.rate || 44100, hq: true,
+    /** En parallèle du flux 16 bits : chaque entrée en WAV 24 bits (pistes de l'appli). */
+    hqStart() { chain = chain.then(() => Inputs.record(input.channels)).catch(() => {}); return chain; },
+    /** Arrête et rend { data (mono, Float32), rate, t } : t = temps d'écoute du 1er échantillon. */
+    async hqStop() {
+      await chain;
+      let r;
+      chain = (async () => { r = await Inputs.stopRecord(); })().catch(() => {});
+      await chain;
+      if (!r?.files?.length || base == null) { for (const f of r?.files || []) Inputs.remove(f.path); return null; }
+      let mix = null;
+      const g = r.files.length > 1 ? 0.7 : 1;
+      for (const f of r.files) {
+        const blob = await Inputs.fileBlob(f.path);
+        Inputs.remove(f.path);
+        const b = new Uint8Array(await blob.arrayBuffer()).subarray(44);
+        const n = Math.floor(b.length / 3);
+        if (!mix) mix = new Float32Array(n);
+        for (let i = 0; i < Math.min(n, mix.length); i++) { let v = b[i * 3] | (b[i * 3 + 1] << 8) | (b[i * 3 + 2] << 16); if (v & 0x800000) v -= 0x1000000; mix[i] += (v / 8388608) * g; }
+      }
+      if (!mix || r.startFrame < 0) return null;
+      return { data: mix, rate: r.rate, t: heardFromPerf(ctx, base + (r.startFrame / r.rate) * 1000) };
+    },
+    async close() { offLv(); await stopListen(); try { await Inputs.stopRecord(); } catch { /* */ } await Inputs.stop(); },
   };
 }
 

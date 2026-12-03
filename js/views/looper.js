@@ -34,7 +34,8 @@ export class LooperView {
   async open() {
     const e = this.eng;
     Object.assign(e.prefs, load(PREFS_KEY, {}));
-    if (e.prefs.mode === 'fixed') e.prefs.mode = 'metro';
+    // le métronome devient le mode par défaut (réglages enregistrés avant la 4.80 : en « libre »)
+    if (e.prefs.mode === 'fixed' || !e.prefs.v) { e.prefs.mode = 'metro'; e.prefs.v = 2; store(PREFS_KEY, e.prefs); }
     window.__mmxLooper = e; // pour le diagnostic
     this.ctl = load(CTL_KEY, DEFAULT_CTL);
     const el = document.createElement('section');
@@ -104,6 +105,8 @@ export class LooperView {
     this.drawTicks();
     this.render();
     this.loadInputs();
+    // les sons d'accompagnement les plus utilisés, chargés en avance (vrais enregistrements)
+    setTimeout(() => e.loadBanks({ kind: 'bass' }).catch(() => {}), 1500);
     this.bindMidi();
     this.loop();
     // garde l'écran allumé
@@ -255,7 +258,7 @@ export class LooperView {
       this._trackSig = '';
       return;
     }
-    const sig = e.tracks.map((t) => `${t.id}:${t.name}:${t.mult}:${t.style}:${t.sound}:${t.kit}:${t.ver || ''}`).join('|');
+    const sig = e.tracks.map((t) => `${t.id}:${t.name}:${t.mult}:${t.style}:${t.sound}:${t.kit}:${t.ver || ''}:${t.hq ? 1 : 0}`).join('|');
     if (sig === this._trackSig) { this.syncTrackControls(); return; }
     this._trackSig = sig;
     const sel = (k, list, v) => `<select data-k="${k}" class="sel-sm">${list.map(([id, l]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -264,7 +267,7 @@ export class LooperView {
       <article class="lp-tk k-${t.kind}" data-t="${t.id}" style="--tc:${t.color}">
         <div class="lp-tk-h">
           <span class="lp-tk-ic">${t.kind === 'audio' ? `<b>${++na}</b>` : icon(t.kind === 'drums' ? 'drum' : t.kind === 'bass' ? 'bass' : 'pad')}</span>
-          <button class="lp-tk-name" data-a="rename"><b>${esc(t.name)}</b><small>${t.kind === 'audio' ? `${esc(t.input || 'entrée')}${t.mult > 1 ? ` · ${t.mult} tours` : ''}` : t.kind === 'drums' ? 'suit le tempo et la mesure' : 'suit les accords repérés'}</small></button>
+          <button class="lp-tk-name" data-a="rename"><b>${esc(t.name)}</b><small>${t.kind === 'audio' ? `${esc(t.input || 'entrée')}${t.mult > 1 ? ` · ${t.mult} tours` : ''}${t.hq ? ' · 24 bits' : ''}` : t.kind === 'drums' ? 'suit le tempo et la mesure' : 'suit les accords repérés'}</small></button>
           <button class="lp-ms" data-a="mute" aria-label="Couper">M</button>
           <button class="lp-ms s" data-a="solo" aria-label="Solo">S</button>
           <button class="icon-btn" data-a="tmenu" aria-label="Plus">${icon('more')}</button>
@@ -427,7 +430,13 @@ export class LooperView {
     const bp = ev.target.closest('[data-bpb]'); if (bp) { e.beatsPerBar = +bp.dataset.bpb; this.render(); return; }
     const fb = ev.target.closest('[data-fbars]'); if (fb) { e.prefs.fixedBars = +fb.dataset.fbars; this.savePrefs(); this.render(); return; }
     const cb = ev.target.closest('[data-cbars]'); if (cb) { e.prefs.countBars = +cb.dataset.cbars; this.savePrefs(); this.render(); return; }
-    const add = ev.target.closest('[data-add]'); if (add) { e.addSmart(add.dataset.add).then(() => this.render()); return; }
+    const add = ev.target.closest('[data-add]');
+    if (add) {
+      if (add.classList.contains('busy')) return;
+      add.classList.add('busy'); add.querySelector('small').textContent = 'Chargement des sons…';
+      e.addSmart(add.dataset.add).catch((err) => toast('Sons indisponibles : ' + err.message, 5000)).finally(() => this.render());
+      return;
+    }
     const b = ev.target.closest('[data-a]'); if (!b) return;
     const tEl = b.closest('[data-t]');
     const t = tEl ? e.tracks.find((x) => x.id === tEl.dataset.t) : null;
@@ -459,7 +468,9 @@ export class LooperView {
     if (k === 'fbpm') { const v = +ev.target.value; if (v >= 30) this.setBpm(v); return; }
     if (k && (k === 'style' || k === 'sound' || k === 'kit')) {
       const t = e.tracks.find((x) => x.id === ev.target.closest('[data-t]')?.dataset.t);
-      if (t) e.setProp(t, k, ev.target.value, true);
+      if (!t) return;
+      if (k === 'style') e.setProp(t, k, ev.target.value, true);
+      else { ev.target.disabled = true; e.setSound(t, k, ev.target.value).finally(() => { ev.target.disabled = false; }); }
     }
   }
 
