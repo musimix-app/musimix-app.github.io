@@ -5,7 +5,14 @@
   "server": {
     "url": "https://musimix-app.github.io/",
     "androidScheme": "https",
-    "errorPath": "index.html"
+    "errorPath": "index.html",
+    "allowNavigation": [
+      "accounts.google.com",
+      "*.google.com",
+      "accounts.youtube.com",
+      "*.gstatic.com",
+      "musimix-app.github.io"
+    ]
   },
   "android": {
     "overrideUserAgent": "Mozilla/5.0 (Linux; Android 16; SM-X230) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 MusiMixApp/1",
