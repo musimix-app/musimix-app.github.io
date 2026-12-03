@@ -781,7 +781,7 @@ class App extends EventTarget {
           <p class="note">Ton téléphone suit en direct la tablette (ou le PC) : même morceau, même endroit, paroles et accords. Il sert aussi de télécommande.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="live">${icon('wifi')} Appareils en direct</button></div>
         </div>
-        ${'showDirectoryPicker' in window ? `<div class="group"><h2>Mes enregistrements</h2>
+        ${'showDirectoryPicker' in window && !window.Capacitor?.isNativePlatform?.() && !/Android|iPhone|iPad/i.test(navigator.userAgent) ? `<div class="group"><h2>Mes enregistrements</h2>
           <p class="note">Choisis une fois un dossier de cet ordinateur (par exemple Musique › MusiMix) : toutes tes prises, y compris celles faites sur la tablette, y sont copiées toutes seules, un dossier par morceau, prêtes pour Cubase ou Audition.</p>
           <p data-r="takesdir" class="note"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="takes-choose">${icon('folder')} Choisir le dossier</button><button class="btn ghost" data-act="takes-now">Copier maintenant</button><button class="btn ghost" data-act="takes-forget">Oublier ce dossier</button></div></div>` : ''}

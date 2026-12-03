@@ -75,7 +75,7 @@ const meterPct = (x) => Math.max(0, Math.min(100, ((db20(x) + 60) / 60) * 100));
 
 /** Écran « Entrées de la carte son » : vumètres des 8 entrées, nom de chacune. */
 export async function inputsDialog() {
-  if (!nativeAudio()) { toast('Les entrées séparées marchent dans l’appli Android MusiMix'); return; }
+  if (!nativeAudio()) { toast(window.Capacitor?.isNativePlatform?.() ? 'Mets l’appli à jour (nouveau MusiMix.apk) pour avoir les entrées séparées' : 'Les entrées séparées marchent dans l’appli Android MusiMix', 6000); return; }
   const d = dialog(`<div class="dlg inputs-d">
     <h2>Entrées de la carte son</h2>
     <p class="note" data-r="st">Ouverture des entrées…</p>

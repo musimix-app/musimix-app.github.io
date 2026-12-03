@@ -5,7 +5,8 @@
 
 import { db } from './db.js';
 
-export const supported = () => typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+// sur ordinateur seulement : l'appli Android et Chrome Android n'ont pas de vrai choix de dossier
+export const supported = () => typeof window !== 'undefined' && 'showDirectoryPicker' in window && !window.Capacitor?.isNativePlatform?.() && !/Android|iPhone|iPad/i.test(navigator.userAgent);
 const KEY = 'takesDir', DONE = 'takesExported';
 
 export async function takesDir() { if (!supported()) return null; try { return (await db.get(KEY)) || null; } catch { return null; } }
