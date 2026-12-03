@@ -155,7 +155,13 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .song-row .t b { display: block; font: 600 19px/1.25 var(--font-display); font-variation-settings: 'opsz' 24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song-row .t span { display: block; color: var(--ink-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song-row .meta { display: flex; gap: 14px; align-items: center; color: var(--ink-3); font-size: 14px; font-variant-numeric: tabular-nums; }
-.song-row .meta .key { font-weight: 700; color: var(--chord); min-width: 2.6em; text-align: right; }
+.song-row .meta .key { font-weight: 700; color: var(--chord); }
+/* colonnes de largeur fixe, centrées : tout reste aligné quels que soient le tempo et la tonalité */
+.song-row .meta > span { display: inline-flex; justify-content: center; text-align: center; white-space: nowrap; }
+.song-row .meta .knobs { width: 46px; }
+.song-row .meta .bpm { width: 64px; }
+.song-row .meta .dur { width: 46px; }
+.song-row .meta .key { width: 40px; }
 .song-row .more { opacity: .6; }
 .song-row.job { cursor: default; }
 .song-row.job .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
