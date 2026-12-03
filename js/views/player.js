@@ -302,7 +302,7 @@ export class PlayerView {
     const off = (s.prefs.offset || 0) / 1000; // temps des paroles = temps audio + décalage
     this.applyWrittenBars(off);
     this.vdoc = this.viewDoc(off);
-    this.timeline = chordTimeline(this.vdoc, s.duration || this.engine.duration, s.detectedChords);
+    this.timeline = chordTimeline(this.vdoc, s.duration || this.engine.duration, s.detectedChords, s.sectionMarks);
     if (this.vdocFromScore) this.timeline.forEach((c) => { c.fixed = true; });
     // un accord écrit au-dessus d'un mot tombe sur le mot, pas forcément sur le changement joué :
     // s'il existe tout près le même accord entendu dans l'audio, on prend le moment entendu
@@ -394,7 +394,7 @@ export class PlayerView {
     this.$lyrics.querySelectorAll('.ln[data-li]').forEach((p) => this.lineEls.set(+p.dataset.li, p));
     this.chordEls = new Map();
     this.$lyrics.querySelectorAll('[data-ci]').forEach((c) => this.chordEls.set(`${c.dataset.li}|${c.dataset.ci}`, c));
-    this.sections = sectionsOf(this.vdoc, this.timeline);
+    this.sections = sectionsOf(this.vdoc, this.timeline, this.song.sectionMarks);
     this.curLine = -2;
     this.lastChordIdx = -2;
     this.renderLanes();

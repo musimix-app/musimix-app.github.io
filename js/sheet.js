@@ -640,8 +640,29 @@ export function carryTimings(oldLines, newLines) {
  * (d'après les mots de sa ligne, ou son temps propre pour les lignes d'accords).
  * Retourne [{ name, t, e, li, ci }].
  */
-export function chordTimeline(doc, duration, fallback = null) {
+/** Repères des parties (song.sectionMarks) → temps de début par indice de ligne « section ». */
+export function marksByLine(doc, marks) {
+  const out = new Map();
+  if (!marks?.length) return out;
+  const byN = new Map(marks.filter((m) => m.t != null).map((m) => [m.n, m]));
+  let n = -1;
+  doc.lines.forEach((l, li) => {
+    if (l.type !== 'section') return;
+    n++;
+    const m = byN.get(n);
+    const lab = l.label || '';
+    if (m && (!m.label || !lab || m.label.toLowerCase() === lab.toLowerCase() || m.label === sectionLabelFr(l.kind))) out.set(li, m.t);
+  });
+  return out;
+}
+
+export function chordTimeline(doc, duration, fallback = null, marks = null) {
   const ev = [];
+  // repère de la partie de chaque ligne (début posé à la main)
+  const mk = marksByLine(doc, marks);
+  const secMark = [];
+  let curMark = null;
+  doc.lines.forEach((l, li) => { if (l.type === 'section') curMark = mk.has(li) ? mk.get(li) : null; secMark[li] = curMark; });
   doc.lines.forEach((l, li) => {
     if (l.type === 'lyric' && l.chords.length) {
       const toks = tokenize(l.text);
@@ -675,8 +696,10 @@ export function chordTimeline(doc, duration, fallback = null) {
     if (ev[i].t != null) { i++; continue; }
     let j = i;
     while (j < ev.length && ev[j].t == null) j++;
-    const t0 = i > 0 ? ev[i - 1].t + 1.5 : 0;
+    let t0 = i > 0 ? ev[i - 1].t + 1.5 : (fallback?.length ? Math.max(0, fallback[0].s) : 0);
     const t1 = j < ev.length ? ev[j].t : (duration || t0 + (j - i) * 2);
+    const m0 = secMark[ev[i].li];
+    if (m0 != null && m0 < t1 - 0.5) t0 = Math.max(i > 0 ? ev[i - 1].t + 0.1 : 0, m0); // la partie commence à son repère
     const det = fallback?.filter((c) => c.s >= t0 - 0.5 && c.s < t1 - 0.3) || [];
     if (det.length >= j - i && det.length && sameNames(det.map((c) => c.name), ev.slice(i, j).map((e) => e.name))) {
       for (let k = i; k < j; k++) ev[k].t = det[k - i].s;
@@ -747,8 +770,9 @@ const r3 = (x) => (x == null ? x : Math.round(x * 1000) / 1000);
 export function sectionLabelFr(kind) { return SECTION_FR[kind] || 'Couplet'; }
 
 /** Liste des sections avec leur temps de début (pour la timeline et les sauts). */
-export function sectionsOf(doc, timeline) {
+export function sectionsOf(doc, timeline, marks = null) {
   const out = [];
+  const mk = marksByLine(doc, marks);
   let pending = null;
   const explicitChorus = doc.lines.some((l) => l.type === 'section' && l.kind === 'chorus');
   doc.lines.forEach((l, li) => {
@@ -757,7 +781,7 @@ export function sectionsOf(doc, timeline) {
       let t = l.s;
       if (t == null && l.type === 'chords') t = timeline.find((c) => c.li === li)?.t;
       if (t == null && l.type === 'lyric') t = timeline.find((c) => c.li === li)?.t;
-      if (pending) { out.push({ ...pending, t: t ?? null }); pending = null; }
+      if (pending) { out.push({ ...pending, t: mk.has(pending.li) ? mk.get(pending.li) : t ?? null }); pending = null; }
       else if (!explicitChorus && l.chorus && t != null && !(out.length && out[out.length - 1].kind === 'chorus' && lastChorusContinues(doc, li))) {
         out.push({ label: 'Refrain', kind: 'chorus', li, t, auto: true });
       }

@@ -312,7 +312,9 @@ export async function calibrate(song, getBlob, { onProgress = () => {}, words = 
       const unsure = res.lines[i].conf < 0.005; // la voix ne ressemble pas au texte (vocalises, chœurs, autre texte)
       const s = ws[0].s;
       // filet de sécurité : ligne peu sûre et très loin de l'ancien minutage (LRC) → on garde l'ancien
-      if (unsure && l.s != null && Math.abs(l.s - off - s) > 1.5) {
+      const win = windows.list[i];
+      const oldOk = l.s != null && (!win || ((win.min == null || l.s - off >= win.min - 0.5) && (win.max == null || l.s - off <= win.max + 0.5)));
+      if (unsure && oldOk && Math.abs(l.s - off - s) > 1.5) {
         const d = -off;
         l.s += d; if (l.e != null) l.e += d; l.words?.forEach((w) => { w.s += d; if (w.e != null) w.e += d; });
         l.sync = 'lrc'; report.keptLrc = (report.keptLrc || 0) + 1;
