@@ -1061,7 +1061,8 @@ class App extends EventTarget {
   }
 
   /** Porte d'entrée : connexion Google, ou message si l'accès n'est pas (ou plus) ouvert. */
-  gate(acc) {
+  async gate(acc) {
+    const A0 = await import('./access.js');
     const email = acc.email ? `<b>${esc(acc.email)}</b>` : '';
     const msg = {
       login: ['MusiMix est sur invitation', 'Connecte-toi avec le compte Google que tu as donné à Gabriel. Tes morceaux seront rangés dans ton propre Google Drive.'],
@@ -1076,13 +1077,22 @@ class App extends EventTarget {
     el.innerHTML = `<main class="gate"><img src="assets/icons/icon-192.png" alt="" class="gate-logo"><h1>${msg[0]}</h1><p>${msg[1]}</p>
       <div class="gate-acts">${acc.why === 'login' ? `<button class="btn primary" data-g="login">Se connecter avec Google</button>` : ''}
       ${acc.why === 'unknown' || acc.why === 'noinvite' || acc.why === 'suspended' ? `<button class="btn" data-g="other">Changer de compte Google</button>` : ''}
-      ${acc.why !== 'login' ? `<button class="btn ghost" data-g="retry">Réessayer</button>` : ''}</div></main>`;
+      ${acc.why !== 'login' ? `<button class="btn ghost" data-g="retry">Réessayer</button>` : ''}</div>
+      ${(acc.why === 'login' || acc.why === 'noinvite') && !A0.state().invite ? `<form class="gate-inv" data-g-form><p class="note">Dans l’appli Android, colle ici le lien d’invitation reçu :</p><input name="l" placeholder="https://musimix-app.github.io/#/invite/…" aria-label="Lien d’invitation"><button class="btn small">Valider le lien</button></form>` : ''}</main>`;
     this.mount(el);
     el.addEventListener('click', async (e) => {
       const g = e.target.closest('[data-g]')?.dataset.g;
       if (g === 'login') { try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
       if (g === 'other') { this.sync.disconnect(); try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
       if (g === 'retry') location.reload();
+    });
+    el.querySelector('[data-g-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const m = String(new FormData(e.target).get('l') || '').match(/invite\/([\w-]+)(?:\/([0-9a-f]{32}))?/);
+      if (!m) { toast('Ce n’est pas un lien d’invitation MusiMix'); return; }
+      A0.rememberInvite(m[1], m[2] || null);
+      toast('Lien d’invitation enregistré');
+      location.reload();
     });
   }
 

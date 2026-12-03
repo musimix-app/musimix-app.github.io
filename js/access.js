@@ -125,7 +125,7 @@ export function inviteText(to, link, from = 'Gabriel') {
 /** Mail d'invitation prêt à envoyer (ouvre la messagerie de l'appareil). */
 export function inviteMail(to, link, from = 'Gabriel') {
   const subject = 'Invitation à MusiMix';
-  const body = `Bonjour,\n\n${from} t’invite sur MusiMix : paroles et accords synchronisés, pistes séparées, mixage, composition, accordeur.\n\n1. Ouvre ce lien (sur ton téléphone, ta tablette ou ton ordinateur) :\n${link}\n\n2. Touche « Se connecter avec Google » et choisis l’adresse ${to}.\n   Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.\n   Laisse la case Google Drive cochée : tes morceaux seront rangés dans ton propre Drive.\n\nÀ bientôt !`;
+  const body = `Bonjour,\n\n${from} t’invite sur MusiMix : paroles et accords synchronisés, pistes séparées, mixage, composition, accordeur.\n\n1. Ouvre ce lien (sur ton téléphone, ta tablette ou ton ordinateur) :\n${link}\n\n2. Touche « Se connecter avec Google » et choisis l’adresse ${to}.\n   Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.\n   Laisse la case Google Drive cochée : tes morceaux seront rangés dans ton propre Drive.\n\nSur une tablette ou un téléphone Android, tu peux aussi installer l’appli : https://github.com/musimix-app/musimix-app.github.io/releases/download/android/MusiMix.apk (puis colle le lien ci-dessus dans l’appli).\n\nÀ bientôt !`;
   return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
