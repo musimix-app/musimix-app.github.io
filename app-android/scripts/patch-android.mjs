@@ -38,6 +38,13 @@ for (const d of fs.readdirSync(res).filter((x) => x.startsWith('mipmap-') && !x.
 const bg = path.join(res, 'values/ic_launcher_background.xml');
 if (fs.existsSync(bg)) fs.writeFileSync(bg, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#F9F3ED</color>\n</resources>\n');
 
+// ── code Android de MusiMix (MIDI…) : copié dans le projet
+const javaDir = path.join(root, 'app/src/main/java/io/github/musimixapp');
+fs.mkdirSync(javaDir, { recursive: true });
+for (const f of fs.readdirSync(path.join(path.dirname(new URL(import.meta.url).pathname), '../native'))) {
+  if (f.endsWith('.java')) fs.copyFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '../native', f), path.join(javaDir, f));
+}
+
 // ── version : chaque fabrication a un numéro plus grand (les mises à jour s'installent par-dessus)
 const bgf = path.join(root, 'app/build.gradle');
 let g = fs.readFileSync(bgf, 'utf8');
