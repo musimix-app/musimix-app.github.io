@@ -1984,3 +1984,14 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 .marks-list .mk-t.bad { border-color: #d33; }
 .marks-play { display: flex; gap: 10px; align-items: center; margin: 4px 0 8px; }
 .marks-play .note { font-variant-numeric: tabular-nums; }
+
+/* Entrées de la carte son (appli Android) */
+.in-grid { display: grid; gap: 6px; margin: 10px 0; }
+.in-ch { display: grid; grid-template-columns: 22px minmax(90px, 140px) 1fr 52px; gap: 8px; align-items: center; }
+.in-n { font-weight: 700; color: var(--ink-3); text-align: center; font-variant-numeric: tabular-nums; }
+.in-name { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--ink); min-width: 0; }
+.in-m { position: relative; height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--line) 70%, transparent); overflow: hidden; }
+.in-m .rms { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #3aa76d 0 70%, #e0b030 70% 90%, #d9452b 90%); background-size: 100vw 100%; transition: width .06s linear; }
+.in-m .pk { position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: var(--ink); transition: left .06s linear; }
+.in-ch.clip .in-db { color: #d9452b; font-weight: 700; }
+.in-db { font-size: 12px; color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
