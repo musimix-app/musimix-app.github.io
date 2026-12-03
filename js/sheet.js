@@ -656,6 +656,59 @@ export function marksByLine(doc, marks) {
   return out;
 }
 
+/**
+ * Remet dans sa partie toute ligne chantée qui en sort (début avant le repère de sa partie, ou après celui de la
+ * suivante) : elle est replacée entre ses voisines bien placées, mots compris. Les lignes déjà justes ne bougent pas.
+ * Renvoie le nombre de lignes déplacées.
+ */
+export function fitToMarks(doc, marks, duration = null) {
+  const mk = marksByLine(doc, marks);
+  if (!mk.size) return 0;
+  // parties : [indice de la ligne section, début, fin (repère suivant)]
+  const secs = [];
+  doc.lines.forEach((l, li) => { if (l.type === 'section') secs.push({ li, t: mk.has(li) ? mk.get(li) : null }); });
+  let moved = 0;
+  secs.forEach((sec, k) => {
+    if (sec.t == null) return;
+    const nextMarked = secs.slice(k + 1).find((x) => x.t != null);
+    const end = nextMarked ? nextMarked.t : (duration || sec.t + 600);
+    const stop = secs[k + 1]?.li ?? doc.lines.length;
+    const lyr = doc.lines.slice(sec.li + 1, stop).filter((l) => l.type === 'lyric' && l.text?.trim());
+    if (!lyr.length) {
+      // partie sans paroles (intro, solo) : ses accords seront répartis depuis son repère
+      for (const l of doc.lines.slice(sec.li + 1, stop)) if (l.type === 'chords') for (const c of l.chords || []) if (c.t != null && (c.t < sec.t - 0.5 || c.t > end + 0.5)) { delete c.t; moved++; }
+      return;
+    }
+    const ok = (l) => l.s != null && l.s >= sec.t - 0.5 && l.s <= end + 0.5;
+    let i = 0;
+    while (i < lyr.length) {
+      if (ok(lyr[i])) { i++; continue; }
+      let j = i;
+      while (j < lyr.length && !ok(lyr[j])) j++;
+      const A = i > 0 ? Math.max(sec.t, (lyr[i - 1].e ?? lyr[i - 1].s + 2) + 0.1) : sec.t + 0.2;
+      const B = j < lyr.length ? lyr[j].s - 0.1 : Math.max(A + 1, end - 0.3);
+      const run = lyr.slice(i, j);
+      // durées d'origine gardées en proportion (sinon parts égales)
+      const dur = run.map((l) => (l.s != null && l.e != null && l.e > l.s ? l.e - l.s : 2.5));
+      const tot = dur.reduce((a, b) => a + b, 0) + 0.3 * (run.length - 1);
+      const k2 = Math.min(1, (B - A) / tot);
+      let t = A;
+      run.forEach((l, r) => {
+        const d = dur[r] * k2, s0 = l.s, e0 = l.e;
+        if (l.words?.length && s0 != null && e0 > s0) l.words = l.words.map((w) => ({ ...w, s: t + ((w.s - s0) / (e0 - s0)) * d, e: w.e != null ? t + ((w.e - s0) / (e0 - s0)) * d : undefined }));
+        else l.words = null;
+        l.s = t; l.e = t + d; l.sync = 'repere';
+        for (const c of l.chords || []) delete c.t;
+        t += d + 0.3 * k2;
+        moved++;
+      });
+      i = j;
+    }
+  });
+  if (moved) fillLineEnds(doc.lines);
+  return moved;
+}
+
 export function chordTimeline(doc, duration, fallback = null, marks = null) {
   const ev = [];
   // repère de la partie de chaque ligne (début posé à la main)

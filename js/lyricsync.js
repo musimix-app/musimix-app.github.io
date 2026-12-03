@@ -7,7 +7,7 @@
 //   3. Chaque accord est rattaché au mot chanté à l'instant où il change.
 // Les parties pures (alignChords, wordAt, chordTemplate, bestShift, beatChroma) sont testables en ligne de commande.
 
-import { tokenize } from './sheet.js';
+import { tokenize, fitToMarks } from './sheet.js';
 import { parseChord } from './theory.js';
 
 // ───────────────────────────────────────────────────────── gabarits ──
@@ -345,6 +345,8 @@ export async function calibrate(song, getBlob, { onProgress = () => {}, words = 
       l.sync = 'voix';
       report.words += ws.length;
     });
+    // repères des parties : une ligne que la voix n'a pas su placer dans sa partie y est remise
+    if (song.sectionMarks?.length) report.fitted = fitToMarks({ lines }, song.sectionMarks, song.duration);
     // ordre garanti : aucune ligne ne commence avant la précédente
     let last = -1;
     for (const l of lyr) {

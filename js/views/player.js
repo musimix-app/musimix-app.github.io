@@ -3,7 +3,7 @@
 import { db } from '../db.js';
 import { esc, icon, fmtTime, toast, openMenu, drag, debounce, dialog, confirmBox } from '../ui.js';
 import { renderSheet, lyricLine, chordDisplay, songKey, uniqueChords } from '../render.js';
-import { chordTimeline, sectionsOf, tokenize, repairChordLines, sectionLabelFr } from '../sheet.js';
+import { chordTimeline, sectionsOf, tokenize, repairChordLines, sectionLabelFr, fitToMarks } from '../sheet.js';
 import { diagramSVG, voicings, chordFormula, loadChordDb, setSongShapes } from '../diagrams.js';
 import { LyricsEditing } from './chord-edit.js';
 import { ensureLevels, isEmptyStem } from '../levels.js';
@@ -302,7 +302,7 @@ export class PlayerView {
     const off = (s.prefs.offset || 0) / 1000; // temps des paroles = temps audio + décalage
     this.applyWrittenBars(off);
     this.vdoc = this.viewDoc(off);
-    this.timeline = chordTimeline(this.vdoc, s.duration || this.engine.duration, s.detectedChords, s.sectionMarks);
+    this.timeline = chordTimeline(this.vdoc, s.duration || this.engine.duration, s.detectedChords, this.marksDoc());
     if (this.vdocFromScore) this.timeline.forEach((c) => { c.fixed = true; });
     // un accord écrit au-dessus d'un mot tombe sur le mot, pas forcément sur le changement joué :
     // s'il existe tout près le même accord entendu dans l'audio, on prend le moment entendu
@@ -394,7 +394,7 @@ export class PlayerView {
     this.$lyrics.querySelectorAll('.ln[data-li]').forEach((p) => this.lineEls.set(+p.dataset.li, p));
     this.chordEls = new Map();
     this.$lyrics.querySelectorAll('[data-ci]').forEach((c) => this.chordEls.set(`${c.dataset.li}|${c.dataset.ci}`, c));
-    this.sections = sectionsOf(this.vdoc, this.timeline, this.song.sectionMarks);
+    this.sections = sectionsOf(this.vdoc, this.timeline, this.marksDoc());
     this.curLine = -2;
     this.lastChordIdx = -2;
     this.renderLanes();
@@ -1469,6 +1469,12 @@ export class PlayerView {
     });
   }
 
+  /** Repères des parties ramenés au temps des paroles (temps audio + décalage). */
+  marksDoc() {
+    const m = this.song.sectionMarks, off = (this.song.prefs?.offset || 0) / 1000;
+    return m?.length ? (off ? m.map((x) => ({ ...x, t: x.t + off })) : m) : null;
+  }
+
   /** Repères des parties : le début de chaque partie (intro, couplet, refrain…), pour aider le calage mot à mot. */
   marksDialog() {
     const s = this.song;
@@ -1503,7 +1509,11 @@ export class PlayerView {
       });
       if (bad) { toast('Un temps n’est pas lisible : écris-le comme 1:23.5'); return false; }
       if (out.length) s.sectionMarks = out; else delete s.sectionMarks;
+      // effet immédiat : une ligne qui sort de sa partie y est remise tout de suite (le calage affinera ensuite)
+      const moved = out.length ? fitToMarks(s.doc, this.marksDoc(), (s.duration || this.engine.duration) + (s.prefs.offset || 0) / 1000) : 0;
       await db.putSong(s);
+      this.afterDocChange();
+      if (moved) toast(`${moved} ligne${moved > 1 ? 's' : ''} remise${moved > 1 ? 's' : ''} dans sa partie`, 2500);
       return true;
     };
     el.addEventListener('change', (e) => { if (e.target.matches('.mk-t')) save(); });
