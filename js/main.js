@@ -8,6 +8,8 @@ import { QUALITIES, modelInfo } from './separate.js';
 import { prepareSong } from './prepare.js';
 import { SharedView } from './views/shared.js';
 import { esc, icon, toast, dialog, pickFiles, confirmBox } from './ui.js';
+
+const APK_URL = 'https://github.com/musimix-app/musimix-app.github.io/releases/download/android/MusiMix.apk';
 import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC, sepInfo, SEP_NAMES } from './songs.js';
 import { parseSheet, docFromSongJson, fillLineEnds, looksLikeLRC } from './sheet.js';
 import { LibraryView, SetlistsView, askName } from './views/library.js';
@@ -805,6 +807,9 @@ class App extends EventTarget {
           <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
           <p class="note" data-r="guests-sum"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="guests">${icon('users')} Gérer les invités</button></div></div>` : ''}
+        <div class="group"><h2>Appli Android</h2>
+          <p class="note">${window.Capacitor?.isNativePlatform?.() ? 'Tu utilises l’appli Android. Pour la mettre à jour, télécharge la dernière version et installe-la par-dessus (tes morceaux et réglages sont gardés).' : 'Pour une tablette ou un téléphone Android : MIDI plus fiable et lecture écran verrouillé. Facultatif : la version web suffit pour tout le reste.'}</p>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="${APK_URL}" target="_blank" rel="noopener">${icon('download')} ${window.Capacitor?.isNativePlatform?.() ? 'Mettre à jour l’appli' : 'Télécharger l’appli (.apk)'}</a><button class="btn ghost" data-act="apk-copy">Copier le lien</button></div></div>
         <div class="group"><h2>Matériel</h2>
           <p class="note">Zoom R20, clavier MIDI, micro : vérifie ce que l’appareil voit, choisis le micro utilisé par MusiMix et copie un rapport en cas de souci.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button>${window.Capacitor?.isNativePlatform?.() && this.isAdmin ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
@@ -871,6 +876,7 @@ class App extends EventTarget {
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
       if (a === 'inputs') import('./native-audio.js').then((m) => m.inputsDialog());
       if (a === 'guests') this.guestsDialog();
+      if (a === 'apk-copy') { try { await navigator.clipboard.writeText(APK_URL); toast('Lien de l’appli copié'); } catch { toast(APK_URL, 8000); } }
       if (a === 'takes-choose' || a === 'takes-now' || a === 'takes-forget') {
         const F = await import('./folders.js');
         try {
