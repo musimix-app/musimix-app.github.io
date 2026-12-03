@@ -30,7 +30,7 @@ fs.writeFileSync(mf, m);
 // ── icône
 const res = path.join(root, 'app/src/main/res');
 const icon = path.join(site, 'assets/icons/app-512.png');
-const fg = path.join(site, 'assets/icons/app-maskable-512.png');
+const fg = path.join(path.dirname(new URL(import.meta.url).pathname), '../icon-foreground.png'); // logo réduit : il tient dans le cercle d'Android
 for (const d of fs.readdirSync(res).filter((x) => x.startsWith('mipmap-') && !x.includes('anydpi'))) {
   for (const n of ['ic_launcher.png', 'ic_launcher_round.png']) fs.copyFileSync(icon, path.join(res, d, n));
   fs.copyFileSync(fg, path.join(res, d, 'ic_launcher_foreground.png'));
