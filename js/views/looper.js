@@ -1,0 +1,644 @@
+// MusiMix — Looper : un appui pour commencer, un pour finir ; MusiMix coupe, cale et fait tourner.
+// Couches qui s'ajoutent, réglables en direct, accompagnement intelligent, pédale MIDI ou clavier.
+
+import { LoopEngine, DRUM_STYLES, BASS_STYLES, PAD_SOUNDS, KITS, measureLatency } from '../looper/engine.js';
+import { listInputs, hasNativeInputs } from '../looper/capture.js';
+import { esc, icon, toast, dialog, openMenu, confirmBox } from '../ui.js';
+import { midi } from '../midi-input.js';
+import { db } from '../db.js';
+import { download } from '../songs.js';
+
+const PREFS_KEY = 'mmx-looper-prefs', CTL_KEY = 'mmx-looper-ctl', INPUT_KEY = 'mmx-looper-input';
+const ACTIONS = [
+  ['main', 'Enregistrer / superposer / valider'],
+  ['play', 'Lecture / arrêt'],
+  ['undo', 'Annuler la dernière couche'],
+  ['redo', 'Rétablir'],
+  ['clear', 'Tout effacer'],
+  ['mute1', 'Couper / remettre la couche 1'],
+  ['mute2', 'Couper / remettre la couche 2'],
+  ['mute3', 'Couper / remettre la couche 3'],
+];
+const DEFAULT_CTL = { main: [{ type: 'key', code: 'Space' }, { type: 'key', code: 'PageDown' }], play: [{ type: 'key', code: 'Enter' }], undo: [{ type: 'key', code: 'KeyZ', ctrl: true }, { type: 'key', code: 'PageUp' }], redo: [{ type: 'key', code: 'KeyY', ctrl: true }] };
+const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } };
+const KEY_NAMES = { Space: 'Espace', Enter: 'Entrée', PageDown: 'Page suivante', PageUp: 'Page précédente', ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓' };
+const bindLabel = (b) => (b.type === 'key' ? `${b.ctrl ? 'Ctrl+' : ''}${KEY_NAMES[b.code] || b.code.replace(/^Key|^Digit/, '')}` : b.type === 'cc' ? `MIDI CC ${b.num}${b.ch ? ` (canal ${b.ch + 1})` : ''}` : b.type === 'note' ? `MIDI note ${b.num}` : b.type === 'pc' ? `MIDI programme ${b.num + 1}` : '?');
+const fmtSec = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const FR_NOTES = { C: 'Do', D: 'Ré', E: 'Mi', F: 'Fa', G: 'Sol', A: 'La', B: 'Si' };
+const keyFr = (k) => { if (!k) return ''; const m = /^([A-G])([#b]?)(m?)/.exec(k); if (!m) return k; return `${FR_NOTES[m[1]]}${m[2] === '#' ? '♯' : m[2] === 'b' ? '♭' : ''} ${m[3] ? 'mineur' : 'majeur'}`; };
+
+export class LooperView {
+  constructor(app) { this.app = app; this.eng = new LoopEngine(); }
+
+  async open() {
+    const e = this.eng;
+    Object.assign(e.prefs, load(PREFS_KEY, {}));
+    window.__mmxLooper = e; // pour le diagnostic
+    this.ctl = load(CTL_KEY, DEFAULT_CTL);
+    const el = document.createElement('section');
+    el.className = 'view looper-view';
+    el.innerHTML = `
+      <header class="topbar lp-top">
+        <a class="icon-btn" href="#/" aria-label="Accueil">${icon('back')}</a>
+        <div class="lp-title"><b>Looper</b><button class="lp-sess" data-a="sessions"><span data-r="sname"></span>${icon('chev')}</button></div>
+        <div class="spacer"></div>
+        <span class="lp-saved" data-r="saved" hidden>${icon('check')} enregistré</span>
+        <button class="icon-btn" data-a="export" aria-label="Exporter en WAV" title="Exporter (WAV)">${icon('download')}</button>
+        <button class="icon-btn" data-a="settings" aria-label="Réglages du looper" title="Réglages, pédale et MIDI">${icon('settings')}</button>
+      </header>
+      <main class="lp">
+        <section class="lp-stage">
+          <div class="lp-ring" data-r="ring">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+              <circle class="lp-track" cx="100" cy="100" r="88"/>
+              <circle class="lp-prog" data-r="prog" cx="100" cy="100" r="88" pathLength="1000"/>
+              <g data-r="ticks"></g>
+              <circle class="lp-head" data-r="head" cx="100" cy="12" r="5"/>
+            </svg>
+            <div class="lp-chords" data-r="chords"></div>
+            <button class="lp-main" data-a="main"><span class="lp-main-i" data-r="mi"></span><b data-r="ml"></b><small data-r="ms"></small></button>
+            <div class="lp-beats" data-r="beats"></div>
+          </div>
+          <div class="lp-status" data-r="status"></div>
+          <div class="lp-tr">
+            <button class="lp-btn" data-a="play"><span data-r="pi"></span><small data-r="pl">Lecture</small></button>
+            <button class="lp-btn" data-a="undo">${icon('undo')}<small>Annuler</small></button>
+            <button class="lp-btn" data-a="redo">${icon('redo')}<small>Rétablir</small></button>
+            <button class="lp-btn" data-a="metro">${icon('metro')}<small>Métronome</small></button>
+            <button class="lp-btn danger" data-a="clear">${icon('trash')}<small>Tout effacer</small></button>
+          </div>
+          <div class="lp-card lp-input">
+            <div class="lp-in-h"><b>Entrée</b><span class="lp-meter"><i data-r="meter"></i></span><button class="linklike" data-a="calib">Latence : <span data-r="lat"></span></button></div>
+            <div class="lp-chips" data-r="inputs"><span class="note">Recherche des entrées…</span></div>
+          </div>
+          <div class="lp-card lp-setup" data-r="setup"></div>
+        </section>
+        <section class="lp-mix">
+          <div class="lp-mix-h"><h2>Pistes</h2><span class="note" data-r="sum"></span></div>
+          <div class="lp-tracks" data-r="tracks"></div>
+          <div class="lp-card lp-smart" data-r="smart"></div>
+        </section>
+      </main>`;
+    this.el = el;
+    this.app.mount(el);
+    this.$ = (r) => el.querySelector(`[data-r="${r}"]`);
+    el.addEventListener('click', (ev) => this.onClick(ev));
+    el.addEventListener('input', (ev) => this.onInput(ev));
+    el.addEventListener('change', (ev) => this.onChange(ev));
+    this._key = (ev) => this.onKey(ev);
+    window.addEventListener('keydown', this._key);
+    e.addEventListener('change', () => this.render());
+    e.addEventListener('error', (ev) => toast(ev.detail, 4500));
+    e.addEventListener('saved', () => { const s = this.$('saved'); s.hidden = false; clearTimeout(this._sv); this._sv = setTimeout(() => { s.hidden = true; }, 1600); });
+    e.addEventListener('analyzed', (ev) => {
+      const a = ev.detail;
+      toast(`Boucle calée : ${a.bars} mesure${a.bars > 1 ? 's' : ''} à ${Math.round(a.bpm)} BPM${a.key ? ` · ${keyFr(a.key)}` : ''}`, 3500);
+    });
+    await e.init();
+    // reprend la dernière session si elle existe
+    const list = (await db.get('looper-sessions', [])) || [];
+    if (list[0] && Date.now() - list[0].updatedAt < 12 * 3600e3) await e.load(list[0].id);
+    this.drawTicks();
+    this.render();
+    this.loadInputs();
+    this.bindMidi();
+    this.loop();
+    // garde l'écran allumé
+    try { this.wake = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  }
+
+  async close() {
+    cancelAnimationFrame(this._raf);
+    window.removeEventListener('keydown', this._key);
+    this.unbindMidi();
+    this.clock?.stop();
+    try { this.wake?.release(); } catch { /* */ }
+    await this.eng.dispose();
+    this.el?.remove();
+  }
+
+  // ── entrées
+  async loadInputs() {
+    try { this.inputs = await listInputs(); } catch { this.inputs = []; }
+    const saved = localStorage.getItem(INPUT_KEY);
+    const native = hasNativeInputs();
+    this.renderInputs();
+    const pick = this.inputs.find((i) => i.id === saved) || (native ? this.inputs.find((i) => i.id === 'in2-3') || this.inputs[0] : null);
+    if (pick && (native || saved)) this.chooseInput(pick.id, true);
+  }
+
+  renderInputs() {
+    const box = this.$('inputs');
+    if (!this.inputs?.length) { box.innerHTML = '<span class="note">Aucune entrée trouvée.</span>'; return; }
+    const cur = this.eng.input?.id;
+    const singles = this.inputs.filter((i) => !i.pair), pairs = this.inputs.filter((i) => i.pair);
+    box.innerHTML = singles.map((i) => `<button class="lp-chip ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)}"><b>${esc(i.short)}</b><span>${esc(i.label)}</span></button>`).join('')
+      + (pairs.length ? `<span class="lp-chip-sep"></span>${pairs.map((i) => `<button class="lp-chip pair ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)} (stéréo)"><b>${esc(i.short)}</b></button>`).join('')}` : '')
+      + (!hasNativeInputs() && !cur ? '<span class="note lp-in-hint">Touche une entrée pour autoriser le micro.</span>' : '');
+    this.$('lat').textContent = `${this.eng.prefs.latencyMs > 0 ? '+' : ''}${this.eng.prefs.latencyMs} ms`;
+  }
+
+  async chooseInput(id, silent = false) {
+    const inp = this.inputs.find((i) => i.id === id);
+    if (!inp) return;
+    try {
+      await this.eng.setInput(inp);
+      localStorage.setItem(INPUT_KEY, id);
+      if (!silent) toast(`Entrée : ${inp.label}`, 1500);
+      // les noms réels des micros n'apparaissent qu'après l'autorisation
+      if (!hasNativeInputs() && !this._relisted) { this._relisted = true; this.inputs = await listInputs(); }
+    } catch (err) { toast('Entrée impossible à ouvrir : ' + (err.message || err), 6000); }
+    this.renderInputs();
+  }
+
+  // ── rendu
+  drawTicks() {
+    const e = this.eng, g = this.$('ticks');
+    const n = e.hasLoop ? e.bars * e.beatsPerBar : 16, bpb = e.hasLoop ? e.beatsPerBar : 4;
+    let h = '';
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2, bar = i % bpb === 0;
+      const r1 = bar ? 76 : 80, r2 = 84;
+      h += `<line class="${bar ? 'bar' : ''}" x1="${100 + r1 * Math.cos(a)}" y1="${100 + r1 * Math.sin(a)}" x2="${100 + r2 * Math.cos(a)}" y2="${100 + r2 * Math.sin(a)}"/>`;
+    }
+    g.innerHTML = h;
+    // accords autour de l'anneau
+    const box = this.$('chords');
+    if (!e.hasLoop || !e.chords.length) { box.innerHTML = ''; return; }
+    box.innerHTML = e.chords.map((c, b) => {
+      const a = ((b + 0.5) / e.bars) * Math.PI * 2 - Math.PI / 2;
+      const label = c.filter(Boolean).join(' · ') || '–';
+      return `<span style="left:${50 + 35.5 * Math.cos(a)}%;top:${50 + 35.5 * Math.sin(a)}%" data-bar="${b}">${esc(label)}</span>`;
+    }).join('');
+    this._ticksFor = `${e.bars}/${e.beatsPerBar}/${e.chords.map((c) => c.join(',')).join('|')}`;
+  }
+
+  render() {
+    const e = this.eng, rec = e.recording;
+    this.el.classList.toggle('is-rec', !!rec && rec.kind !== 'calib');
+    this.el.classList.toggle('is-play', e.playing);
+    this.el.classList.toggle('has-loop', e.hasLoop);
+    this.$('sname').textContent = e.session.name;
+    const key = `${e.bars}/${e.beatsPerBar}/${e.chords.map((c) => c.join(',')).join('|')}`;
+    if (key !== this._ticksFor) this.drawTicks();
+    // bouton principal
+    let ic = 'rec', label = 'Enregistrer', sub = e.prefs.mode === 'fixed' ? `${e.prefs.fixedBars} mesures à ${e.prefs.fixedBpm} BPM` : 'appuie, joue, rappuie';
+    if (e.state === 'analyzing') { ic = 'sparkle'; label = 'Calage…'; sub = 'tempo, mesures, accords'; }
+    else if (e.state === 'countin') { ic = 'metro'; label = 'Décompte'; sub = 'appuie pour annuler'; }
+    else if (rec?.kind === 'first') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini'; }
+    else if (rec?.kind === 'fixed') { ic = 'rec'; label = 'Enregistre'; sub = 's’arrête au bout du tour'; }
+    else if (rec?.kind === 'layer') { ic = 'check'; label = 'Valider la couche'; sub = e.prefs.layerEnd === 'cycle' ? 's’arrête au bout du tour' : 'appuie à la fin'; }
+    else if (e.hasLoop) { ic = 'layers'; label = 'Superposer'; sub = e.playing ? 'ajoute une couche' : 'relance et enregistre'; }
+    this.$('mi').innerHTML = icon(ic);
+    this.$('ml').textContent = label;
+    this.$('ms').textContent = sub;
+    this.el.querySelector('.lp-main').dataset.st = rec ? (rec.kind === 'layer' ? 'dub' : 'rec') : e.state;
+    this.$('pi').innerHTML = icon(e.playing ? 'stop' : 'play');
+    this.$('pl').textContent = e.playing ? 'Arrêt' : 'Lecture';
+    this.el.querySelector('[data-a="play"]').disabled = !e.hasLoop;
+    this.el.querySelector('[data-a="undo"]').disabled = !e.undoStack.length && !rec;
+    this.el.querySelector('[data-a="redo"]').disabled = !e.redoStack.length;
+    this.el.querySelector('[data-a="clear"]').disabled = !e.tracks.length;
+    this.el.querySelector('[data-a="metro"]').classList.toggle('on', !!e.prefs.metro);
+    this.el.querySelector('[data-a="export"]').disabled = !e.hasLoop;
+    // état
+    const st = this.$('status');
+    st.innerHTML = e.hasLoop
+      ? `<span><b>${e.bars}</b> mesure${e.bars > 1 ? 's' : ''}</span><span><b>${Math.round(e.bpm)}</b> BPM</span><span><b>${e.beatsPerBar}</b>/4</span>${e.key ? `<span><b>${esc(keyFr(e.key))}</b></span>` : ''}<span>${fmtSec(e.L)} le tour</span>`
+      : `<span>${e.prefs.mode === 'fixed' ? 'Mode fixé : décompte, puis le tour se ferme tout seul' : 'Mode libre : MusiMix trouve le début, le tempo et la fin'}</span>`;
+    this.renderSetup();
+    this.renderTracks();
+    this.renderSmart();
+  }
+
+  renderSetup() {
+    const e = this.eng, box = this.$('setup');
+    if (!e.hasLoop) {
+      const p = e.prefs;
+      box.innerHTML = `
+        <div class="lp-row"><b>Première boucle</b><span class="seg"><button data-mode="free" class="${p.mode === 'free' ? 'on' : ''}">Libre</button><button data-mode="fixed" class="${p.mode === 'fixed' ? 'on' : ''}">Fixée</button></span></div>
+        ${p.mode === 'fixed' ? `
+        <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="fbpm-">−</button><output>${p.fixedBpm} BPM</output><button data-a="fbpm+">+</button></span></div>
+        <div class="lp-row"><span>Longueur</span><span class="stepper"><button data-a="fbars-">−</button><output>${p.fixedBars} mes.</output><button data-a="fbars+">+</button></span></div>
+        <div class="lp-row"><span>Décompte (1 mesure)</span><label class="switch"><input type="checkbox" data-p="countIn" ${p.countIn ? 'checked' : ''}><i></i></label></div>`
+        : '<p class="note">Appuie sur Enregistrer, joue ta suite d’accords (une ou deux fois), puis rappuie. Les silences du début et de la fin sont retirés, et la boucle se ferme pile sur la mesure.</p>'}
+        <div class="lp-row"><span>Mesure</span><span class="seg"><button data-bpb="4" class="${e.beatsPerBar === 4 ? 'on' : ''}">4 temps</button><button data-bpb="3" class="${e.beatsPerBar === 3 ? 'on' : ''}">3 temps</button></span></div>`;
+      return;
+    }
+    if (!e.first) { box.innerHTML = `<div class="lp-row"><b>Tour</b><span class="note">${e.bars} mesures · ${Math.round(e.bpm)} BPM</span></div><p class="note">Le réglage fin du tour n’est possible que juste après la première boucle.</p>`; return; }
+    box.innerHTML = `
+      <div class="lp-row"><b>Réglage du tour</b><span class="note">si la boucle ne tombe pas juste</span></div>
+      <div class="lp-row"><span>Mesures</span><span class="stepper"><button data-a="bars-">−</button><output>${e.bars}</output><button data-a="bars+">+</button></span></div>
+      <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="bpm-">−</button><output>${e.bpm.toFixed(1).replace('.', ',')}</output><button data-a="bpm+">+</button></span></div>
+      <div class="lp-row"><span>Début</span><span class="stepper"><button data-a="shift-" aria-label="10 ms plus tôt">‹</button><output>${Math.round((e.first.start - e.first.a.start) * 1000)} ms</output><button data-a="shift+" aria-label="10 ms plus tard">›</button></span></div>
+      <div class="lp-quick">
+        <button class="btn small ghost" data-a="half">Tempo ÷ 2</button><button class="btn small ghost" data-a="double">Tempo × 2</button>
+        ${e.suggest?.twice && e.bars % 2 === 0 ? '<button class="btn small" data-a="once">Un seul tour (suite jouée deux fois)</button>' : ''}
+      </div>`;
+  }
+
+  renderTracks() {
+    const e = this.eng, box = this.$('tracks');
+    const audio = e.tracks.filter((t) => t.kind === 'audio').length;
+    this.$('sum').textContent = e.tracks.length ? `${audio} couche${audio > 1 ? 's' : ''}${e.tracks.length > audio ? ` + ${e.tracks.length - audio} accompagnement${e.tracks.length - audio > 1 ? 's' : ''}` : ''}` : '';
+    if (!e.tracks.length) {
+      box.innerHTML = `<div class="lp-empty">${icon('layers')}<b>Pas encore de piste</b><span>Ta première boucle fixe le tempo et la longueur. Les couches suivantes se calent dessus, même si tu appuies un peu tôt ou un peu tard.</span></div>`;
+      this._trackSig = '';
+      return;
+    }
+    const sig = e.tracks.map((t) => `${t.id}:${t.name}:${t.mult}:${t.style}:${t.sound}:${t.kit}:${t.ver || ''}`).join('|');
+    if (sig === this._trackSig) { this.syncTrackControls(); return; }
+    this._trackSig = sig;
+    const sel = (k, list, v) => `<select data-k="${k}" class="sel-sm">${list.map(([id, l]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    let na = 0;
+    box.innerHTML = e.tracks.map((t) => `
+      <article class="lp-tk k-${t.kind}" data-t="${t.id}" style="--tc:${t.color}">
+        <div class="lp-tk-h">
+          <span class="lp-tk-ic">${t.kind === 'audio' ? `<b>${++na}</b>` : icon(t.kind === 'drums' ? 'drum' : t.kind === 'bass' ? 'bass' : 'pad')}</span>
+          <button class="lp-tk-name" data-a="rename"><b>${esc(t.name)}</b><small>${t.kind === 'audio' ? `${esc(t.input || 'entrée')}${t.mult > 1 ? ` · ${t.mult} tours` : ''}` : t.kind === 'drums' ? 'suit le tempo et la mesure' : 'suit les accords repérés'}</small></button>
+          <button class="lp-ms" data-a="mute" aria-label="Couper">M</button>
+          <button class="lp-ms s" data-a="solo" aria-label="Solo">S</button>
+          <button class="icon-btn" data-a="tmenu" aria-label="Plus">${icon('more')}</button>
+        </div>
+        ${t.kind === 'audio' ? `<div class="lp-wave"><canvas data-w="${t.id}"></canvas><i class="lp-ph"></i></div>` : `<div class="lp-tk-opts">${t.kind === 'drums' ? sel('style', DRUM_STYLES, t.style) + sel('kit', KITS, t.kit || 'drums') : t.kind === 'bass' ? sel('style', BASS_STYLES, t.style) : sel('sound', PAD_SOUNDS, t.sound)}</div>`}
+        <div class="lp-tk-c">
+          <label class="lp-sl"><span>Vol.</span><input type="range" min="0" max="1.2" step="0.01" value="${t.gain}" data-k="gain"><output>${Math.round(t.gain * 100)}</output></label>
+          <label class="lp-sl pan"><span>Pan</span><input type="range" min="-1" max="1" step="0.05" value="${t.pan}" data-k="pan"><output>${panLabel(t.pan)}</output></label>
+        </div>
+      </article>`).join('');
+    for (const t of e.tracks) if (t.kind === 'audio') this.drawWave(t);
+    this.syncTrackControls();
+  }
+
+  syncTrackControls() {
+    const anySolo = this.eng.tracks.some((t) => t.solo);
+    for (const t of this.eng.tracks) {
+      const c = this.el.querySelector(`[data-t="${t.id}"]`); if (!c) continue;
+      c.querySelector('[data-a="mute"]').classList.toggle('on', !!t.mute);
+      c.querySelector('[data-a="solo"]').classList.toggle('on', !!t.solo);
+      c.classList.toggle('silent', !!t.mute || (anySolo && !t.solo));
+    }
+  }
+
+  drawWave(t) {
+    const cv = this.el.querySelector(`canvas[data-w="${t.id}"]`);
+    if (!cv) return;
+    const w = cv.clientWidth || 300, h = cv.clientHeight || 40, dpr = devicePixelRatio || 1;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const g = cv.getContext('2d'); g.scale(dpr, dpr);
+    g.fillStyle = t.color;
+    const n = t.peaks.length, bw = w / n;
+    for (let i = 0; i < n; i++) { const v = Math.max(0.03, t.peaks[i]) * (h / 2 - 2); g.globalAlpha = 0.85; g.fillRect(i * bw + 0.5, h / 2 - v, Math.max(1, bw - 1), v * 2); }
+    // séparations des tours
+    if (t.mult > 1) { g.globalAlpha = 0.35; g.fillStyle = getComputedStyle(this.el).getPropertyValue('--ink-3') || '#888'; for (let k = 1; k < t.mult; k++) g.fillRect((k / t.mult) * w, 0, 1, h); }
+  }
+
+  renderSmart() {
+    const e = this.eng, box = this.$('smart');
+    const has = (k) => e.tracks.some((t) => t.kind === k);
+    const chordsTxt = e.chords.length ? e.chords.map((c) => c.filter(Boolean).join(' ') || '–').join('  |  ') : '';
+    box.innerHTML = `
+      <div class="lp-smart-h">${icon('sparkle')}<div><b>Accompagnement intelligent</b><small>${e.hasLoop ? (chordsTxt ? 'd’après les accords de ta boucle' : 'je n’ai pas reconnu d’accords nets : batterie seulement') : 'disponible après ta première boucle'}</small></div></div>
+      ${e.hasLoop && chordsTxt ? `<div class="lp-chordline"><span>${esc(chordsTxt)}</span>${e.key ? `<em>${esc(keyFr(e.key))}</em>` : ''}</div>` : ''}
+      <div class="lp-smart-b">
+        <button class="lp-add" data-add="drums" ${!e.hasLoop || has('drums') ? 'disabled' : ''}>${icon('drum')}<span><b>Batterie</b><small>${e.suggest?.drums ? esc((DRUM_STYLES.find((d) => d[0] === e.suggest.drums) || [])[1] || '') : 'style au choix'}</small></span>${has('drums') ? icon('check') : icon('plus')}</button>
+        <button class="lp-add" data-add="bass" ${!e.hasLoop || !chordsTxt || has('bass') ? 'disabled' : ''}>${icon('bass')}<span><b>Basse</b><small>suit les accords</small></span>${has('bass') ? icon('check') : icon('plus')}</button>
+        <button class="lp-add" data-add="pad" ${!e.hasLoop || !chordsTxt || has('pad') ? 'disabled' : ''}>${icon('pad')}<span><b>Nappe</b><small>cordes, chœur, orgue…</small></span>${has('pad') ? icon('check') : icon('plus')}</button>
+      </div>`;
+  }
+
+  // ── animation : anneau, temps, tête de lecture, vumètre
+  loop() {
+    const e = this.eng;
+    const prog = this.$('prog'), head = this.$('head'), meter = this.$('meter');
+    let lastBeat = -1;
+    const f = () => {
+      this._raf = requestAnimationFrame(f);
+      meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(e.level) * 1.2)})`;
+      meter.classList.toggle('hot', e.level > 0.9);
+      if (!e.ctx) return;
+      let frac = 0, beat = -1;
+      if (e.recording?.kind === 'first') {
+        // première boucle : l'anneau se remplit doucement (durée inconnue)
+        const d = e.heardNow() - e.recording.from;
+        frac = (d % 8) / 8;
+        this.$('ms').textContent = `${fmtSec(d)} · rappuie quand tu as fini`;
+      } else if (e.hasLoop && e.playing) {
+        const p = e.position();
+        frac = p.frac; beat = p.bar * e.beatsPerBar + p.beat;
+        for (const t of e.tracks) {
+          if (t.kind !== 'audio') continue;
+          const ph = this.el.querySelector(`[data-t="${t.id}"] .lp-ph`);
+          if (ph) ph.style.left = `${(mod1((e.heardNow() - e.origin) / (t.mult * e.L))) * 100}%`;
+        }
+      }
+      prog.style.strokeDashoffset = String(1000 - frac * 1000);
+      const a = frac * Math.PI * 2 - Math.PI / 2;
+      head.setAttribute('cx', 100 + 88 * Math.cos(a)); head.setAttribute('cy', 100 + 88 * Math.sin(a));
+      if (beat !== lastBeat) {
+        lastBeat = beat;
+        if (beat >= 0) {
+          const ring = this.$('ring'); ring.classList.remove('pulse', 'pulse-bar'); void ring.offsetWidth; ring.classList.add(beat % e.beatsPerBar === 0 ? 'pulse-bar' : 'pulse');
+          const bar = Math.floor(beat / e.beatsPerBar);
+          this.$('chords').querySelectorAll('span').forEach((s) => s.classList.toggle('on', +s.dataset.bar === bar));
+          this.$('beats').innerHTML = Array.from({ length: e.beatsPerBar }, (_, i) => `<i class="${i === beat % e.beatsPerBar ? 'on' : ''}"></i>`).join('');
+        } else this.$('beats').innerHTML = '';
+      }
+    };
+    f();
+  }
+
+  // ── actions
+  async act(a, t) {
+    const e = this.eng;
+    await e.init(); e.resume();
+    switch (a) {
+      case 'main':
+        if (!e.inputHandle && !e.recording && e.state !== 'analyzing') {
+          const first = this.inputs?.find((i) => i.id === localStorage.getItem(INPUT_KEY)) || this.inputs?.[0];
+          if (first) await this.chooseInput(first.id, true);
+          if (!e.inputHandle) { toast('Choisis l’entrée sur laquelle tu joues'); return; }
+        }
+        await e.main(); break;
+      case 'play': e.toggle(); break;
+      case 'undo': e.undo(); break;
+      case 'redo': e.redo(); break;
+      case 'metro': e.prefs.metro = !e.prefs.metro; this.savePrefs(); this.render(); break;
+      case 'clear':
+        if (await confirmBox('Tout effacer ?', 'Toutes les couches de cette session seront retirées. Tu peux encore annuler juste après.', { ok: 'Tout effacer', danger: true })) e.clearAll();
+        break;
+      case 'mute1': case 'mute2': case 'mute3': {
+        const tr = e.tracks.filter((x) => x.kind === 'audio')[+a.slice(4) - 1];
+        if (tr) { e.setProp(tr, 'mute', !tr.mute); this.syncTrackControls(); }
+        break;
+      }
+      case 'bars-': case 'bars+': await e.adjustFirst({ bars: e.bars + (a === 'bars+' ? 1 : -1) }); break;
+      case 'bpm-': case 'bpm+': await e.adjustFirst({ bpm: e.bpm + (a === 'bpm+' ? 0.5 : -0.5) }); break;
+      case 'shift-': case 'shift+': await e.adjustFirst({ shift: a === 'shift+' ? 0.01 : -0.01 }); break;
+      case 'half': await e.adjustFirst({ bpm: e.bpm / 2, bars: Math.max(1, Math.round(e.bars / 2)) }); break;
+      case 'double': await e.adjustFirst({ bpm: e.bpm * 2, bars: e.bars * 2 }); break;
+      case 'once': await e.adjustFirst({ bars: e.bars / 2 }); e.suggest.twice = false; this.render(); break;
+      case 'fbpm-': case 'fbpm+': e.prefs.fixedBpm = Math.max(40, Math.min(220, e.prefs.fixedBpm + (a === 'fbpm+' ? 1 : -1))); this.savePrefs(); this.render(); break;
+      case 'fbars-': case 'fbars+': e.prefs.fixedBars = Math.max(1, Math.min(32, e.prefs.fixedBars + (a === 'fbars+' ? 1 : -1))); this.savePrefs(); this.render(); break;
+      case 'settings': this.settingsDialog(); break;
+      case 'sessions': this.sessionsDialog(); break;
+      case 'export': this.exportDialog(); break;
+      case 'calib': this.calibDialog(); break;
+      case 'mute': e.setProp(t, 'mute', !t.mute, true); this.syncTrackControls(); break;
+      case 'solo': e.setProp(t, 'solo', !t.solo, true); this.syncTrackControls(); break;
+      case 'rename': {
+        const v = prompt('Nom de la piste', t.name);
+        if (v && v.trim()) { t.name = v.trim().slice(0, 40); this._trackSig = ''; e.changed(); }
+        break;
+      }
+      default: break;
+    }
+  }
+
+  onClick(ev) {
+    const e = this.eng;
+    const inB = ev.target.closest('[data-in]'); if (inB) { this.chooseInput(inB.dataset.in); return; }
+    const md = ev.target.closest('[data-mode]'); if (md) { e.prefs.mode = md.dataset.mode; this.savePrefs(); this.render(); return; }
+    const bp = ev.target.closest('[data-bpb]'); if (bp) { e.beatsPerBar = +bp.dataset.bpb; this.render(); return; }
+    const add = ev.target.closest('[data-add]'); if (add) { e.addSmart(add.dataset.add).then(() => this.render()); return; }
+    const b = ev.target.closest('[data-a]'); if (!b) return;
+    const tEl = b.closest('[data-t]');
+    const t = tEl ? e.tracks.find((x) => x.id === tEl.dataset.t) : null;
+    if (b.dataset.a === 'tmenu' && t) {
+      openMenu(b, [
+        { icon: 'edit', label: 'Renommer', action: () => this.act('rename', t) },
+        ...(t.kind === 'audio' ? [{ icon: 'download', label: 'Exporter cette couche (WAV)', action: async () => { const { encodeWav } = await import('../wav.js'); download(encodeWav([t.data], e.ctx.sampleRate, 24), `${t.name}.wav`); } }] : []),
+        '-',
+        { icon: 'trash', label: 'Supprimer', danger: true, action: () => e.removeTrack(t) },
+      ]);
+      return;
+    }
+    this.act(b.dataset.a, t);
+  }
+
+  onInput(ev) {
+    const k = ev.target.dataset.k; if (!k || (k !== 'gain' && k !== 'pan')) return;
+    const t = this.eng.tracks.find((x) => x.id === ev.target.closest('[data-t]')?.dataset.t); if (!t) return;
+    const v = +ev.target.value;
+    this.eng.setProp(t, k, v);
+    ev.target.nextElementSibling.textContent = k === 'gain' ? Math.round(v * 100) : panLabel(v);
+  }
+
+  onChange(ev) {
+    const e = this.eng;
+    const p = ev.target.dataset.p;
+    if (p) { e.prefs[p] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value; this.savePrefs(); this.render(); return; }
+    const k = ev.target.dataset.k;
+    if (k && (k === 'style' || k === 'sound' || k === 'kit')) {
+      const t = e.tracks.find((x) => x.id === ev.target.closest('[data-t]')?.dataset.t);
+      if (t) e.setProp(t, k, ev.target.value, true);
+    }
+  }
+
+  savePrefs() { store(PREFS_KEY, this.eng.prefs); }
+
+  // ── commandes : clavier, pédale MIDI, vraie pédale de loop
+  match(bind) {
+    for (const [a] of ACTIONS) for (const b of this.ctl[a] || []) if (bind(b)) return a;
+    return null;
+  }
+
+  onKey(ev) {
+    if (document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
+      if (this._learn && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) { ev.preventDefault(); this._learn({ type: 'key', code: ev.code, ctrl: ev.ctrlKey || ev.metaKey }); }
+      return;
+    }
+    const a = this.match((b) => b.type === 'key' && b.code === ev.code && !!b.ctrl === (ev.ctrlKey || ev.metaKey));
+    if (a) { ev.preventDefault(); if (!ev.repeat) this.act(a); }
+  }
+
+  async bindMidi() {
+    try { await midi.enable({ retries: 1 }); } catch { return; }
+    this._prevRaw = midi.raw;
+    midi.raw = 'only';
+    this._midi = (ev) => {
+      const { st, d1, d2 } = ev.detail;
+      const cmd = st & 0xf0, ch = st & 0x0f;
+      // vraie pédale de loop / séquenceur : départ et arrêt
+      if (st === 0xfa || st === 0xfb) { if (this.eng.prefs.followStart !== false && this.eng.hasLoop && !this.eng.playing) this.eng.play(); return; }
+      if (st === 0xfc) { if (this.eng.prefs.followStart !== false && this.eng.playing) this.eng.stop(); return; }
+      if (st >= 0xf8) return;
+      let b = null;
+      if (cmd === 0xb0 && d2 >= 64) b = { type: 'cc', num: d1, ch };
+      else if (cmd === 0x90 && d2 > 0) b = { type: 'note', num: d1, ch };
+      else if (cmd === 0xc0) b = { type: 'pc', num: d1, ch };
+      if (!b) return;
+      if (this._learn) { this._learn(b); return; }
+      // pédale à « appui maintenu » : on ne réagit qu'à l'enfoncement (CC ≥ 64), une fois
+      const a = this.match((x) => x.type === b.type && x.num === b.num && (x.ch == null || x.ch === b.ch));
+      if (a) this.act(a);
+    };
+    midi.addEventListener('raw', this._midi);
+    this.setupClock();
+  }
+
+  unbindMidi() { if (this._midi) midi.removeEventListener('raw', this._midi); midi.raw = this._prevRaw || false; }
+
+  /** Horloge MIDI envoyée à une pédale de loop externe (Boss RC…), calée sur ce que tu entends. */
+  setupClock() {
+    const e = this.eng;
+    this.clock?.stop();
+    const id = e.prefs.clockOut;
+    const out = id && midi.access ? [...midi.access.outputs.values()].find((o) => o.id === id) : null;
+    if (!out) { e.midiClock = null; return; }
+    const perfOf = (t) => { const ts = e.ctx.getOutputTimestamp?.(); return ts && ts.performanceTime > 0 ? ts.performanceTime + (t - ts.contextTime) * 1000 : performance.now() + (t - e.ctx.currentTime) * 1000; };
+    let timer = null, next = 0, origin = 0;
+    const clock = {
+      start(o) {
+        clearInterval(timer); origin = o; next = 0;
+        try { out.send([0xfa], perfOf(o)); } catch { /* */ }
+        timer = setInterval(() => {
+          const tick = (60 / e.bpm) / 24, horizon = e.ctx.currentTime + 0.1;
+          while (origin + next * tick < horizon) { const t = origin + next * tick; if (t > e.ctx.currentTime - 0.01) { try { out.send([0xf8], perfOf(t)); } catch { /* */ } } next++; }
+        }, 20);
+      },
+      stop() { clearInterval(timer); timer = null; try { out.send([0xfc]); } catch { /* */ } },
+    };
+    e.midiClock = clock;
+    this.clock = clock;
+    if (e.playing) clock.start(e.origin);
+  }
+
+  // ── fenêtres
+  settingsDialog() {
+    const e = this.eng, p = e.prefs;
+    const outs = midi.access ? [...midi.access.outputs.values()] : [];
+    const ins = midi.access ? [...midi.access.inputs.values()].map((i) => i.name).filter(Boolean) : [];
+    const d = dialog(`<div class="dlg lp-set">
+      <h2>Réglages du looper</h2>
+      <h4 class="opt-h">Couches</h4>
+      <div class="opt-row"><span>Départ d’une couche</span><select data-p="layerStart" class="sel-sm"><option value="now" ${p.layerStart === 'now' ? 'selected' : ''}>Tout de suite</option><option value="bar" ${p.layerStart === 'bar' ? 'selected' : ''}>À la mesure suivante</option><option value="cycle" ${p.layerStart === 'cycle' ? 'selected' : ''}>Au début du tour</option></select></div>
+      <div class="opt-row"><span>Fin d’une couche</span><select data-p="layerEnd" class="sel-sm"><option value="press" ${p.layerEnd === 'press' ? 'selected' : ''}>À mon appui</option><option value="cycle" ${p.layerEnd === 'cycle' ? 'selected' : ''}>Après un tour</option></select></div>
+      <div class="opt-row"><span>Métronome pendant l’enregistrement<br><small class="note">tant qu’il n’y a pas de batterie</small></span><label class="switch"><input type="checkbox" data-p="metroRec" ${p.metroRec ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Relances de batterie<br><small class="note">à la dernière mesure du tour</small></span><label class="switch"><input type="checkbox" data-p="fills" ${p.fills ? 'checked' : ''}><i></i></label></div>
+      <h4 class="opt-h">Pédale, contrôleur MIDI, clavier</h4>
+      <p class="note">${ins.length ? `Appareils MIDI vus : ${esc(ins.join(', '))}.` : 'Branche une pédale MIDI (USB ou Bluetooth, ex. M-VAVE Chocolate), un contrôleur ou un tourne-page Bluetooth.'} Touche « Apprendre », puis appuie sur la pédale ou la touche.</p>
+      <div class="lp-ctl">${ACTIONS.map(([a, l]) => `<div class="lp-ctl-r" data-ctl="${a}"><span>${esc(l)}</span><span class="lp-ctl-b">${(this.ctl[a] || []).map((b, i) => `<button class="lp-bind" data-unbind="${i}" title="Retirer">${esc(bindLabel(b))} ×</button>`).join('') || '<em class="note">—</em>'}</span><button class="btn small ghost" data-learn>Apprendre</button></div>`).join('')}</div>
+      <div class="opt-row"><span>Suivre Start / Stop d’une pédale de loop<br><small class="note">Boss RC, séquenceur… (messages MIDI Start / Stop)</small></span><label class="switch"><input type="checkbox" data-p="followStart" ${p.followStart !== false ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Envoyer l’horloge MIDI à<br><small class="note">ta pédale de loop suit le tempo de MusiMix</small></span><select data-p="clockOut" class="sel-sm"><option value="">Non</option>${outs.map((o) => `<option value="${esc(o.id)}" ${p.clockOut === o.id ? 'selected' : ''}>${esc(o.name || 'Sortie MIDI')}</option>`).join('')}</select></div>
+      <div class="actions"><button class="btn ghost" data-reset>Commandes par défaut</button><button class="btn primary" data-close>Fermer</button></div>
+    </div>`, { cls: 'lp-dlg' });
+    const redraw = () => { d.close(); this.settingsDialog(); };
+    d.el.addEventListener('change', (ev) => {
+      const k = ev.target.dataset.p; if (!k) return;
+      p[k] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value;
+      this.savePrefs();
+      if (k === 'clockOut') this.setupClock();
+    });
+    d.el.addEventListener('click', (ev) => {
+      const row = ev.target.closest('[data-ctl]');
+      if (ev.target.closest('[data-reset]')) { this.ctl = { ...DEFAULT_CTL }; store(CTL_KEY, this.ctl); redraw(); return; }
+      if (!row) return;
+      const a = row.dataset.ctl;
+      const ub = ev.target.closest('[data-unbind]');
+      if (ub) { this.ctl[a] = (this.ctl[a] || []).filter((_, i) => i !== +ub.dataset.unbind); store(CTL_KEY, this.ctl); redraw(); return; }
+      if (ev.target.closest('[data-learn]')) {
+        const btn = ev.target.closest('[data-learn]');
+        btn.textContent = 'Appuie…'; btn.classList.add('on');
+        this._learn = (b) => {
+          this._learn = null;
+          // une commande ne sert qu'à une action
+          for (const k of Object.keys(this.ctl)) this.ctl[k] = (this.ctl[k] || []).filter((x) => !(x.type === b.type && (b.type === 'key' ? x.code === b.code && !!x.ctrl === !!b.ctrl : x.num === b.num)));
+          (this.ctl[a] ||= []).push(b);
+          store(CTL_KEY, this.ctl);
+          toast(`${bindLabel(b)} → ${ACTIONS.find((x) => x[0] === a)[1]}`, 2200);
+          redraw();
+        };
+      }
+    });
+    d.done.then(() => { this._learn = null; });
+  }
+
+  async calibDialog() {
+    const e = this.eng;
+    const d = dialog(`<div class="dlg lp-cal">
+      <h2>Latence</h2>
+      <p class="note">Si tes couches tombent un peu en retard, compense ici. Le plus simple : « Mesurer », puis joue une note bien nette sur chacun des 8 clics (après les 2 clics d’annonce).</p>
+      <div class="opt-row"><span>Compensation</span><span class="stepper"><button data-l="-5">−</button><output data-r="lv">${e.prefs.latencyMs} ms</output><button data-l="5">+</button></span></div>
+      <p class="note">+ : tes couches sont avancées (tu étais en retard) · − : retardées.</p>
+      <div class="actions"><button class="btn" data-measure>${icon('metro')} Mesurer</button><button class="btn primary" data-close>OK</button></div>
+    </div>`, { cls: 'lp-dlg' });
+    const out = d.el.querySelector('[data-r="lv"]');
+    const set = (v) => { e.prefs.latencyMs = Math.max(-300, Math.min(300, Math.round(v))); out.textContent = `${e.prefs.latencyMs} ms`; this.savePrefs(); this.renderInputs(); };
+    d.el.addEventListener('click', async (ev) => {
+      const l = ev.target.closest('[data-l]'); if (l) { set(e.prefs.latencyMs + +l.dataset.l); return; }
+      const m = ev.target.closest('[data-measure]');
+      if (m) {
+        if (!e.inputHandle) { toast('Choisis d’abord une entrée'); return; }
+        if (e.playing) e.stop();
+        m.disabled = true; m.textContent = 'Joue sur les clics…';
+        const r = await measureLatency(e).catch(() => null);
+        m.disabled = false; m.innerHTML = `${icon('metro')} Mesurer`;
+        if (r == null) { toast('Pas assez de notes entendues : recommence, avec des notes bien nettes', 5000); return; }
+        set(r);
+        toast(`Latence mesurée : ${r} ms`, 3000);
+      }
+    });
+  }
+
+  async sessionsDialog() {
+    const e = this.eng;
+    const list = (await db.get('looper-sessions', [])) || [];
+    const d = dialog(`<div class="dlg lp-sessions">
+      <h2>Sessions</h2>
+      <p class="note">Chaque session est gardée sur cet appareil, avec toutes ses pistes.</p>
+      <div class="lp-sl-list">${list.map((s) => `<div class="lp-srow ${s.id === e.session.id ? 'cur' : ''}" data-s="${s.id}">
+        <button class="lp-sopen" data-open><b>${esc(s.name)}</b><small>${new Date(s.updatedAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${s.tracks.length} piste${s.tracks.length > 1 ? 's' : ''} · ${s.bars} mes. à ${Math.round(s.bpm)} BPM</small></button>
+        <button class="icon-btn" data-ren aria-label="Renommer">${icon('edit')}</button><button class="icon-btn" data-del aria-label="Supprimer">${icon('trash')}</button></div>`).join('') || '<p class="note">Pas encore de session enregistrée.</p>'}</div>
+      <div class="actions"><button class="btn" data-new>${icon('plus')} Nouvelle session</button><button class="btn primary" data-close>Fermer</button></div>
+    </div>`, { cls: 'lp-dlg' });
+    d.el.addEventListener('click', async (ev) => {
+      if (ev.target.closest('[data-new]')) { await e.save().catch(() => {}); e.newSession(); d.close(); toast('Nouvelle session'); return; }
+      const row = ev.target.closest('[data-s]'); if (!row) return;
+      const id = row.dataset.s, s = list.find((x) => x.id === id);
+      if (ev.target.closest('[data-open]')) { if (id !== e.session.id) { await e.save().catch(() => {}); await e.load(id); this.drawTicks(); this.render(); } d.close(); return; }
+      if (ev.target.closest('[data-ren]')) {
+        const v = prompt('Nom de la session', s.name);
+        if (v && v.trim()) { s.name = v.trim().slice(0, 60); await db.set('looper-sessions', list); if (id === e.session.id) { e.session.name = s.name; this.render(); } row.querySelector('b').textContent = s.name; }
+        return;
+      }
+      if (ev.target.closest('[data-del]')) {
+        if (!(await confirmBox('Supprimer cette session ?', s.name, { ok: 'Supprimer', danger: true }))) return;
+        for (const t of s.tracks) if (t.blobId) db.deleteBlob(t.blobId).catch(() => {});
+        list.splice(list.indexOf(s), 1);
+        await db.set('looper-sessions', list);
+        if (id === e.session.id) e.newSession();
+        row.remove();
+      }
+    });
+  }
+
+  async exportDialog() {
+    const e = this.eng;
+    if (!e.hasLoop) return;
+    const d = dialog(`<div class="dlg">
+      <h2>Exporter</h2>
+      <p class="note">Un fichier WAV 24 bits par couche (calées sur le tour, prêtes pour Cubase ou Audition), et le mix complet, accompagnement compris.</p>
+      <div class="opt-row"><span>Longueur du mix</span><span class="seg" data-r="cy">${[1, 2, 4, 8].map((n) => `<button data-c="${n}" class="${n === 4 ? 'on' : ''}">${n} tour${n > 1 ? 's' : ''}</button>`).join('')}</span></div>
+      <div class="actions"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-go>${icon('download')} Exporter (ZIP)</button></div>
+    </div>`);
+    let cycles = 4;
+    d.el.addEventListener('click', async (ev) => {
+      const c = ev.target.closest('[data-c]'); if (c) { cycles = +c.dataset.c; d.el.querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b === c)); return; }
+      if (ev.target.closest('[data-go]')) {
+        const b = ev.target.closest('[data-go]'); b.disabled = true; b.textContent = 'Préparation…';
+        try {
+          const files = await e.exportFiles(cycles);
+          const { writeZip } = await import('../zip.js');
+          const zip = await writeZip(files.map((f) => ({ name: f.name, data: f.blob })));
+          download(zip, `${e.session.name.replace(/[\\/:*?"<>|]+/g, '-')}.zip`);
+          d.close();
+        } catch (err) { console.error(err); toast('Export impossible : ' + err.message, 5000); b.disabled = false; b.textContent = 'Réessayer'; }
+      }
+    });
+  }
+}
+
+const mod1 = (x) => x - Math.floor(x);
+const panLabel = (v) => (Math.abs(v) < 0.03 ? 'C' : v < 0 ? `G${Math.round(-v * 100)}` : `D${Math.round(v * 100)}`);

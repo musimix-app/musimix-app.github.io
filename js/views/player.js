@@ -3029,6 +3029,7 @@ export class PlayerView {
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
+          { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
           this.app.isAdmin && { icon: 'mix', label: this.r20On ? '✓ Zoom R20 : potards et lecture (activé)' : 'Zoom R20 : piloter avec ses potards', action: () => {
             this.r20On = !this.r20On; this.app.setPref('r20', this.r20On);

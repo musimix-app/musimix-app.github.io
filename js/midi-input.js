@@ -104,6 +104,8 @@ export class Midi extends EventTarget {
   }
   /** ts = heure d'arrivée du message (performance.now), pour juger le rythme sans le retard de traitement */
   _msg([st, d1, d2], ts) {
+    // tous les messages, tels quels (pédales et contrôleurs : looper, commandes apprises)
+    if (this.raw) { this.dispatchEvent(new CustomEvent('raw', { detail: { st, d1, d2, ts } })); if (this.raw === 'only') return; }
     const cmd = st & 0xf0;
     if (cmd === 0x90 && d2 > 0) {
       if (this.learning) { this.learning = false; this.advanceNote = d1; this.dispatchEvent(new CustomEvent('learned', { detail: d1 })); return; }

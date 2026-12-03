@@ -1,0 +1,237 @@
+// MusiMix Looper — analyse de la première boucle : où tu commences, ton tempo, la longueur juste
+// (en mesures entières), les accords de chaque mesure, la tonalité, et si tu as joué la suite deux fois.
+
+import { onsetEnvelope, tempo as estimateTempo, chromaFrames, ANALYSIS_SR } from '../analyze.js';
+import { guessKeyFromChords } from '../theory.js';
+
+/** Rééchantillonne un signal mono (rapide, avec filtre anti-repliement de l'OfflineAudioContext). */
+export async function resample(x, from, to) {
+  if (from === to) return x;
+  const n = Math.max(1, Math.round((x.length * to) / from));
+  const oc = new OfflineAudioContext(1, n, to);
+  const b = oc.createBuffer(1, x.length, from);
+  b.copyToChannel(x, 0);
+  const s = oc.createBufferSource();
+  s.buffer = b; s.connect(oc.destination); s.start();
+  return (await oc.startRendering()).getChannelData(0);
+}
+
+/** Tempo par « peigne » ancré sur la première attaque (le jeu commence sur un temps). */
+function combTempo(env, fps) {
+  const at = (x) => { const i = Math.floor(x), f = x - i; return i + 1 < env.length ? env[i] * (1 - f) + env[i + 1] * f : 0; };
+  let mx = 0; for (const v of env) mx = Math.max(mx, v);
+  let last = 0; for (let i = env.length - 1; i >= 0; i--) if (env[i] > mx * 0.3) { last = i; break; }
+  if (last < fps * 1.2) return null;
+  const raw = (bpm) => {
+    const p = (60 / bpm) * fps;
+    let bestPh = 0;
+    for (let ph = -2; ph <= 2; ph += 0.5) {
+      let s = 0, n = 0;
+      for (let x = ph; x <= last + 1; x += p) { if (x >= 0) { s += Math.max(at(x - 0.5), at(x), at(x + 0.5)); n++; } }
+      // demi-temps : un peu de crédit (croches), sans en faire des temps
+      let h = 0; for (let x = ph + p / 2; x <= last; x += p) if (x >= 0) h += at(x);
+      const v = n ? (s + 0.15 * h) / n : 0;
+      if (v > bestPh) bestPh = v;
+    }
+    return bestPh;
+  };
+  let best = null;
+  for (let bpm = 50; bpm <= 200; bpm += 0.1) {
+    const prior = Math.exp(-0.5 * (Math.log2(bpm / 100) / 0.75) ** 2);
+    const sc = raw(bpm) * (0.6 + 0.4 * prior);
+    if (!best || sc > best.sc) best = { sc, bpm };
+  }
+  if (!best) return null;
+  // erreur d'octave : un tempo lent dont le double colle presque aussi bien est en général le double
+  if (best.bpm < 72 && raw(best.bpm * 2) > 0.8 * raw(best.bpm)) best.bpm *= 2;
+  else if (best.bpm > 160 && raw(best.bpm / 2) > 0.9 * raw(best.bpm)) best.bpm /= 2;
+  return best.bpm;
+}
+
+/** Note la plus grave nettement présente entre deux temps (Goertzel de Mi0 à Do4) → classe de hauteur. */
+function lowestNote(x, a, b) {
+  const sr = ANALYSIS_SR, i0 = Math.max(0, Math.floor(a * sr)), i1 = Math.min(x.length, Math.floor(b * sr));
+  const blk = Math.round(0.4 * sr);
+  if (i1 - i0 < blk / 2) return null;
+  const E = new Float64Array(61);
+  for (let m = 28; m <= 60; m++) {
+    const f = 440 * 2 ** ((m - 69) / 12), w = (2 * Math.PI * f) / sr, cw = 2 * Math.cos(w);
+    for (let o = i0; o + blk / 2 <= i1; o += blk) {
+      let s1 = 0, s2 = 0; const end = Math.min(i1, o + blk), n = end - o;
+      for (let i = o; i < end; i++) { const h = 0.5 - 0.5 * Math.cos((2 * Math.PI * (i - o)) / n); const s0 = x[i] * h + cw * s1 - s2; s2 = s1; s1 = s0; }
+      E[m] += s1 * s1 + s2 * s2 - cw * s1 * s2;
+    }
+  }
+  let mx = 0; for (let m = 28; m <= 60; m++) mx = Math.max(mx, E[m]);
+  if (!mx) return null;
+  for (let m = 28; m <= 60; m++) if (E[m] > mx * 0.3 && E[m] >= (E[m - 1] || 0) && E[m] >= (E[m + 1] || 0)) return m % 12;
+  return null;
+}
+
+/** Énergie par trames de 10 ms. */
+function rmsFrames(x, sr, hopS = 0.01) {
+  const hop = Math.max(1, Math.round(sr * hopS));
+  const out = new Float32Array(Math.ceil(x.length / hop));
+  for (let f = 0; f < out.length; f++) {
+    let s = 0; const a = f * hop, b = Math.min(x.length, a + hop);
+    for (let i = a; i < b; i++) s += x[i] * x[i];
+    out[f] = Math.sqrt(s / Math.max(1, b - a));
+  }
+  return { rms: out, hop: hopS };
+}
+
+const pct = (arr, p) => { const a = Float32Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(p * a.length))] || 0; };
+
+/** Début et fin du jeu dans l'enregistrement (secondes). */
+export function activity(x, sr) {
+  const { rms, hop } = rmsFrames(x, sr);
+  const noise = Math.max(1e-5, pct(rms, 0.1));
+  const loud = pct(rms, 0.95);
+  const thr = Math.max(noise * 4, loud * 0.08, 0.0025);
+  let a = rms.findIndex((v) => v > thr);
+  if (a < 0) return null;
+  // remonte jusqu'au tout début de l'attaque (au plus 40 ms)
+  let s = a;
+  while (s > 0 && a - s < 4 && rms[s - 1] > noise * 1.6) s--;
+  let e = rms.length - 1;
+  while (e > a && rms[e] < thr) e--;
+  return { start: s * hop, end: (e + 1) * hop, noise, thr, rms, hop };
+}
+
+/** Accords par mesure à partir du chroma. */
+async function barChords(x22, beats, beatsPerBar, nBars) {
+  const { frames, fps, t0 } = await chromaFrames(x22, 55, 1800);
+  const at = (t) => Math.max(0, Math.min(frames.length - 1, Math.round((t - t0) * fps)));
+  const sum = (a, b) => {
+    const c = new Float32Array(12);
+    for (let f = at(a); f <= Math.max(at(a), at(b) - 1); f++) for (let k = 0; k < 12; k++) c[k] += frames[f][k];
+    c.bass = lowestNote(x22, a, b);
+    return c;
+  };
+  const rec = (c) => recognize(c, c.bass);
+  const bars = [];
+  for (let b = 0; b < nBars; b++) {
+    const s = beats[b * beatsPerBar], e = beats[(b + 1) * beatsPerBar];
+    const whole = sum(s, e);
+    const best = rec(whole);
+    // deux accords dans la mesure ? (moitiés nettement différentes)
+    const mid = beats[b * beatsPerBar + Math.floor(beatsPerBar / 2)];
+    const h1 = rec(sum(s, mid)), h2 = rec(sum(mid, e));
+    if (beatsPerBar >= 4 && h1 && h2 && h1.name !== h2.name && h1.score > 0.78 && h2.score > 0.78 && Math.min(h1.score, h2.score) > (best?.score || 0) + 0.04) {
+      bars.push({ chords: [h1.name, h2.name], chroma: whole });
+    } else bars.push({ chords: [best && best.score > 0.55 ? best.name : null], chroma: whole });
+  }
+  return bars;
+}
+
+const KEYN = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+function keyOf(names) {
+  const k = names.length ? guessKeyFromChords(names.map((name) => ({ name }))) : null;
+  return k ? KEYN[k.pc] + (k.minor ? 'm' : '') : null;
+}
+
+// accords : on préfère l'accord parfait, une 7e n'est retenue que si elle s'entend nettement
+// (les harmoniques d'un accord parfait ressemblent souvent à une 7e majeure)
+const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const QUAL = [['', [0, 4, 7], 0], ['m', [0, 3, 7], 0], ['7', [0, 4, 7, 10], 0.08], ['m7', [0, 3, 7, 10], 0.08], ['maj7', [0, 4, 7, 11], 0.1], ['sus4', [0, 5, 7], 0.04], ['sus2', [0, 2, 7], 0.05], ['dim', [0, 3, 6], 0.06]];
+function recognize(c, bass = null) {
+  let best = null;
+  for (let r = 0; r < 12; r++) for (const [suf, iv, pen] of QUAL) {
+    const t = new Array(12).fill(0);
+    iv.forEach((i, k) => { t[(r + i) % 12] = k === 0 ? 1.15 : i === 7 ? 0.8 : 1; });
+    // la note la plus grave départage (Fa contre La mineur…)
+    const sc = cos(c, t) - pen + (bass == null ? 0 : bass === r ? 0.07 : iv.some((i) => (r + i) % 12 === bass) ? 0 : -0.05);
+    if (!best || sc > best.score) best = { name: NAMES[r] + suf, score: sc };
+  }
+  return best;
+}
+
+const cos = (a, b) => { let d = 0, n1 = 0, n2 = 0; for (let i = 0; i < 12; i++) { d += a[i] * b[i]; n1 += a[i] * a[i]; n2 += b[i] * b[i]; } return n1 && n2 ? d / Math.sqrt(n1 * n2) : 0; };
+
+/**
+ * Analyse complète d'une première boucle jouée librement (deux appuis).
+ * x : signal mono, sr : sa fréquence. Rend { start, bpm, beatsPerBar, bars, loopLen, chords, key, twice } ou { error }.
+ * opts.bpm / opts.bars / opts.beatsPerBar forcent une valeur (réglage à la main après coup).
+ */
+export async function analyzeFirstLoop(x, sr, opts = {}) {
+  const act = activity(x, sr);
+  if (!act || act.end - act.start < 0.6) return { error: 'Je n’ai presque rien entendu : vérifie l’entrée choisie et son volume.' };
+  const beatsPerBar = opts.beatsPerBar || 4;
+  const x22 = await resample(x, sr, ANALYSIS_SR);
+  const a22 = Math.floor(act.start * ANALYSIS_SR), e22 = Math.min(x22.length, Math.ceil(act.end * ANALYSIS_SR));
+  const seg = x22.subarray(a22, e22);
+  const { env, fps } = await onsetEnvelope(seg);
+  // tempo : la grille de temps partant de ta première note qui tombe le mieux sur tes attaques
+  let bpm = opts.bpm || combTempo(env, fps) || estimateTempo(env, fps);
+  // temps détectés, puis période affinée par régression (plus juste que le pas de l'autocorrélation)
+  let period = 60 / bpm;
+  // affinage : chaque attaque proche d'un temps (pic interpolé), puis droite des moindres carrés
+  if (!opts.bpm) {
+    const p = period * fps, pts = [];
+    let mx0 = 0; for (const v of env) mx0 = Math.max(mx0, v);
+    for (let k = 0; k * p < env.length - 2; k++) {
+      const c = k * p, lo = Math.max(1, Math.round(c - p * 0.2)), hi = Math.min(env.length - 2, Math.round(c + p * 0.2));
+      let bi = -1; for (let i = lo; i <= hi; i++) if (bi < 0 || env[i] > env[bi]) bi = i;
+      if (bi < 0 || env[bi] < mx0 * 0.25) continue;
+      const a0 = env[bi - 1], b0 = env[bi], c0 = env[bi + 1], d = a0 - 2 * b0 + c0;
+      pts.push([k, bi + (d ? 0.5 * (a0 - c0) / d : 0)]);
+    }
+    if (pts.length >= 6) {
+      const n = pts.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (const [x, y] of pts) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+      const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx) / fps;
+      if (Math.abs(slope - period) / period < 0.05) period = slope;
+    }
+  }
+  bpm = 60 / period;
+  // dernière attaque nette : la dernière mesure va jusqu'à la barre qui suit
+  let mx = 0; for (const v of env) mx = Math.max(mx, v);
+  let lastOn = 0;
+  for (let i = env.length - 1; i >= 0; i--) if (env[i] > mx * 0.3) { lastOn = i / fps; break; }
+  const barDur = period * beatsPerBar;
+  let bars = opts.bars || Math.max(1, Math.ceil(lastOn / barDur + 0.06));
+  // longueur raisonnable : tours de 1, 2, 3, 4, 6, 8, 12 ou 16 mesures de préférence
+  if (!opts.bars) {
+    const nice = [1, 2, 3, 4, 6, 8, 12, 16];
+    const near = nice.reduce((b, v) => (Math.abs(v - bars) < Math.abs(b - bars) ? v : b), nice[0]);
+    if (Math.abs(near - bars) <= 1 && near >= Math.ceil(lastOn / barDur)) bars = near;
+  }
+  const loopLen = bars * barDur;
+  const grid = Array.from({ length: bars * beatsPerBar + 1 }, (_, i) => i * period);
+  const barInfo = await barChords(seg, grid, beatsPerBar, bars);
+  const chords = barInfo.map((b) => b.chords);
+  const key = keyOf(chords.flat().filter(Boolean));
+  // la suite jouée deux fois ? (première moitié ≈ seconde moitié)
+  let twice = false;
+  if (bars >= 2 && bars % 2 === 0) {
+    const h = bars / 2; let s = 0;
+    for (let b = 0; b < h; b++) s += cos(barInfo[b].chroma, barInfo[b + h].chroma);
+    twice = s / h > 0.9;
+  }
+  // densité de jeu (attaques par temps) : aide à choisir le style d'accompagnement
+  let peaks = 0; for (let i = 1; i < env.length - 1; i++) if (env[i] > mx * 0.25 && env[i] >= env[i - 1] && env[i] > env[i + 1]) peaks++;
+  const density = peaks / Math.max(1, (seg.length / ANALYSIS_SR) / period);
+  return { start: act.start, end: act.end, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
+}
+
+/** Accords et tonalité d'une boucle déjà calée (après réglage à la main). */
+export async function chordsOfLoop(x, sr, bpm, beatsPerBar, bars) {
+  const x22 = await resample(x, sr, ANALYSIS_SR);
+  const period = 60 / bpm;
+  const grid = Array.from({ length: bars * beatsPerBar + 1 }, (_, i) => i * period);
+  const info = await barChords(x22, grid, beatsPerBar, bars);
+  const chords = info.map((b) => b.chords);
+  return { chords, key: keyOf(chords.flat().filter(Boolean)) };
+}
+
+/** Attaques d'un signal (secondes) : pour mesurer la latence au calibrage. */
+export function onsets(x, sr) {
+  const { rms, hop } = rmsFrames(x, sr, 0.002);
+  const noise = Math.max(1e-5, pct(rms, 0.3));
+  const loud = pct(rms, 0.99);
+  const thr = Math.max(noise * 6, loud * 0.25);
+  const out = [];
+  let last = -1;
+  for (let i = 1; i < rms.length; i++) if (rms[i] > thr && rms[i - 1] <= thr && (last < 0 || (i - last) * hop > 0.2)) { out.push(i * hop); last = i; }
+  return out;
+}

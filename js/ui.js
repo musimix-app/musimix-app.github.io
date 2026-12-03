@@ -53,6 +53,13 @@ const PATHS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
   users: '<path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.1a3.5 3.5 0 0 1 0 6.8"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" class="f"/>',
+  drum: '<ellipse cx="12" cy="9" rx="8" ry="3"/><path d="M4 9v6c0 1.7 3.6 3 8 3s8-1.3 8-3V9"/><path d="M15 3l-2 5M9 3l2 5"/>',
+  bass: '<path d="M14 4l6 6"/><path d="M17 7l-8.5 8.5a3 3 0 1 1-2-2L15 5"/><circle cx="7.5" cy="16.5" r="1"/>',
+  pad: '<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><path d="M3 19h18" opacity=".5"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  pedal: '<rect x="5" y="3" width="14" height="18" rx="3"/><circle cx="12" cy="15" r="3"/><path d="M9 7h6"/>',
 };
 
 export function icon(name, cls = '') {

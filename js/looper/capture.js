@@ -1,0 +1,108 @@
+// MusiMix Looper — entrée audio : entrées séparées de la R20 dans l'appli Android, micro / carte son ailleurs.
+// Chaque morceau reçu est daté dans l'horloge de lecture : « ce que tu entendais au moment où tu jouais ».
+
+import { nativeAudio, Inputs, inputNames } from '../native-audio.js';
+
+const WORKLET = `
+class MmxCap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.t = 0; }
+  process(inputs) {
+    const ch = inputs[0];
+    if (ch && ch.length) {
+      const len = ch[0].length;
+      if (this.n === 0) this.t = currentFrame;
+      for (let i = 0; i < len; i++) { let v = 0; for (let c = 0; c < ch.length; c++) v += ch[c][i]; this.buf[this.n++] = v / ch.length; }
+      if (this.n >= 2048) { this.port.postMessage({ data: this.buf.slice(0, this.n), frame: this.t }); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('mmx-cap', MmxCap);`;
+
+export const hasNativeInputs = () => nativeAudio();
+
+/** Entrées proposées : [{ id, label, channels }] (appli : entrées de la R20 ; sinon : micro par défaut). */
+export async function listInputs() {
+  if (nativeAudio()) {
+    let n = 8;
+    try { const info = await Inputs.info(); const usb = (info.devices || []).find((d) => d.usb); n = usb ? Math.max(2, ...(usb.channelCounts || [2])) : 2; } catch { /* */ }
+    const names = inputNames(n);
+    const out = names.map((nm, i) => ({ id: `in${i}`, label: nm, short: String(i + 1), channels: [i] }));
+    // paires stéréo pratiques (piano 3-4…)
+    for (let i = 0; i + 1 < n; i += 2) out.push({ id: `in${i}-${i + 1}`, label: `${names[i]} + ${names[i + 1]}`, short: `${i + 1}-${i + 2}`, channels: [i, i + 1], pair: true });
+    return out;
+  }
+  let devs = [];
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch { /* */ }
+  const list = [{ id: 'default', label: 'Micro / carte son', short: 'Mic', deviceId: null }];
+  devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').forEach((d, i) => list.push({ id: d.deviceId, label: d.label || `Entrée ${i + 1}`, short: String(i + 1), deviceId: d.deviceId }));
+  return list;
+}
+
+/**
+ * Ouvre une entrée. onChunk(samples Float32, rate, heardAt) : heardAt = temps (AudioContext) de ce que
+ * tu entendais quand le 1er échantillon a été joué. onLevel(0…1) pour le vumètre.
+ */
+export async function openInput(ctx, input, { onChunk, onLevel } = {}) {
+  if (nativeAudio() && input.channels) return openNative(ctx, input, onChunk, onLevel);
+  return openWeb(ctx, input, onChunk, onLevel);
+}
+
+function heardFromPerf(ctx, perfMs) {
+  const ts = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
+  if (ts && ts.performanceTime > 0) return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+  return ctx.currentTime - (performance.now() - perfMs) / 1000 - (ctx.outputLatency || 0) - (ctx.baseLatency || 0);
+}
+
+async function openNative(ctx, input, onChunk, onLevel) {
+  await Inputs.start({});
+  let base = null; const caps = [];
+  const offLv = Inputs.onLevels((lv) => {
+    if (lv.capMs != null && lv.capFrame != null) {
+      caps.push(lv.capMs - performance.timeOrigin - (lv.capFrame / lv.rate) * 1000);
+      if (caps.length > 300) caps.shift();
+      const c = [...caps].sort((x, y) => x - y); base = c[c.length >> 1];
+    } else {
+      const b = performance.now() - (lv.frame / lv.rate) * 1000;
+      if (base == null || b < base) base = b;
+    }
+    let p = 0; for (const c of input.channels) p = Math.max(p, lv.peak[c] || 0);
+    onLevel?.(p);
+  });
+  const stopListen = await Inputs.listen(input.channels, (samples, rate, frame) => {
+    if (base == null) return;
+    const perf = base + (frame / rate) * 1000;
+    onChunk?.(input.channels.length > 1 ? samples.map((v) => v * 0.7) : samples, rate, heardFromPerf(ctx, perf));
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  return {
+    kind: 'native', rate: Inputs.state?.rate || 44100,
+    async close() { offLv(); await stopListen(); await Inputs.stop(); },
+  };
+}
+
+let workletReady = null;
+async function openWeb(ctx, input, onChunk, onLevel) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Ce navigateur ne donne pas accès au micro');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: input.deviceId ? { exact: input.deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
+  if (!workletReady) workletReady = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+  await workletReady;
+  const src = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, 'mmx-cap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(node).connect(mute).connect(ctx.destination);
+  const tr = stream.getAudioTracks()[0];
+  const inLat = Math.min(0.08, tr?.getSettings?.().latency || 0.01);
+  const outLat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  let lv = 0;
+  node.port.onmessage = (e) => {
+    const { data, frame } = e.data;
+    let p = 0; for (let i = 0; i < data.length; i += 4) p = Math.max(p, Math.abs(data[i]));
+    lv = Math.max(p, lv * 0.8); onLevel?.(lv);
+    onChunk?.(data, ctx.sampleRate, frame / ctx.sampleRate - inLat - outLat);
+  };
+  return {
+    kind: 'web', rate: ctx.sampleRate, label: tr?.label,
+    async close() { node.port.onmessage = null; try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* */ } stream.getTracks().forEach((t) => t.stop()); },
+  };
+}

@@ -1,0 +1,659 @@
+// MusiMix Looper — moteur : couches audio calées sur un même tour, accompagnement intelligent
+// (batterie, basse, nappe d'après les accords repérés), métronome, annuler / rétablir, sessions, export.
+
+import { openInput } from './capture.js';
+import { analyzeFirstLoop, chordsOfLoop } from './analysis.js';
+import { sharedBank } from '../keys/sounds.js';
+import { parseChord } from '../theory.js';
+import { db, uid } from '../db.js';
+
+export const COLORS = ['#fe50ad', '#ffaf1b', '#1cc0ca', '#7c6cff', '#3fbf6a', '#ff7a45', '#4aa3ff', '#c86bfa'];
+export const DRUM_STYLES = [['pop', 'Pop'], ['rock', 'Rock'], ['ballad', 'Ballade'], ['half', 'Demi-tempo'], ['funk', 'Funk'], ['shuffle', 'Shuffle'], ['bossa', 'Bossa'], ['reggae', 'Reggae'], ['waltz', 'Valse (3 temps)']];
+export const BASS_STYLES = [['roots', 'Fondamentales'], ['eighths', 'Croches (pop-rock)'], ['octaves', 'Octaves (disco)'], ['walk', 'Walking (jazz)']];
+export const PAD_SOUNDS = [['strings', 'Cordes'], ['pad', 'Nappe chaude'], ['choir', 'Chœur'], ['organ', 'Orgue'], ['epiano', 'Piano électrique'], ['polysynth', 'Synthé']];
+export const KITS = [['drums', 'Acoustique'], ['drums-linn', 'Années 80'], ['drums-cr78', 'Vintage'], ['drums-techno', 'Électro']];
+
+const H8 = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], H16 = [...Array(16)].map((_, i) => i / 4), SW = [0, 0.67, 1, 1.67, 2, 2.67, 3, 3.67];
+const DRUMS = {
+  pop: [[0, 'kick'], [1, 'snare'], [2, 'kick'], [2.5, 'kick'], [3, 'snare'], ...H8.map((x) => [x, 'hat'])],
+  rock: [[0, 'kick'], [1, 'snare'], [1.5, 'kick'], [2, 'kick'], [3, 'snare'], ...H8.map((x) => [x, 'open'])],
+  ballad: [[0, 'kick'], [2, 'rim'], [2.5, 'kick'], ...[0, 1, 2, 3].map((x) => [x, 'hat'])],
+  half: [[0, 'kick'], [2, 'snare'], ...H8.map((x) => [x, 'hat'])],
+  funk: [[0, 'kick'], [0.75, 'kick'], [1, 'snare'], [2.5, 'kick'], [3, 'snare'], [3.75, 'snare'], ...H16.map((x) => [x, 'hat'])],
+  shuffle: [[0, 'kick'], [1, 'snare'], [2, 'kick'], [3, 'snare'], ...SW.map((x) => [x, 'hat'])],
+  bossa: [[0, 'kick'], [1.5, 'kick'], [2, 'kick'], [3.5, 'kick'], [0, 'rim'], [0.75, 'rim'], [1.5, 'rim'], [2.5, 'rim'], [3.25, 'rim'], ...H8.map((x) => [x, 'hat'])],
+  reggae: [[2, 'kick'], [2, 'rim'], ...H8.map((x) => [x, 'hat'])],
+  waltz: [[0, 'kick'], [1, 'hat'], [2, 'hat'], [1, 'snare'], [2, 'snare']],
+};
+const FILL = [[2, 'snare'], [2.5, 'snare'], [3, 'snare'], [3.25, 'snare'], [3.5, 'snare'], [3.75, 'snare']];
+const DRUM_NOTE = { kick: 36, snare: 38, rim: 37, hat: 42, open: 46 };
+const DRUM_VEL = { kick: 0.8, snare: 0.7, rim: 0.55, hat: 0.38, open: 0.4 };
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+/** Style proposé d'après le tempo, la mesure et la densité du jeu. */
+export function suggestStyle({ bpm, beatsPerBar, density = 1 }) {
+  if (beatsPerBar === 3) return { drums: 'waltz', bass: 'roots' };
+  if (bpm < 78) return { drums: density > 2.2 ? 'half' : 'ballad', bass: 'roots' };
+  if (bpm > 128) return { drums: 'rock', bass: 'eighths' };
+  return { drums: density > 3.4 ? 'funk' : 'pop', bass: density > 1.6 ? 'eighths' : 'roots' };
+}
+
+export class LoopEngine extends EventTarget {
+  constructor() {
+    super();
+    this.ctx = null;
+    this.tracks = [];
+    this.undoStack = []; this.redoStack = [];
+    this.state = 'idle'; // idle | countin | recFirst | analyzing | playing | stopped
+    this.recording = null; // { kind: 'first'|'layer', from, chunks… }
+    this.playing = false;
+    this.bpm = 100; this.beatsPerBar = 4; this.bars = 4; this.L = 0; this.origin = 0;
+    this.chords = []; this.key = null;
+    this.prefs = { mode: 'free', countIn: true, metro: false, metroRec: true, latencyMs: 0, layerStart: 'now', layerEnd: 'press', fills: true, fixedBars: 4, fixedBpm: 90, kit: 'drums' };
+    this.chunks = []; // derniers morceaux reçus (tampon de 3 s)
+    this.level = 0;
+    this.session = { id: uid(), name: 'Session du ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }), createdAt: Date.now() };
+  }
+
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  changed() { this.emit('change'); this.saveSoon(); }
+
+  async init() {
+    if (this.ctx) return;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    const c = this.ctx;
+    this.master = c.createGain(); this.master.gain.value = 0.9;
+    const lim = c.createDynamicsCompressor(); lim.threshold.value = -6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.15;
+    this.master.connect(lim).connect(c.destination);
+    this.clickBus = c.createGain(); this.clickBus.gain.value = 0.5; this.clickBus.connect(c.destination);
+  }
+  resume() { if (this.ctx?.state === 'suspended') return this.ctx.resume(); }
+
+  // ── entrée
+  async setInput(input) {
+    await this.init();
+    if (this.inputHandle) { const h = this.inputHandle; this.inputHandle = null; await h.close().catch(() => {}); }
+    this.input = input;
+    if (!input) return;
+    this.inputHandle = await openInput(this.ctx, input, {
+      onChunk: (data, rate, heardAt) => {
+        const ch = { data, rate, t: heardAt - this.prefs.latencyMs / 1000 };
+        this.chunks.push(ch);
+        while (this.chunks.length && this.chunks[0].t < heardAt - 3) this.chunks.shift();
+        if (this.recording) this.recording.chunks.push(ch);
+      },
+      onLevel: (v) => { this.level = v; },
+    });
+  }
+  async closeInput() { if (this.inputHandle) { const h = this.inputHandle; this.inputHandle = null; await h.close().catch(() => {}); } }
+
+  /** Temps (horloge de lecture) de ce que tu entends maintenant. */
+  heardNow() {
+    const c = this.ctx, ts = c.getOutputTimestamp ? c.getOutputTimestamp() : null;
+    if (ts && ts.performanceTime > 0) return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+    return c.currentTime - (c.outputLatency || 0) - (c.baseLatency || 0);
+  }
+
+  /** Rend en un signal (fréquence du contexte) ce qui a été joué entre deux temps. */
+  render(chunks, from, to) {
+    const sr = this.ctx.sampleRate, n = Math.max(0, Math.round((to - from) * sr));
+    const out = new Float32Array(n);
+    for (const ch of chunks) {
+      const len = ch.data.length, r = ch.rate;
+      const ja = Math.max(0, Math.ceil((ch.t - from) * sr)), jb = Math.min(n, Math.floor((ch.t + len / r - from) * sr));
+      for (let j = ja; j < jb; j++) {
+        const p = (from + j / sr - ch.t) * r, i = Math.floor(p), f = p - i;
+        const a = ch.data[i] || 0, b = i + 1 < len ? ch.data[i + 1] : a;
+        out[j] = a + (b - a) * f;
+      }
+    }
+    return out;
+  }
+
+  get period() { return 60 / this.bpm; }
+  get barDur() { return this.period * this.beatsPerBar; }
+  get hasLoop() { return this.L > 0; }
+  /** Position dans le tour (0…1) et numéro de temps pour l'affichage. */
+  position(t = this.heardNow()) {
+    if (!this.L) return { frac: 0, beat: 0, bar: 0 };
+    const p = mod(t - this.origin, this.L);
+    const beat = Math.floor(p / this.period);
+    return { frac: p / this.L, beat: beat % this.beatsPerBar, bar: Math.floor(beat / this.beatsPerBar), sec: p };
+  }
+
+  // ── bouton principal
+  async main() {
+    await this.init(); await this.resume();
+    if (this.state === 'analyzing' || this.state === 'countin') { if (this.state === 'countin') this.cancelRecording(); return; }
+    if (this.recording) return this.stopRecording();
+    if (!this.hasLoop) return this.prefs.mode === 'fixed' ? this.startFixed() : this.startFirst();
+    if (!this.playing) this.play();
+    return this.startLayer();
+  }
+
+  startFirst() {
+    if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    this.recording = { kind: 'first', from: this.heardNow(), chunks: [] };
+    this.state = 'recFirst';
+    this.changed();
+  }
+
+  async startFixed() {
+    if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    this.bpm = this.prefs.fixedBpm; this.bars = this.prefs.fixedBars; this.L = this.bars * this.barDur;
+    const t0 = this.ctx.currentTime + 0.15;
+    const pre = this.prefs.countIn ? this.barDur : 0;
+    for (let b = 0; b < (pre ? this.beatsPerBar : 0); b++) this.click(t0 + b * this.period, b === 0, true);
+    this.origin = t0 + pre;
+    this.state = 'countin';
+    this.recording = { kind: 'fixed', from: this.origin - 0.05, chunks: [], to: this.origin + this.L };
+    this.firstPending = true;
+    this.startScheduler();
+    this.playing = true;
+    this.changed();
+    clearTimeout(this._cntT);
+    this._cntT = setTimeout(() => { if (this.state === 'countin') { this.state = 'playing'; this.changed(); } }, pre * 1000 + 150);
+    // fin automatique au bout du tour
+    clearTimeout(this._autoStop);
+    this._autoStop = setTimeout(() => this.recording?.kind === 'fixed' && this.stopRecording(), (this.origin + this.L - this.ctx.currentTime) * 1000 + 220);
+  }
+
+  startLayer() {
+    if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    let from = this.heardNow() - 0.03;
+    if (this.prefs.layerStart === 'cycle') from = this.origin + Math.ceil((from - this.origin) / this.L) * this.L;
+    else if (this.prefs.layerStart === 'bar') from = this.origin + Math.ceil((from - this.origin) / this.barDur) * this.barDur;
+    // reprend ce qui est déjà dans le tampon (un appui un peu tardif ne coupe pas l'attaque)
+    this.recording = { kind: 'layer', from, chunks: this.chunks.filter((c) => c.t + c.data.length / c.rate > from - 0.1) };
+    if (this.prefs.layerEnd === 'cycle') {
+      const end = from + this.L;
+      clearTimeout(this._autoStop);
+      this._autoStop = setTimeout(() => this.recording?.kind === 'layer' && this.stopRecording(end), Math.max(0, (end - this.heardNow()) * 1000 + 180));
+    }
+    this.changed();
+  }
+
+  cancelRecording() { clearTimeout(this._autoStop); clearTimeout(this._cntT); if (this.recording?.kind === 'fixed' && !this.tracks.length) { this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
+
+  async stopRecording(endAt) {
+    const rec = this.recording;
+    if (!rec) return;
+    clearTimeout(this._autoStop);
+    const to = endAt || rec.to || this.heardNow();
+    // attend que les derniers morceaux arrivent
+    await new Promise((r) => setTimeout(r, rec.kind === 'first' ? 120 : 90));
+    this.recording = null;
+    if (rec.kind === 'first') return this.finishFirst(rec, to);
+    const x = this.render(rec.chunks, rec.from, to);
+    if (rec.kind === 'fixed') {
+      this.firstPending = false;
+      if (!this.hasSound(x)) { this.emit('error', 'Rien entendu sur cette entrée : la boucle n’est pas gardée'); this.stop(); this.L = 0; this.state = 'idle'; this.changed(); return; }
+      const t = this.placeLayer(x, rec.from, 1);
+      this.state = 'playing';
+      await this.analyzeChords(t);
+      this.addTrack(t, true);
+      return;
+    }
+    if (!this.hasSound(x)) { this.emit('error', 'Couche vide : rien n’a été entendu'); this.changed(); return; }
+    const d = to - rec.from;
+    const mult = d <= this.L * 1.5 ? 1 : Math.min(8, Math.round(d / this.L));
+    this.addTrack(this.placeLayer(x, rec.from, mult), true);
+  }
+
+  hasSound(x) { let p = 0; for (let i = 0; i < x.length; i += 8) p = Math.max(p, Math.abs(x[i])); return p > 0.004; }
+
+  /** Place un enregistrement dans une couche de `mult` tours, calée sur l'origine (les débords s'additionnent). */
+  placeLayer(x, from, mult) {
+    const sr = this.ctx.sampleRate, len = Math.round(mult * this.L * sr);
+    const buf = new Float32Array(len);
+    const fade = Math.min(Math.round(0.006 * sr), x.length >> 2);
+    const start = Math.round(mod(from - this.origin, mult * this.L) * sr);
+    for (let j = 0; j < x.length; j++) {
+      let v = x[j];
+      if (j < fade) v *= j / fade; else if (j > x.length - fade) v *= (x.length - j) / fade;
+      buf[(start + j) % len] += v;
+    }
+    return this.makeTrack(buf, mult);
+  }
+
+  makeTrack(data, mult, opts = {}) {
+    const n = this.tracks.filter((t) => t.kind === 'audio').length;
+    return {
+      id: uid(), kind: 'audio', data, mult, name: opts.name || `Couche ${n + 1}`, input: opts.input ?? this.input?.label ?? '',
+      color: opts.color || COLORS[(n) % COLORS.length], gain: opts.gain ?? 0.9, pan: opts.pan ?? 0, mute: !!opts.mute, solo: !!opts.solo,
+      peaks: peaks(data, 160),
+    };
+  }
+
+  async finishFirst(rec, to) {
+    this.state = 'analyzing'; this.changed();
+    const x = this.render(rec.chunks, rec.from, to);
+    const sr = this.ctx.sampleRate;
+    const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar });
+    if (a.error) { this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    this.first = { x, sr, a, start: a.start };
+    this.bpm = a.bpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
+    this.L = a.loopLen;
+    this.suggest = { ...suggestStyle({ bpm: a.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
+    const t = this.cutFirst();
+    this.state = 'playing';
+    this.addTrack(t, true, { first: true });
+    this.emit('analyzed', a);
+  }
+
+  /** Découpe la première boucle : début à ta première note, fin sur la barre de mesure, résonance fondue au début. */
+  cutFirst() {
+    const { x, sr, start } = this.first;
+    const n = Math.round(this.L * sr), s0 = Math.max(0, Math.round(start * sr));
+    const buf = new Float32Array(n);
+    for (let j = 0; j < n && s0 + j < x.length; j++) buf[j] = x[s0 + j];
+    const tail = Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
+    for (let k = 0; k < tail; k++) buf[k % n] += x[s0 + n + k] * (1 - k / tail);
+    const f = Math.min(Math.round(0.002 * sr), n); for (let j = 0; j < f; j++) buf[j] *= j / f;
+    return this.makeTrack(buf, 1, { name: 'Couche 1' });
+  }
+
+  /** Réglage de la première boucle à la main : mesures, tempo, début. */
+  async adjustFirst({ bars, bpm, shift = 0 } = {}) {
+    if (!this.first) return;
+    const t = this.tracks.find((x) => x.first);
+    if (!t) return;
+    if (bpm) this.bpm = bpm;
+    if (bars) this.bars = Math.max(1, Math.min(32, bars));
+    if (shift) this.first.start = Math.max(0, this.first.start + shift);
+    this.L = this.bars * this.barDur;
+    const nt = this.cutFirst();
+    Object.assign(t, { data: nt.data, peaks: nt.peaks, mult: 1, ver: Date.now() });
+    // les autres couches gardent leur durée en tours
+    const { chords, key } = await chordsOfLoop(t.data, this.ctx.sampleRate, this.bpm, this.beatsPerBar, this.bars);
+    this.chords = chords; this.key = key;
+    if (this.playing) this.play();
+    this.changed();
+  }
+
+  async analyzeChords(t) {
+    const { chords, key } = await chordsOfLoop(t.data, this.ctx.sampleRate, this.bpm, this.beatsPerBar, this.bars);
+    this.chords = chords; this.key = key;
+    this.suggest = suggestStyle({ bpm: this.bpm, beatsPerBar: this.beatsPerBar });
+  }
+
+  // ── pistes
+  addTrack(t, record = true, extra = {}) {
+    Object.assign(t, extra);
+    this.tracks.push(t);
+    if (record) { this.undoStack.push({ type: 'add', track: t }); this.redoStack = []; }
+    if (this.playing) this.startSource(t);
+    this.mixUpdate();
+    this.changed();
+  }
+
+  removeTrack(t, record = true) {
+    const i = this.tracks.indexOf(t);
+    if (i < 0) return;
+    this.stopSource(t);
+    this.tracks.splice(i, 1);
+    if (record) { this.undoStack.push({ type: 'remove', track: t, index: i }); this.redoStack = []; }
+    if (!this.tracks.some((x) => x.kind === 'audio') && !this.recording) this.resetLoop();
+    this.mixUpdate();
+    this.changed();
+  }
+
+  clearAll() {
+    if (!this.tracks.length) return;
+    this.undoStack.push({ type: 'clear', tracks: [...this.tracks], loop: this.loopState() }); this.redoStack = [];
+    this.stop();
+    this.tracks.forEach((t) => this.stopSource(t));
+    this.tracks = [];
+    this.resetLoop();
+    this.changed();
+  }
+
+  loopState() { return { L: this.L, bpm: this.bpm, bars: this.bars, beatsPerBar: this.beatsPerBar, chords: this.chords, key: this.key, first: this.first, suggest: this.suggest }; }
+  resetLoop() { this.stop(); this.L = 0; this.first = null; this.chords = []; this.key = null; this.state = 'idle'; }
+
+  undo() {
+    if (this.recording) { this.cancelRecording(); return; }
+    const a = this.undoStack.pop();
+    if (!a) return;
+    if (a.type === 'add') { const keep = this.loopState(); this.removeTrack(a.track, false); a.loop = keep; }
+    else if (a.type === 'remove') this.insertBack(a.track, a.index);
+    else if (a.type === 'clear') { Object.assign(this, a.loop); a.tracks.forEach((t) => this.tracks.push(t)); this.state = 'stopped'; this.mixUpdate(); this.changed(); }
+    else if (a.type === 'prop') { a.track[a.key] = a.before; this.mixUpdate(); this.changed(); }
+    this.redoStack.push(a);
+    this.changed();
+  }
+
+  redo() {
+    const a = this.redoStack.pop();
+    if (!a) return;
+    if (a.type === 'add') { if (!this.hasLoop && a.loop) Object.assign(this, a.loop); this.state = this.playing ? 'playing' : 'stopped'; this.addTrack(a.track, false); }
+    else if (a.type === 'remove') this.removeTrack(a.track, false);
+    else if (a.type === 'clear') { this.stop(); this.tracks.forEach((t) => this.stopSource(t)); this.tracks = []; this.resetLoop(); }
+    else if (a.type === 'prop') { a.track[a.key] = a.after; this.mixUpdate(); }
+    this.undoStack.push(a);
+    this.changed();
+  }
+
+  insertBack(t, index) { this.tracks.splice(Math.min(index, this.tracks.length), 0, t); if (this.playing) this.startSource(t); this.mixUpdate(); this.changed(); }
+
+  setProp(t, key, value, record = false) {
+    const before = t[key];
+    t[key] = value;
+    if (record && before !== value) { this.undoStack.push({ type: 'prop', track: t, key, before, after: value }); this.redoStack = []; }
+    if (key === 'style' || key === 'sound' || key === 'kit') this.loadBanks();
+    this.mixUpdate();
+    this.saveSoon();
+  }
+
+  /** Volumes réels : solo, mute. */
+  mixUpdate() {
+    const anySolo = this.tracks.some((t) => t.solo);
+    for (const t of this.tracks) {
+      if (!t.nodes) this.ensureNodes(t);
+      const on = !t.mute && (!anySolo || t.solo);
+      t.nodes.g.gain.setTargetAtTime(on ? t.gain : 0, this.ctx.currentTime, 0.015);
+      t.nodes.p.pan.setTargetAtTime(t.pan, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  ensureNodes(t) {
+    const c = this.ctx;
+    const g = c.createGain(), p = c.createStereoPanner();
+    g.gain.value = 0;
+    g.connect(p).connect(this.master);
+    t.nodes = { g, p };
+  }
+
+  // ── lecture
+  play() {
+    if (!this.hasLoop) return;
+    this.stopSources();
+    this.origin = this.ctx.currentTime + 0.06;
+    for (const t of this.tracks) if (t.kind === 'audio') this.startSource(t);
+    this.playing = true;
+    if (this.state !== 'analyzing') this.state = 'playing';
+    this.startScheduler();
+    this.midiClock?.start(this.origin);
+    this.changed();
+  }
+
+  stop() {
+    this.playing = false;
+    this.stopSources();
+    clearTimeout(this._sched); this._sched = null;
+    this.midiClock?.stop();
+    if (this.hasLoop && this.state !== 'analyzing') this.state = 'stopped';
+    this.changed();
+  }
+
+  toggle() { if (this.playing) { if (this.recording) this.stopRecording(); this.stop(); } else this.play(); }
+
+  startSource(t) {
+    if (t.kind !== 'audio') return;
+    this.stopSource(t);
+    if (!t.nodes) this.ensureNodes(t);
+    const c = this.ctx, sr = c.sampleRate;
+    const b = c.createBuffer(1, t.data.length, sr);
+    b.copyToChannel(t.data, 0);
+    const s = c.createBufferSource();
+    s.buffer = b; s.loop = true;
+    s.connect(t.nodes.g);
+    const when = Math.max(c.currentTime + 0.01, this.origin);
+    s.start(when, mod(when - this.origin, b.duration));
+    t.src = s;
+  }
+  stopSource(t) { if (t.src) { try { t.src.stop(); } catch { /* */ } t.src.disconnect(); t.src = null; } }
+  stopSources() { for (const t of this.tracks) this.stopSource(t); }
+
+  // ── accompagnement intelligent + métronome (programmés à l'avance, calés sur l'origine)
+  startScheduler() {
+    clearTimeout(this._sched);
+    this._next = Math.max(0, Math.floor((this.ctx.currentTime - this.origin) / (this.period / 4)));
+    const step = () => {
+      if (!this.playing) return;
+      const horizon = this.ctx.currentTime + 0.3;
+      const q = this.period / 4;
+      while (this.origin + this._next * q < horizon) {
+        const t = this.origin + this._next * q;
+        if (t >= this.ctx.currentTime - 0.005) this.scheduleStep(this.ctx, this._next, t, null);
+        this._next++;
+      }
+      this._sched = setTimeout(step, 40);
+    };
+    step();
+  }
+
+  /** Un pas de double-croche : métronome, batterie, basse, nappe. */
+  scheduleStep(c, n, t, outs) {
+    const bpb = this.beatsPerBar, beatsInLoop = this.bars * bpb;
+    const q = n % 4, beatAbs = Math.floor(n / 4), beat = mod(beatAbs, beatsInLoop);
+    const bar = Math.floor(beat / bpb), inBar = beat % bpb, pos = inBar + q / 4;
+    const live = !outs;
+    const metroOn = live && (this.prefs.metro || (this.recording && this.prefs.metroRec && this.tracks.every((x) => x.kind !== 'drums')));
+    if (metroOn && q === 0) this.click(t, inBar === 0);
+    const chordsBar = this.chords[bar] || [null];
+    const chord = chordsBar.length > 1 && inBar >= bpb / 2 ? chordsBar[1] : chordsBar[0] || this.lastChord(bar);
+    for (const tr of this.tracks) {
+      if (tr.kind === 'audio') continue;
+      const out = outs ? outs.get(tr) : (tr.nodes || this.ensureNodes(tr) || tr.nodes).g;
+      if (!out) continue;
+      if (tr.kind === 'drums') {
+        let pat = DRUMS[tr.style] || DRUMS.pop;
+        if (bpb === 3 && tr.style !== 'waltz') pat = DRUMS.waltz;
+        const isFillBar = this.prefs.fills && bar === this.bars - 1 && this.bars > 1 && bpb === 4;
+        for (const [p, kind] of pat) {
+          if (Math.abs(p - pos) > 0.01 && !(p > pos && p < pos + 0.25 - 0.01)) continue;
+          if (isFillBar && p >= 2 && kind !== 'hat' && kind !== 'open') continue;
+          this.drum(c, out, kind, t + (p - pos) * this.period, tr.kit);
+        }
+        if (isFillBar) for (const [p, kind] of FILL) if (p >= pos - 0.01 && p < pos + 0.24) this.drum(c, out, kind, t + (p - pos) * this.period, tr.kit, 0.45 + (p - 2) * 0.12);
+        if (bar === 0 && pos === 0 && beatAbs >= beatsInLoop) this.drum(c, out, 'open', t, tr.kit, 0.5); // petite cymbale au retour du tour
+      } else if (tr.kind === 'bass' && chord) {
+        const ch = parseChord(chord); if (!ch) continue;
+        const root = 28 + mod((ch.bass ?? ch.root) - 4, 12) + 4; // de Mi1 à Ré#2
+        const fifth = root + 7, third = root + (ch.intervals.includes(3) ? 3 : 4);
+        const st = tr.style || 'roots';
+        let note = null, dur = this.period * 0.9;
+        if (st === 'roots') { if (q === 0 && inBar === 0) { note = root; dur = this.period * (bpb === 3 ? 2.8 : 1.8); } else if (q === 0 && inBar === 2 && bpb === 4) note = fifth - 12 >= 28 ? fifth - 12 : fifth; }
+        else if (st === 'eighths') { if (q % 2 === 0) { note = root; dur = this.period * 0.45; } }
+        else if (st === 'octaves') { if (q % 2 === 0) { note = q === 2 ? root + 12 : root; dur = this.period * 0.4; } }
+        else if (st === 'walk') { if (q === 0) { const seq = [root, third, fifth, root + 12 - 1]; const nx = this.nextRoot(bar, inBar); note = inBar === bpb - 1 && nx != null ? nx - 1 : seq[inBar % 4]; } }
+        if (note != null) this.note(c, out, tr.sound || 'ebass', note, t, dur, 0.75);
+      } else if (tr.kind === 'pad' && chord && q === 0 && (inBar === 0 || (chordsBar.length > 1 && inBar === bpb / 2))) {
+        const ch = parseChord(chord); if (!ch) continue;
+        const notes = [];
+        for (const iv of ch.intervals) { let m = 60 + ch.root + iv; while (m > 72) m -= 12; while (m < 55) m += 12; notes.push(m); }
+        const len = chordsBar.length > 1 ? this.period * bpb / 2 : this.barDur;
+        notes.forEach((m) => this.note(c, out, tr.sound || 'strings', m, t, len * 0.98, 0.42));
+      }
+    }
+  }
+
+  lastChord(bar) { for (let b = bar; b >= 0; b--) { const x = this.chords[b]; if (x) { const v = x[x.length - 1]; if (v) return v; } } return null; }
+  nextRoot(bar) { const nx = this.chords[(bar + 1) % this.bars]?.[0]; const ch = nx && parseChord(nx); return ch ? 28 + mod((ch.bass ?? ch.root) - 4, 12) + 4 : null; }
+
+  drum(c, out, kind, t, kit = 'drums', vel) {
+    const k = sharedBank().get(kit) || sharedBank().get('drums');
+    if (k?.zones.length) { k.noteOn(c, out, DRUM_NOTE[kind], Math.min(1, vel ?? DRUM_VEL[kind]), t); return; }
+    // secours synthétique (banque pas encore chargée)
+    const o = c.createOscillator(), g = c.createGain();
+    if (kind === 'kick') { o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12); }
+    else { o.type = 'square'; o.frequency.value = kind === 'snare' ? 220 : 4000; }
+    const v = (vel ?? DRUM_VEL[kind]) * (kind === 'kick' ? 0.9 : 0.12);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'kick' ? 0.25 : 0.06));
+    o.connect(g).connect(out); o.start(t); o.stop(t + 0.3);
+  }
+
+  note(c, out, bank, midi, t, dur, vel) {
+    const inst = sharedBank().get(bank);
+    if (inst?.zones.length) { const v = inst.noteOn(c, out, midi, vel, t); if (v) inst.noteOff(c, v, t + dur, out); return; }
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = bank === 'ebass' ? 'triangle' : 'sawtooth'; o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vel * 0.15, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  click(t, accent, countIn = false) {
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = accent ? 1760 : 1175;
+    g.gain.setValueAtTime(countIn ? 0.6 : 0.45, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    o.connect(g).connect(this.clickBus); o.start(t); o.stop(t + 0.06);
+  }
+
+  async loadBanks() {
+    const want = new Set(['drums']);
+    for (const t of this.tracks) { if (t.kind === 'drums') want.add(t.kit || 'drums'); if (t.kind === 'bass') want.add(t.sound || 'ebass'); if (t.kind === 'pad') want.add(t.sound || 'strings'); }
+    await Promise.all([...want].map((n) => sharedBank().load(n).catch(() => null)));
+  }
+
+  /** Ajoute une piste d'accompagnement (batterie, basse, nappe). */
+  async addSmart(kind) {
+    const names = { drums: 'Batterie', bass: 'Basse', pad: 'Nappe' };
+    const t = {
+      id: uid(), kind, name: names[kind], color: { drums: '#8a8f98', bass: '#7c6cff', pad: '#3fbf6a' }[kind],
+      gain: kind === 'drums' ? 0.8 : kind === 'bass' ? 0.75 : 0.45, pan: 0, mute: false, solo: false,
+      style: kind === 'drums' ? this.suggest?.drums || 'pop' : kind === 'bass' ? this.suggest?.bass || 'roots' : undefined,
+      kit: kind === 'drums' ? this.prefs.kit : undefined,
+      sound: kind === 'bass' ? 'ebass' : kind === 'pad' ? 'strings' : undefined,
+    };
+    this.loadBanks().then(() => {});
+    this.addTrack(t, true);
+    return t;
+  }
+
+  // ── export : couches en WAV 24 bits + mix complet (accompagnement compris)
+  async exportFiles(cycles = 2) {
+    const { encodeWav } = await import('../wav.js');
+    const sr = this.ctx.sampleRate;
+    const files = [];
+    const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'piste';
+    for (const [i, t] of this.tracks.entries()) if (t.kind === 'audio') files.push({ name: `${String(i + 1).padStart(2, '0')} ${safe(t.name)}.wav`, blob: encodeWav([t.data], sr, 24) });
+    const mix = await this.renderMix(cycles);
+    files.push({ name: `Mix (${cycles} tours).wav`, blob: encodeWav([mix.getChannelData(0), mix.getChannelData(1)], sr, 24) });
+    return files;
+  }
+
+  async renderMix(cycles = 2) {
+    await this.loadBanks();
+    const sr = this.ctx.sampleRate, n = Math.ceil((cycles * this.L + 1.5) * sr);
+    const oc = new OfflineAudioContext(2, n, sr);
+    const master = oc.createGain(); master.gain.value = 0.9;
+    const lim = oc.createDynamicsCompressor(); lim.threshold.value = -6; lim.ratio.value = 12;
+    master.connect(lim).connect(oc.destination);
+    const anySolo = this.tracks.some((t) => t.solo);
+    const outs = new Map();
+    for (const t of this.tracks) {
+      const g = oc.createGain(), p = oc.createStereoPanner();
+      g.gain.value = !t.mute && (!anySolo || t.solo) ? t.gain : 0; p.pan.value = t.pan;
+      g.connect(p).connect(master);
+      outs.set(t, g);
+      if (t.kind === 'audio') {
+        const b = oc.createBuffer(1, t.data.length, sr); b.copyToChannel(t.data, 0);
+        const s = oc.createBufferSource(); s.buffer = b; s.loop = true; s.connect(g); s.start(0); s.stop(cycles * this.L);
+      }
+    }
+    const steps = Math.round((cycles * this.L) / (this.period / 4));
+    for (let k = 0; k < steps; k++) this.scheduleStep(oc, k, k * (this.period / 4), outs);
+    return oc.startRendering();
+  }
+
+  // ── sessions (gardées sur l'appareil)
+  saveSoon() { clearTimeout(this._saveT); this._saveT = setTimeout(() => this.save().catch((e) => console.warn('[looper] save', e)), 1200); }
+
+  async save() {
+    if (!this.tracks.length) return;
+    const list = (await db.get('looper-sessions', [])) || [];
+    const old = list.find((s) => s.id === this.session.id);
+    const tracks = [];
+    for (const t of this.tracks) {
+      const o = { id: t.id, kind: t.kind, name: t.name, color: t.color, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, style: t.style, sound: t.sound, kit: t.kit, mult: t.mult, input: t.input, first: !!t.first };
+      if (t.kind === 'audio') {
+        const prev = old?.tracks.find((x) => x.id === t.id && x.blobId && x.len === t.data.length && x.ver === t.ver);
+        o.blobId = prev ? prev.blobId : await db.putBlob(new Blob([t.data.buffer.slice(0)]));
+        o.len = t.data.length; o.ver = t.ver;
+      }
+      tracks.push(o);
+    }
+    // blobs devenus inutiles
+    if (old) for (const x of old.tracks) if (x.blobId && !tracks.some((y) => y.blobId === x.blobId)) db.deleteBlob(x.blobId).catch(() => {});
+    const meta = { ...this.session, updatedAt: Date.now(), sr: this.ctx.sampleRate, bpm: this.bpm, beatsPerBar: this.beatsPerBar, bars: this.bars, L: this.L, chords: this.chords, key: this.key, tracks };
+    const i = list.findIndex((s) => s.id === meta.id);
+    if (i >= 0) list[i] = meta; else list.unshift(meta);
+    await db.set('looper-sessions', list);
+    this.emit('saved');
+  }
+
+  async load(id) {
+    await this.init();
+    const list = (await db.get('looper-sessions', [])) || [];
+    const m = list.find((s) => s.id === id);
+    if (!m) return false;
+    this.stop(); this.tracks.forEach((t) => this.stopSource(t));
+    this.tracks = []; this.undoStack = []; this.redoStack = [];
+    Object.assign(this, { bpm: m.bpm, beatsPerBar: m.beatsPerBar, bars: m.bars, L: m.L, chords: m.chords || [], key: m.key, first: null });
+    this.session = { id: m.id, name: m.name, createdAt: m.createdAt };
+    const sr = this.ctx.sampleRate;
+    for (const o of m.tracks) {
+      const t = { ...o };
+      if (o.kind === 'audio') {
+        const b = await db.getBlob(o.blobId);
+        if (!b) continue;
+        let data = new Float32Array(await b.arrayBuffer());
+        if (m.sr && m.sr !== sr) { const { resample } = await import('./analysis.js'); data = Float32Array.from(await resample(data, m.sr, sr)); }
+        t.data = data; t.peaks = peaks(data, 160);
+      }
+      this.tracks.push(t);
+    }
+    this.state = this.hasLoop ? 'stopped' : 'idle';
+    await this.loadBanks();
+    this.mixUpdate();
+    this.emit('change');
+    return true;
+  }
+
+  newSession() {
+    this.stop(); this.tracks.forEach((t) => this.stopSource(t));
+    this.tracks = []; this.undoStack = []; this.redoStack = [];
+    this.resetLoop();
+    this.session = { id: uid(), name: 'Session du ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + ' · ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), createdAt: Date.now() };
+    this.changed();
+  }
+
+  async dispose() {
+    this.stop();
+    await this.closeInput();
+    clearTimeout(this._saveT);
+    if (this.tracks.length) await this.save().catch(() => {});
+    try { await this.ctx?.close(); } catch { /* */ }
+    this.ctx = null;
+  }
+}
+
+/** Crêtes pour dessiner la forme d'onde. */
+export function peaks(data, n) {
+  const out = new Float32Array(n), step = data.length / n;
+  for (let i = 0; i < n; i++) { let m = 0; const a = Math.floor(i * step), b = Math.floor((i + 1) * step); for (let j = a; j < b; j += 4) m = Math.max(m, Math.abs(data[j])); out[i] = m; }
+  let mx = 0; for (const v of out) mx = Math.max(mx, v);
+  if (mx > 0) for (let i = 0; i < n; i++) out[i] /= mx;
+  return out;
+}
+
+/** Calibrage : clics, tu joues dessus, la médiane des écarts donne la latence à compenser (ms). */
+export async function measureLatency(engine, { clicks = 8, bpm = 90 } = {}) {
+  const c = engine.ctx; await engine.resume();
+  const { onsets } = await import('./analysis.js');
+  const period = 60 / bpm, t0 = c.currentTime + 0.6 + period * 2;
+  for (let i = -2; i < clicks; i++) engine.click(t0 + i * period, i < 0);
+  const saved = engine.prefs.latencyMs; engine.prefs.latencyMs = 0;
+  engine.recording = { kind: 'calib', from: t0 - period, chunks: [] };
+  await new Promise((r) => setTimeout(r, (t0 - c.currentTime + clicks * period + 0.4) * 1000));
+  const rec = engine.recording; engine.recording = null; engine.prefs.latencyMs = saved;
+  const x = engine.render(rec.chunks, rec.from, t0 + clicks * period + 0.2);
+  const on = onsets(x, c.sampleRate).map((t) => t + rec.from);
+  const diffs = [];
+  for (let i = 0; i < clicks; i++) { const ct = t0 + i * period; const best = on.reduce((b, t) => (Math.abs(t - ct) < Math.abs(b - ct) ? t : b), Infinity); if (Math.abs(best - ct) < period / 2) diffs.push(best - ct); }
+  if (diffs.length < clicks / 2) return null;
+  diffs.sort((a, b) => a - b);
+  return Math.round(diffs[diffs.length >> 1] * 1000);
+}

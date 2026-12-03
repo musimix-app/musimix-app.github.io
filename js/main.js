@@ -232,6 +232,11 @@ class App extends EventTarget {
       if (!song) { this.go('#/biblio'); return; }
       this.view = new EditorView(this);
       await this.view.open(song, extra || 'text');
+    } else if (name === 'looper') {
+      const { LooperView } = await import('./views/looper.js');
+      this.view = new LooperView(this);
+      document.title = 'Looper · MusiMix';
+      await this.view.open();
     } else if (name === 'compo') {
       this.view = new ComposeView(this);
       document.title = 'Composer · MusiMix';
