@@ -446,7 +446,6 @@ export class Sync extends EventTarget {
       }
     } catch (e) { console.warn('[piano]', e); }
     try { n += await this.sharePass(); } catch (e) { console.warn('[partage]', e); this.shareError = e.message; }
-    try { n += await this.takesPass(); } catch (e) { console.warn('[prises]', e); }
     return n;
   }
 

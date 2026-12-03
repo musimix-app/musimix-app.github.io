@@ -54,6 +54,9 @@ class App extends EventTarget {
     this.registerSW();
     this.live.addEventListener('change', () => this.livePill());
     this.live.boot();
+    // prises copiées dans le dossier « Mes enregistrements » de l'ordinateur (comme ApiKiné)
+    this.sync.addEventListener('pulled', () => this.autoExportTakes());
+    setTimeout(() => this.autoExportTakes(), 4000);
     // l'appli peut recevoir des fichiers partagés (PWA installée, Android)
     if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (p.files?.length) this.handleFiles(await Promise.all(p.files.map((h) => h.getFile()))); });
   }
@@ -778,6 +781,10 @@ class App extends EventTarget {
           <p class="note">Ton téléphone suit en direct la tablette (ou le PC) : même morceau, même endroit, paroles et accords. Il sert aussi de télécommande.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="live">${icon('wifi')} Appareils en direct</button></div>
         </div>
+        ${'showDirectoryPicker' in window ? `<div class="group"><h2>Mes enregistrements</h2>
+          <p class="note">Choisis une fois un dossier de cet ordinateur (par exemple Musique › MusiMix) : toutes tes prises, y compris celles faites sur la tablette, y sont copiées toutes seules, un dossier par morceau, prêtes pour Cubase ou Audition.</p>
+          <p data-r="takesdir" class="note"></p>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="takes-choose">${icon('folder')} Choisir le dossier</button><button class="btn ghost" data-act="takes-now">Copier maintenant</button><button class="btn ghost" data-act="takes-forget">Oublier ce dossier</button></div></div>` : ''}
         <div class="group"><h2>Matériel</h2>
           <p class="note">Zoom R20, clavier MIDI, micro : vérifie ce que l’appareil voit, choisis le micro utilisé par MusiMix et copie un rapport en cas de souci.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button>${window.Capacitor?.isNativePlatform?.() ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
@@ -791,6 +798,7 @@ class App extends EventTarget {
       </main>`;
     this.settingsEl = el;
     this.mount(el);
+    this.renderTakesDir(el);
     const sync = () => {
       el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || (g.dataset.g === 'theme' ? 'auto' : 'guitar')))));
       el.querySelector('[data-r="lat"]').textContent = `${p.latency || 0} ms`;
@@ -840,6 +848,16 @@ class App extends EventTarget {
       if (a === 'gsync') sy.run();
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
       if (a === 'inputs') import('./native-audio.js').then((m) => m.inputsDialog());
+      if (a === 'takes-choose' || a === 'takes-now' || a === 'takes-forget') {
+        const F = await import('./folders.js');
+        try {
+          if (a === 'takes-choose') await F.chooseTakesDir();
+          if (a === 'takes-forget') await F.forgetTakesDir();
+          if (a !== 'takes-forget') await this.autoExportTakes({ request: true });
+          if (a === 'takes-now' && !(await F.pendingTakes()).length) toast('Toutes tes prises sont déjà dans le dossier');
+        } catch (err) { if (err.name !== 'AbortError') toast(err.message, 6000); }
+        this.renderTakesDir?.(el);
+      }
       if (a === 'live') this.liveDialog();
       if (a === 'sharelink') { if (!sy.enabled) toast('Connecte d’abord la synchronisation Google Drive', 5000); else this.shareDialog(); }
       if (a === 'gdisconnect' && (await confirmBox('Déconnecter Google Drive ?', 'Les morceaux restent sur cet appareil et dans ton Drive ; ils ne se synchroniseront plus ici.', { ok: 'Déconnecter' }))) sy.disconnect();
@@ -862,6 +880,29 @@ class App extends EventTarget {
     } catch (e) { console.warn('[actualiser]', e); }
     if (this.view?.dirty !== undefined) this.view.dirty = false;
     location.reload();
+  }
+
+  async renderTakesDir(el) {
+    const box = el?.querySelector('[data-r="takesdir"]');
+    if (!box) return;
+    const F = await import('./folders.js');
+    const d = await F.takesDir();
+    const left = d ? (await F.pendingTakes()).length : 0;
+    box.innerHTML = d ? `Dossier : <b>${esc(d.name)}</b>${left ? ` · ${left} prise${left > 1 ? 's' : ''} à copier` : ' · tout est copié'}` : 'Aucun dossier choisi pour l’instant.';
+    el.querySelector('[data-act="takes-now"]').hidden = !d;
+    el.querySelector('[data-act="takes-forget"]').hidden = !d;
+  }
+
+  /** Copie les nouvelles prises dans le dossier choisi sur cet ordinateur (sans rien demander si l'accès est déjà donné). */
+  async autoExportTakes({ request = false } = {}) {
+    const F = await import('./folders.js');
+    if (!F.supported()) return;
+    try {
+      const r = await F.exportTakes({ request });
+      this.takesNeed = r.need || 0;
+      if (r.n) toast(`${r.n} prise${r.n > 1 ? 's' : ''} copiée${r.n > 1 ? 's' : ''} dans « ${(await F.takesDir())?.name} »`, 5000);
+      this.dispatchEvent(new Event('takes'));
+    } catch (e) { console.warn('[enregistrements]', e); if (request) toast(`Copie impossible : ${e.message}`, 6000); }
   }
 
   registerSW() {

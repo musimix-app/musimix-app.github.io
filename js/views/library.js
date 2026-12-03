@@ -30,6 +30,7 @@ export class LibraryView {
           <button class="btn primary" data-act="import">${icon('plus')} Ajouter un morceau</button>
         </div>
         <div data-r="jobs"></div>
+        <div data-r="takes"></div>
         <div data-r="content"></div>
       </main>`;
     this.el = el;
@@ -47,6 +48,9 @@ export class LibraryView {
     // partages suivis (liens d'amis) : nouveaux morceaux et mises à jour, tout seuls
     setTimeout(() => import('./shared.js').then((m) => m.checkShares()).then((n) => { if (n && this.el) { this._pull(); toast(`${n} morceau${n > 1 ? 'x' : ''} partagé${n > 1 ? 's' : ''} reçu${n > 1 ? 's' : ''}`); } }).catch(() => {}), 1500);
     setTimeout(() => scanLibraryLevels(), 3000); // repère les pistes vides de tous les morceaux, tranquillement
+    this._tk = () => this.renderTakes();
+    this.app.addEventListener('takes', this._tk);
+    this.renderTakes();
     this._jobs = () => this.renderJobs();
     this.app.addEventListener('jobs', this._jobs);
     this.render();
@@ -56,6 +60,7 @@ export class LibraryView {
   close() {
     this.app.studio.removeEventListener('change', this._st);
     this.app.removeEventListener('jobs', this._jobs);
+    this.app.removeEventListener('takes', this._tk);
     this.app.sync.removeEventListener('change', this._sy);
     this.app.sync.removeEventListener('pulled', this._pull);
     this.el?.remove();
@@ -138,6 +143,13 @@ export class LibraryView {
     }).join('');
   }
 
+  renderTakes() {
+    const box = this.el?.querySelector('[data-r="takes"]');
+    if (!box) return;
+    const n = this.app.takesNeed || 0;
+    box.innerHTML = n ? `<div class="callout" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${n} prise${n > 1 ? 's' : ''} à copier dans ton dossier « Mes enregistrements ».</span><button class="btn small primary" data-act="takes-allow">Copier</button></div>` : '';
+  }
+
   renderJobs() {
     const box = this.el?.querySelector('[data-r="jobs"]');
     if (!box) return;
@@ -170,6 +182,7 @@ export class LibraryView {
       else if (a === 'compo') this.app.go('#/compo');
       else if (a === 'studio') this.app.studioDialog();
       else if (a === 'refresh') this.app.refresh();
+      else if (a === 'takes-allow') this.app.autoExportTakes({ request: true });
       else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
       else if (a === 'job-cancel') { this.app.jobs.get(act.dataset.k)?.abort?.(); }
       else if (a === 'song-menu') { e.stopPropagation(); this.songMenu(act, act.closest('[data-id]').dataset.id); }
