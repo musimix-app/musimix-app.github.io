@@ -1970,3 +1970,11 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 /* Rétablir : la flèche d'Annuler, retournée */
 .redo-i .i { transform: scaleX(-1); }
 @media (max-width: 520px) { .edit-acts .redo-i span { display: none; } }
+
+/* Repères des parties */
+.marks-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.marks-list li { display: grid; grid-template-columns: 1fr 84px auto auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.marks-list .mk-t { width: 100%; font: inherit; font-variant-numeric: tabular-nums; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--ink); }
+.marks-list .mk-t.bad { border-color: #d33; }
+.marks-play { display: flex; gap: 10px; align-items: center; margin: 4px 0 8px; }
+.marks-play .note { font-variant-numeric: tabular-nums; }

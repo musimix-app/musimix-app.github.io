@@ -243,6 +243,50 @@ async function monoAt(blobs, sr) {
  * Cale les paroles (mot à mot) et les accords d'un morceau MusiMix. Ne modifie pas le morceau : renvoie
  * { lines (nouvelles lignes du doc), changes (accords déplacés), report }. getBlob(blobId) → Blob.
  */
+/**
+ * Fenêtres de temps des lignes pour le calage mot à mot (une aide, pas un calage imposé) :
+ *  - repères des parties posés à la main (song.sectionMarks : début de chaque partie) : les lignes d'une partie
+ *    ne peuvent pas être chantées avant son repère, ni après le repère de la partie suivante (±1,5 s) ;
+ *  - intro instrumentale écrite (accords avant les premières paroles) : la première ligne ne peut pas
+ *    tomber pendant l'intro (sa longueur est estimée d'après les accords entendus, ou le tempo).
+ */
+export function lineWindows(song, lines, lyr) {
+  const list = lyr.map(() => null);
+  const secOf = new Map();
+  let k = -1;
+  const labels = [];
+  lines.forEach((l) => { if (l.type === 'section') { k++; labels.push(l.label || ''); } secOf.set(l, k); });
+  // un repère dont la partie a changé de nom (texte modifié depuis) est ignoré
+  const marks = new Map((song.sectionMarks || []).filter((m) => m && m.t != null && (!m.label || !labels[m.n] || m.label === labels[m.n] || m.label.toLowerCase() === labels[m.n].toLowerCase())).map((m) => [m.n, m.t]));
+  const sorted = [...marks.entries()].sort((a, b) => a[0] - b[0]);
+  lyr.forEach((l, i) => {
+    const sec = secOf.get(l);
+    let min = null, max = null;
+    for (const [n, t] of sorted) { if (n <= sec) min = t - 1.5; else { max = t + 1.5; break; } }
+    if (min != null || max != null) list[i] = { min, max };
+  });
+  // intro : accords écrits avant la première ligne chantée
+  let intro = null;
+  const first = lines.indexOf(lyr[0]);
+  const introChords = lines.slice(0, Math.max(0, first)).reduce((n, l) => n + (l.chords?.length || 0), 0);
+  if (lyr.length && introChords >= 2 && !marks.size) {
+    const det = (song.detectedChords || []).filter((c) => c.name && c.name !== 'N').sort((a, b) => a.s - b.s);
+    const dc = det.filter((c, j) => !j || c.name !== det[j - 1].name);
+    if (dc.length > introChords) {
+      const t0 = dc[0].s, tEnd = dc[introChords].s;
+      intro = t0 + 0.6 * (tEnd - t0);
+    } else if (song.beats?.length > 8) {
+      const b = song.beats, d = [];
+      for (let j = 1; j < b.length; j++) d.push(b[j] - b[j - 1]);
+      d.sort((x, y) => x - y);
+      intro = b[0] + introChords * 4 * d[d.length >> 1] * 0.4;
+    }
+    if (intro != null && intro > 1) list[0] = { min: Math.max(list[0]?.min ?? 0, intro), max: list[0]?.max ?? null };
+    else intro = null;
+  }
+  return { list, intro };
+}
+
 export async function calibrate(song, getBlob, { onProgress = () => {}, words = true, chords = true } = {}) {
   const stem = (k) => song.stems.find((s) => s.kind === k && s.sep) || song.stems.find((s) => s.kind === k);
   const mix = song.stems.find((s) => s.kind === 'mix') || song.stems[0];
@@ -259,7 +303,9 @@ export async function calibrate(song, getBlob, { onProgress = () => {}, words = 
     const pcm = await monoAt([vb], 16000);
     await ask({ type: 'probs', pcm }, (p) => onProgress({ progress: 0.03 + 0.62 * p.progress, message: p.message }), [pcm.buffer]);
     onProgress({ progress: 0.66, message: 'Pose des mots sur la voix…' });
-    const res = await ask({ type: 'align', lines: lyr.map((l) => tokenize(l.text).map((x) => x.w)) });
+    const windows = lineWindows(song, lines, lyr);
+    if (windows.intro) report.introAt = windows.intro;
+    const res = await ask({ type: 'align', lines: lyr.map((l) => tokenize(l.text).map((x) => x.w)), windows: windows.list });
     const off = (song.prefs?.offset || 0) / 1000; // ancien minutage (LRC…) = temps audio + décalage
     lyr.forEach((l, i) => {
       const ws = res.words[i];

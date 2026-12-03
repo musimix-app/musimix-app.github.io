@@ -111,7 +111,16 @@ export function tokenizeWord(w, voc) {
  * Retourne { words: [[{ s, e, conf }]] (secondes), lines: [{ s, e, conf }] }.
  * gpen : pénalité du rembourrage entre deux lignes (plus grand = moins de passages ignorés).
  */
-export function ctcAlign(lp, T, voc, lines, { gpen = 4, frame = FRAME } = {}) {
+export function ctcAlign(lp, T, voc, lines, { gpen = 4, frame = FRAME, windows = null } = {}) {
+  if (windows?.some(Boolean)) {
+    // fenêtres de temps par ligne (intro, repères des parties) : une ligne ne peut pas être chantée hors de la sienne
+    const r = ctcAlignW(lp, T, voc, lines, gpen, frame, windows);
+    if (r) return r;
+  }
+  return ctcAlignW(lp, T, voc, lines, gpen, frame, null);
+}
+
+function ctcAlignW(lp, T, voc, lines, gpen, frame, windows) {
   const V = voc.V, BL = voc.blank;
   const kind = [], piece = [], owner = [];
   const add = (k, p = null, o = null) => { kind.push(k); piece.push(p); owner.push(o); };
@@ -137,6 +146,18 @@ export function ctcAlign(lp, T, voc, lines, { gpen = 4, frame = FRAME } = {}) {
   const U = uniq.length;
   const sIdx = Int32Array.from(piece.map((p) => (p ? pidx.get(p) : -1)));
   const kindA = Int8Array.from(kind);
+  // fenêtre (en trames) de la ligne de chaque état
+  let wMin = null, wMax = null;
+  if (windows) {
+    wMin = new Int32Array(N); wMax = new Int32Array(N).fill(T);
+    for (let s = 0; s < N; s++) {
+      if (kind[s] !== 1) continue;
+      const w = windows[Math.floor(owner[s] / 100000)];
+      if (!w) continue;
+      if (w.min != null) wMin[s] = Math.max(0, Math.floor(w.min / frame));
+      if (w.max != null) wMax[s] = Math.min(T, Math.ceil(w.max / frame));
+    }
+  }
   const j2 = new Uint8Array(N);
   for (let s = 2; s < N; s++) {
     if (kind[s] === 1 && kind[s - 2] === 1 && piece[s] !== piece[s - 2]) j2[s] = 1;
@@ -145,7 +166,9 @@ export function ctcAlign(lp, T, voc, lines, { gpen = 4, frame = FRAME } = {}) {
   const NEG = -1e30;
   let dp = new Float64Array(N).fill(NEG), nx = new Float64Array(N);
   const bp = new Int8Array(T * N);
-  const e0 = (s, t) => (kindA[s] === 0 ? bl[t] : kindA[s] === 2 ? gm[t] : em[t * U + sIdx[s]]);
+  const e0 = wMin
+    ? (s, t) => (kindA[s] === 0 ? bl[t] : kindA[s] === 2 ? gm[t] : (t < wMin[s] || t >= wMax[s]) ? NEG : em[t * U + sIdx[s]])
+    : (s, t) => (kindA[s] === 0 ? bl[t] : kindA[s] === 2 ? gm[t] : em[t * U + sIdx[s]]);
   dp[0] = e0(0, 0); if (N > 1) dp[1] = e0(1, 0);
   for (let t = 1; t < T; t++) {
     const base = t * N;
@@ -159,6 +182,7 @@ export function ctcAlign(lp, T, voc, lines, { gpen = 4, frame = FRAME } = {}) {
     const tmp = dp; dp = nx; nx = tmp;
   }
   let s = N > 1 && dp[N - 2] > dp[N - 1] ? N - 2 : N - 1;
+  if (windows && !(dp[s] > NEG / 2)) return null; // fenêtres impossibles à respecter : calage libre
   const path = new Int32Array(T);
   for (let t = T - 1; t >= 0; t--) { path[t] = s; s -= bp[t * N + s]; }
   // premières / dernières trames de chaque mot, et confiance (log-proba moyenne de ses morceaux)

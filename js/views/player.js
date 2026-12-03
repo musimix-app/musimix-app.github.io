@@ -3,7 +3,7 @@
 import { db } from '../db.js';
 import { esc, icon, fmtTime, toast, openMenu, drag, debounce, dialog, confirmBox } from '../ui.js';
 import { renderSheet, lyricLine, chordDisplay, songKey, uniqueChords } from '../render.js';
-import { chordTimeline, sectionsOf, tokenize, repairChordLines } from '../sheet.js';
+import { chordTimeline, sectionsOf, tokenize, repairChordLines, sectionLabelFr } from '../sheet.js';
 import { diagramSVG, voicings, chordFormula, loadChordDb, setSongShapes } from '../diagrams.js';
 import { LyricsEditing } from './chord-edit.js';
 import { ensureLevels, isEmptyStem } from '../levels.js';
@@ -1469,6 +1469,57 @@ export class PlayerView {
     });
   }
 
+  /** Repères des parties : le début de chaque partie (intro, couplet, refrain…), pour aider le calage mot à mot. */
+  marksDialog() {
+    const s = this.song;
+    const secs = [];
+    s.doc.lines.forEach((l, li) => { if (l.type === 'section') secs.push({ n: secs.length, li, label: l.label || sectionLabelFr(l.kind) }); });
+    if (!secs.length) { toast('Pas de parties dans ce morceau : ajoute [Intro], [Couplet], [Refrain]… dans l’éditeur'); return; }
+    const marks = new Map((s.sectionMarks || []).filter((m) => m.t != null).map((m) => [m.n, m]));
+    const cur = (x) => { const m = marks.get(x.n); return m && (!m.label || m.label === x.label) ? m.t : null; };
+    const shown = (x) => this.sections.find((y) => y.li === x.li)?.t ?? null;
+    const f = (t) => (t == null ? '' : `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`);
+    const parse = (v) => { v = String(v).trim().replace(',', '.'); if (!v) return null; const m = v.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return m ? (+(m[1] || 0)) * 60 + +m[2] : NaN; };
+    const d = dialog(`<div class="dlg marks-d">
+      <h2>Repères des parties</h2>
+      <p class="note">Indique quand commence chaque partie. Ce n’est qu’une aide : le calage reste fait sur la voix, mot à mot, mais il ne pourra plus mettre les paroles d’une partie avant son début ou dans la suivante. Le plus simple : lance la lecture et touche <b>Maintenant</b> au début de chaque partie. Laisse vide si tu ne sais pas.</p>
+      <ul class="marks-list">${secs.map((x) => `<li data-n="${x.n}"><b>${esc(x.label)}</b>
+        <input type="text" inputmode="decimal" class="mk-t" value="${f(cur(x))}" placeholder="${shown(x) != null ? f(shown(x)) : 'm:ss'}" aria-label="Début de ${esc(x.label)}">
+        <button type="button" class="btn small" data-m="now">Maintenant</button>
+        <button type="button" class="icon-btn" data-m="go" aria-label="Écouter à partir de là">${icon('play')}</button></li>`).join('')}</ul>
+      <div class="marks-play"><button type="button" class="btn" data-m="pp">${icon('play')} Lecture / pause</button><span class="note" data-r="mk-now">0:00.0</span></div>
+      <div class="actions"><button type="button" class="btn ghost danger" data-m="clear">Tout effacer</button><span style="flex:1"></span><button class="btn ghost" data-close="">Fermer</button><button type="button" class="btn primary" data-m="cal">Enregistrer et recaler</button></div></div>`, { cls: 'marks-dlg' });
+    const el = d.el;
+    const tick = () => { if (!el.isConnected) return; el.querySelector('[data-r="mk-now"]').textContent = f(this.engine.currentTime); this._mkRaf = requestAnimationFrame(tick); };
+    tick();
+    const save = async () => {
+      const out = [];
+      let bad = false;
+      el.querySelectorAll('.marks-list li').forEach((li) => {
+        const n = +li.dataset.n, t = parse(li.querySelector('.mk-t').value);
+        if (Number.isNaN(t)) { bad = true; li.querySelector('.mk-t').classList.add('bad'); return; }
+        li.querySelector('.mk-t').classList.remove('bad');
+        if (t != null) out.push({ n, label: secs[n].label, t: Math.max(0, +t.toFixed(2)) });
+      });
+      if (bad) { toast('Un temps n’est pas lisible : écris-le comme 1:23.5'); return false; }
+      if (out.length) s.sectionMarks = out; else delete s.sectionMarks;
+      await db.putSong(s);
+      return true;
+    };
+    el.addEventListener('change', (e) => { if (e.target.matches('.mk-t')) save(); });
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      const li = b.closest('li[data-n]');
+      const m = b.dataset.m;
+      if (m === 'now') { li.querySelector('.mk-t').value = f(this.engine.currentTime); await save(); toast(`${secs[+li.dataset.n].label} : ${f(this.engine.currentTime)}`, 1500); }
+      else if (m === 'go') { const t = parse(li.querySelector('.mk-t').value) ?? shown(secs[+li.dataset.n]); if (t != null && !Number.isNaN(t)) { await this.engine.seek(Math.max(0, t - 1)); if (!this.engine.playing) this.engine.play(); } }
+      else if (m === 'pp') this.togglePlay();
+      else if (m === 'clear') { el.querySelectorAll('.mk-t').forEach((x) => { x.value = ''; }); await save(); toast('Repères effacés'); }
+      else if (m === 'cal') { if (await save()) { d.close(); this.calibrateAudio(); } }
+    });
+  }
+
   async calibrateAudio() {
     if (this._autoBusy) { toast('Un calage est déjà en cours, patiente…'); return; }
     const s = this.song;
@@ -1506,6 +1557,8 @@ export class PlayerView {
       const ch = res.changes;
       box.innerHTML = `<p><b>${r.words}</b> mots posés sur la voix (${r.lines} lignes)${r.chords ? `, <b>${r.chords}</b> accords posés sur l’audio` : ''}.${r.shift ? ` Grille et audio décalés de ${r.shift} demi-ton${r.shift > 1 ? 's' : ''} (capo ou accordage) : pris en compte.` : ''}</p>
         ${ch.length ? `<p>${ch.length} accord${ch.length > 1 ? 's changent' : ' change'} de mot :</p><ul class="cal-list">${ch.slice(0, 80).map((c) => `<li><b class="ch">${esc(c.name)}</b> <s>${esc(c.from)}</s> → <b>${esc(c.to)}</b><small>${esc(c.line)}</small></li>`).join('')}</ul>` : '<p>Aucun accord ne change de mot : ta grille était déjà bien placée.</p>'}
+        ${r.introAt ? `<p class="note">Intro instrumentale prise en compte : les paroles ne commencent pas avant ${fmtTime(r.introAt)}. Si ce n’est pas juste, pose les <b>Repères des parties</b> (Préparation).</p>` : ''}
+        ${s.sectionMarks?.length ? `<p class="note">${s.sectionMarks.length} repère${s.sectionMarks.length > 1 ? 's' : ''} de partie pris en compte.</p>` : ''}
         ${r.lowConf ? `<p class="note">${r.lowConf} ligne${r.lowConf > 1 ? 's' : ''} à vérifier (vocalises, chœurs, ou texte un peu différent de ce qui est chanté).</p>` : ''}
         ${r.keptLrc ? `<p class="note">${r.keptLrc} ligne${r.keptLrc > 1 ? 's gardent' : ' garde'} le minutage du LRC (la voix n’y était pas assez claire).</p>` : ''}
         <p class="note">Tu pourras revenir en arrière : menu ⋯ → « Annuler le calage ».</p>`;
@@ -2462,6 +2515,7 @@ export class PlayerView {
       <div class="prep-acts">
         ${act('sep', 'mix', 'Séparation des pistes', sepInfo(s) ? `actuelle : ${sepInfo(s).name}${s.sepVersions?.length ? ` · ${s.sepVersions.length} autre${s.sepVersions.length > 1 ? 's' : ''} gardée${s.sepVersions.length > 1 ? 's' : ''}` : ''} · refaire, comparer` : 'pas encore faite')}
         ${act('cal', 'tap', 'Caler paroles et accords sur l’audio', 'chaque mot sur la voix, chaque accord sur le bon mot')}
+        ${act('marks', 'list', 'Repères des parties', s.sectionMarks?.length ? `${s.sectionMarks.length} posé${s.sectionMarks.length > 1 ? 's' : ''} · aident le calage` : 'début de l’intro, du couplet, du refrain… : aide le calage')}
         ${s.calUndo ? act('cal-undo', 'undo', 'Annuler le dernier calage', '') : ''}
         <div class="prep-off"><span><b>Décalage des paroles</b><small>+ : plus tôt · « Auto » écoute la voix</small></span><span class="row-r"><span class="stepper"><button type="button" data-p="off-">−</button><output data-r="poff">${fmtOffset(p.offset)}</output><button type="button" data-p="off+">+</button></span> <button type="button" class="btn small ghost" data-p="off-auto">Auto</button></span></div>
         ${act('sync', 'tap', 'Synchroniser à la main', 'tape le rythme ligne par ligne')}
@@ -2487,6 +2541,7 @@ export class PlayerView {
         all: () => this.app.separateDialog(s),
         sep: () => this.sepDialog(),
         cal: () => this.calibrateAudio(),
+        marks: () => this.marksDialog(),
         'cal-undo': () => this.undoCalibration(),
         'off-auto': () => this.autoLyrics(),
         sync: () => this.app.go(`#/edit/${id}/sync`),

@@ -85,7 +85,7 @@ self.onmessage = async (e) => {
     else if (type === 'probs') { await load(id); await probs(id, e.data.pcm); post({ id, type: 'done', result: { T } }); }
     else if (type === 'align') {
       if (!lp) throw new Error('Rien à aligner : la voix n’a pas encore été écoutée');
-      const r = ctcAlign(lp, T, voc, e.data.lines, { gpen: e.data.gpen ?? 4 });
+      const r = ctcAlign(lp, T, voc, e.data.lines, { gpen: e.data.gpen ?? 4, windows: e.data.windows || null });
       post({ id, type: 'done', result: r });
     }
   } catch (err) {
