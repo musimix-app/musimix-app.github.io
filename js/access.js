@@ -26,7 +26,7 @@ export async function hashEmail(e) {
 }
 
 /** Lien d'invitation ouvert : on garde l'identifiant de la liste d'accès sur cet appareil. */
-export function rememberInvite(fileId) { const s = state(); s.invite = fileId; save(s); }
+export function rememberInvite(fileId, sponsor = null) { const s = state(); s.invite = fileId; if (sponsor) s.sponsor = sponsor; save(s); }
 
 /**
  * Qui est là ? Rend { ok, role } ou { ok: false, why: 'login' | 'noinvite' | 'unknown' | 'suspended' | 'offline', email }.
@@ -42,9 +42,20 @@ export async function resolve(app) {
   try {
     const list = await fetchShareFile(st.invite);
     const me = list?.guests?.[await hashEmail(email)];
-    if (!me) { save({ ...st, role: null, email }); return { ok: false, why: 'unknown', email }; }
-    if (me.s !== 'active') { save({ ...st, role: null, email, status: me.s }); return { ok: false, why: 'suspended', email }; }
+    if (!me) {
+      // arrivé avec le lien d'un invité : accepté d'office (si l'administrateur le permet), il est prévenu
+      const sp = st.sponsor && list?.guests?.[st.sponsor];
+      if (sp?.s === 'active' && list.invites !== false) {
+        save({ ...st, role: list.auto === false ? null : 'guest', email, share: null, checked: Date.now(), status: list.auto === false ? 'pending' : 'active' });
+        sendReport({ force: true, list });
+        if (list.auto === false) return { ok: false, why: 'pending', email };
+        return { ok: true, role: 'guest', provisional: true };
+      }
+      save({ ...st, role: null, email }); return { ok: false, why: 'unknown', email };
+    }
+    if (me.s !== 'active') { save({ ...st, role: null, email, status: me.s }); if (me.s === 'pending') sendReport({ list }); return { ok: false, why: me.s === 'pending' ? 'pending' : 'suspended', email }; }
     save({ ...st, role: 'guest', email, share: me.f || null, checked: Date.now(), status: 'active' });
+    sendReport({ list });
     if (me.f) {
       const S = await import('./views/shared.js');
       await S.followShare(me.f, { managed: true });
@@ -67,4 +78,121 @@ export async function saveGuestsDoc(doc) { doc.updatedAt = Date.now(); await db.
 export function recipients(song, doc) {
   const w = song.sharedWith || {};
   return doc.guests.filter((g) => (w.guests || []).includes(g.id) || (w.groups || []).some((x) => (g.groups || []).includes(x)));
+}
+
+// ───────────────────────────────────────────── invitations entre invités, rapports ──
+// Un invité peut inviter quelqu'un : un lien d'invitation qui porte son empreinte (« parrain »).
+// Chaque invité envoie à l'ouverture un petit rapport CHIFFRÉ pour l'administrateur (seul à pouvoir le lire) :
+// son adresse, sa dernière utilisation, son appareil, les personnes qu'il a invitées. Le canal : ntfy.sh
+// (comme le mode « En direct »), sur un sujet publié dans la liste d'accès. L'administrateur relève les
+// rapports à chaque synchro : les personnes invitées sont ajoutées (acceptées d'office, ou en attente).
+
+const NTFY = 'https://ntfy.sh';
+const b64 = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+export async function makeAdminKeys() {
+  const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+  return { pub: await crypto.subtle.exportKey('jwk', k.publicKey), priv: await crypto.subtle.exportKey('jwk', k.privateKey) };
+}
+
+async function seal(obj, pubJwk) {
+  const pub = await crypto.subtle.importKey('jwk', pubJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, eph.privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ v: 1, e: await crypto.subtle.exportKey('jwk', eph.publicKey), iv: b64(iv), ct: b64(ct) });
+}
+
+export async function unseal(text, privJwk) {
+  try {
+    const m = JSON.parse(text);
+    if (m.v !== 1) return null;
+    const priv = await crypto.subtle.importKey('jwk', privJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+    const eph = await crypto.subtle.importKey('jwk', m.e, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const key = await crypto.subtle.deriveKey({ name: 'ECDH', public: eph }, priv, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(m.iv) }, key, unb64(m.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch { return null; }
+}
+
+/** Texte court de l'invitation (WhatsApp, SMS). */
+export function inviteText(to, link, from = 'Gabriel') {
+  return `${from} t’invite sur MusiMix 🎶 Ouvre ce lien, puis « Se connecter avec Google » avec ton adresse ${to} : ${link}`;
+}
+
+/** Mail d'invitation prêt à envoyer (ouvre la messagerie de l'appareil). */
+export function inviteMail(to, link, from = 'Gabriel') {
+  const subject = 'Invitation à MusiMix';
+  const body = `Bonjour,\n\n${from} t’invite sur MusiMix : paroles et accords synchronisés, pistes séparées, mixage, composition, accordeur.\n\n1. Ouvre ce lien (sur ton téléphone, ta tablette ou ton ordinateur) :\n${link}\n\n2. Touche « Se connecter avec Google » et choisis l’adresse ${to}.\n   Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.\n   Laisse la case Google Drive cochée : tes morceaux seront rangés dans ton propre Drive.\n\nÀ bientôt !`;
+  return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+/** Personnes que j'ai invitées (invité), gardées sur cet appareil. */
+export function myInvites() { try { return JSON.parse(localStorage.getItem('mmx-my-invites') || '[]'); } catch { return []; } }
+export function addMyInvite(email, name) {
+  const l = myInvites().filter((x) => x.email !== email);
+  l.push({ email, name, at: Date.now() });
+  try { localStorage.setItem('mmx-my-invites', JSON.stringify(l)); } catch { /* */ }
+}
+
+/** Lien d'invitation fait par un invité (porte son empreinte). */
+export async function guestInviteLink() {
+  const st = state();
+  if (!st.invite || !st.email) return '';
+  return `${location.origin}${location.pathname}#/invite/${st.invite}/${await hashEmail(st.email)}`;
+}
+
+/** Rapport chiffré pour l'administrateur (au plus toutes les 6 h, ou tout de suite si force). */
+export async function sendReport({ force = false, list = null } = {}) {
+  const st = state();
+  if (!st.invite || !st.email || st.role === 'admin') return;
+  if (!force && Date.now() - (st.reported || 0) < 6 * 3600 * 1000) return;
+  try {
+    list ||= await fetchShareFile(st.invite);
+    if (!list?.topic || !list?.key) return;
+    const body = await seal({
+      email: st.email, by: st.sponsor || null, seen: Date.now(),
+      app: window.Capacitor?.isNativePlatform?.() ? 'android' : /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'ordinateur',
+      invites: myInvites(),
+    }, list.key);
+    await fetch(`${NTFY}/${list.topic}`, { method: 'POST', body });
+    save({ ...state(), reported: Date.now() });
+  } catch (e) { console.warn('[rapport]', e); }
+}
+
+/** Administrateur : relève les rapports des invités et met la liste à jour. Rend true si elle a changé. */
+export async function readReports(doc) {
+  if (!doc.topic || !doc.keys?.priv) return false;
+  let txt = '';
+  try { const r = await fetch(`${NTFY}/${doc.topic}/json?poll=1&since=all`); if (!r.ok) return false; txt = await r.text(); } catch { return false; }
+  const removed = new Set(doc.removed || []);
+  let changed = false;
+  const byEmail = new Map(doc.guests.map((g) => [g.email, g]));
+  const uidS = () => Math.random().toString(36).slice(2, 10);
+  for (const line of txt.split('\n')) {
+    if (!line.trim()) continue;
+    let ev; try { ev = JSON.parse(line); } catch { continue; }
+    if (ev.event !== 'message' || !ev.message) continue;
+    const r = await unseal(ev.message, doc.keys.priv);
+    if (!r?.email) continue;
+    const email = String(r.email).toLowerCase();
+    let g = byEmail.get(email);
+    const sponsor = r.by ? doc.guests.find((x) => x.hash === r.by) : null;
+    // quelqu'un qui est entré avec le lien d'un invité, et pas encore dans la liste
+    if (!g && sponsor && !removed.has(await hashEmail(email)) && !isAdminEmail(email)) {
+      g = { id: uidS(), name: email.split('@')[0], email, groups: [], status: doc.autoAccept === false ? 'pending' : 'active', at: Date.now(), by: sponsor.id };
+      doc.guests.push(g); byEmail.set(email, g); changed = true;
+    }
+    if (g && (r.seen || 0) > (g.seen || 0)) { g.seen = r.seen; g.app = r.app; changed = true; }
+    // les personnes que cet invité a invitées
+    if (g && g.status === 'active') for (const inv of r.invites || []) {
+      const e2 = String(inv.email || '').toLowerCase();
+      if (!e2 || byEmail.has(e2) || isAdminEmail(e2) || removed.has(await hashEmail(e2))) continue;
+      const n = { id: uidS(), name: inv.name || e2.split('@')[0], email: e2, groups: [], status: doc.autoAccept === false ? 'pending' : 'active', at: inv.at || Date.now(), by: g.id };
+      doc.guests.push(n); byEmail.set(e2, n); changed = true;
+    }
+  }
+  return changed;
 }

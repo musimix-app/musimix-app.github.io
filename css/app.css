@@ -2024,3 +2024,5 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 .g-grp:empty { display: none; }
 .g-acts { display: flex; gap: 6px; align-items: start; grid-row: 1; grid-column: 2; }
 .sw-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; max-height: 34vh; overflow: auto; }
+.g-list li.wait { border-color: var(--chord); background: color-mix(in srgb, var(--chord) 8%, transparent); }
+.inv-send { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }

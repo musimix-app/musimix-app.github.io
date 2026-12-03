@@ -40,9 +40,9 @@ class App extends EventTarget {
     await this.applyTheme();
     this.engine.userLatency = ((await this.prefs()).latency || 0) / 1000;
     // lien d'invitation : on retient la liste d'accès de l'administrateur
-    const inv = location.hash.match(/^#\/invite\/([\w-]+)/);
+    const inv = location.hash.match(/^#\/invite\/([\w-]+)(?:\/([0-9a-f]{32}))?/);
     const A = await import('./access.js');
-    if (inv) { A.rememberInvite(inv[1]); history.replaceState(null, '', location.pathname + '#/'); }
+    if (inv) { A.rememberInvite(inv[1], inv[2] || null); history.replaceState(null, '', location.pathname + '#/'); }
     if (await this.sync.boot()) return;  // part chez Google renouveler la connexion, revient aussitôt
     // accès : toi (administrateur) ou un invité de ta liste ; « suivre en direct » reste ouvert à tous
     if (!/^#\/suivre\//.test(location.hash)) {
@@ -797,6 +797,10 @@ class App extends EventTarget {
           <p class="note">Choisis une fois un dossier de cet ordinateur (par exemple Musique › MusiMix) : toutes tes prises, y compris celles faites sur la tablette, y sont copiées toutes seules, un dossier par morceau, prêtes pour Cubase ou Audition.</p>
           <p data-r="takesdir" class="note"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="takes-choose">${icon('folder')} Choisir le dossier</button><button class="btn ghost" data-act="takes-now">Copier maintenant</button><button class="btn ghost" data-act="takes-forget">Oublier ce dossier</button></div></div>` : ''}
+        ${!this.isAdmin ? `<div class="group"><h2>Inviter quelqu’un</h2>
+          <p class="note">Tu peux ouvrir MusiMix à quelqu’un : il lui faut un compte Google (souvent son Gmail).</p>
+          <form class="g-add" data-r="ginv"><input name="name" placeholder="Prénom" aria-label="Prénom"><input name="email" type="email" placeholder="son adresse Google" aria-label="Adresse e-mail" required><button class="btn primary small">Inviter</button></form>
+          <p class="note" data-r="ginv-l"></p></div>` : ''}
         ${this.isAdmin ? `<div class="group"><h2>Invités</h2>
           <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
           <p class="note" data-r="guests-sum"></p>
@@ -815,6 +819,7 @@ class App extends EventTarget {
     this.settingsEl = el;
     this.mount(el);
     this.renderTakesDir(el);
+    if (!this.isAdmin) this.renderMyInvites(el);
     if (this.isAdmin) import('./access.js').then(async (A) => { const d = await A.guestsDoc(); const b = el.querySelector('[data-r="guests-sum"]'); if (b) b.textContent = d.guests.length ? `${d.guests.length} invité${d.guests.length > 1 ? 's' : ''} · ${d.guests.filter((g) => g.status === 'suspended').length} suspendu${d.guests.filter((g) => g.status === 'suspended').length > 1 ? 's' : ''}` : 'Aucun invité pour l’instant.'; });
     const sync = () => {
       el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || (g.dataset.g === 'theme' ? 'auto' : 'guitar')))));
@@ -885,6 +890,48 @@ class App extends EventTarget {
 
   get isAdmin() { return this.role !== 'guest'; }
 
+  /** Choix du moyen d'envoi d'une invitation : e-mail, WhatsApp, SMS, ou partage du téléphone. */
+  async sendInvite(to, link, from) {
+    const A = await import('./access.js');
+    const txt = A.inviteText(to, link, from);
+    const d = dialog(`<div class="dlg"><h2>Envoyer l’invitation</h2><p class="note">À ${esc(to)} : le message est prêt, avec le lien.</p>
+      <div class="inv-send"><button class="btn" data-s="mail">✉ E-mail</button><button class="btn" data-s="wa">WhatsApp</button><button class="btn" data-s="sms">SMS</button>${navigator.share ? '<button class="btn" data-s="share">Autre…</button>' : ''}<button class="btn ghost" data-s="copy">Copier le message</button></div>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`);
+    d.el.addEventListener('click', async (e) => {
+      const k = e.target.closest('[data-s]')?.dataset.s;
+      if (!k) return;
+      if (k === 'mail') location.href = A.inviteMail(to, link, from);
+      if (k === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
+      if (k === 'sms') location.href = `sms:?&body=${encodeURIComponent(txt)}`;
+      if (k === 'share') navigator.share({ title: 'Invitation MusiMix', text: txt }).catch(() => {});
+      if (k === 'copy') { try { await navigator.clipboard.writeText(txt); toast('Message copié'); } catch { toast('Copie impossible'); } }
+    });
+  }
+
+  /** Invité : ses invitations. */
+  async renderMyInvites(el) {
+    const A = await import('./access.js');
+    const box = el.querySelector('[data-r="ginv-l"]'), form = el.querySelector('[data-r="ginv"]');
+    if (!box || !form) return;
+    const list = A.myInvites();
+    box.innerHTML = list.length ? `Tu as invité : ${list.map((x) => esc(x.name || x.email)).join(', ')}` : '';
+    if (form._b) return;
+    form._b = true;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(form), email = String(f.get('email')).trim().toLowerCase(), name = String(f.get('name') || '').trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Adresse e-mail invalide'); return; }
+      A.addMyInvite(email, name);
+      A.sendReport({ force: true });
+      const link = await A.guestInviteLink();
+      form.reset();
+      this.renderMyInvites(el);
+      if (!link) { toast('Invitation enregistrée'); return; }
+      const me = A.state().email || 'Un ami';
+      this.sendInvite(email, link, name ? me.split('@')[0] : me.split('@')[0]);
+    });
+  }
+
   // ─────────────────────────────────────────────────────── invités (administrateur) ──
 
   async guestsDialog() {
@@ -900,6 +947,9 @@ class App extends EventTarget {
       <h3 class="prep-h">Groupes</h3>
       <div data-r="groups"></div>
       <form class="g-add" data-r="addgroup"><input name="g" placeholder="Nouveau groupe (ex. Mon groupe, Élèves)" aria-label="Nom du groupe" required><button class="btn small">Créer</button></form>
+      <h3 class="prep-h">Réglages</h3>
+      <label class="check"><input type="checkbox" data-opt="guestInvites" ${doc.guestInvites !== false ? 'checked' : ''}> Mes invités peuvent inviter d’autres personnes</label>
+      <label class="check"><input type="checkbox" data-opt="autoAccept" ${doc.autoAccept !== false ? 'checked' : ''}> Accepter d’office les personnes qu’ils invitent (sinon : à valider ici)</label>
       <h3 class="prep-h">Liste</h3>
       <div data-r="list"></div>
       <p class="note">Une suspension prend effet à la prochaine ouverture de MusiMix chez l’invité (au plus tard 7 jours s’il reste hors ligne). Tes changements partent à la prochaine synchro.</p>
@@ -911,10 +961,14 @@ class App extends EventTarget {
         : link ? `<p class="note">Envoie ce <b>lien d’invitation</b> à chaque invité (le même pour tous) : il l’ouvre une fois, puis se connecte avec son compte Google.</p><div class="g-link"><input readonly value="${esc(link)}" data-r="lk"><button class="btn small" data-g="copy">Copier</button>${navigator.share ? '<button class="btn small" data-g="send">Envoyer…</button>' : ''}</div>`
           : '<p class="note">Le lien d’invitation apparaîtra après la prochaine synchro (quelques secondes après avoir ajouté un invité).</p>';
       el.querySelector('[data-r="groups"]').innerHTML = doc.groups.length ? `<div class="g-chips">${doc.groups.map((g) => `<span class="g-chip">${esc(g.name)} <small>${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length}</small><button type="button" data-gdel="${g.id}" aria-label="Supprimer le groupe ${esc(g.name)}">×</button></span>`).join('')}</div>` : '<p class="note">Aucun groupe.</p>';
-      el.querySelector('[data-r="list"]').innerHTML = doc.guests.length ? `<ul class="g-list">${doc.guests.map((g) => `<li data-id="${g.id}" class="${g.status === 'suspended' ? 'off' : ''}">
-          <div class="g-who"><b>${esc(g.name || g.email)}</b><small>${esc(g.email)}${g.status === 'suspended' ? ' · <b>suspendu</b>' : ''}</small></div>
+      const when = (t) => { if (!t) return 'jamais connecté'; const d = (Date.now() - t) / 864e5; return d < 1 / 24 ? 'à l’instant' : d < 1 ? `il y a ${Math.round(d * 24)} h` : d < 2 ? 'hier' : `il y a ${Math.round(d)} jours`; };
+      const by = (g) => (g.by ? doc.guests.find((x) => x.id === g.by)?.name || 'un invité' : null);
+      const order = [...doc.guests].sort((a, b) => (a.status === 'pending' ? -1 : 0) - (b.status === 'pending' ? -1 : 0) || (b.seen || 0) - (a.seen || 0));
+      el.querySelector('[data-r="list"]').innerHTML = doc.guests.length ? `<ul class="g-list">${order.map((g) => `<li data-id="${g.id}" class="${g.status === 'suspended' ? 'off' : ''}${g.status === 'pending' ? ' wait' : ''}">
+          <div class="g-who"><b>${esc(g.name || g.email)}</b><small>${esc(g.email)}${g.status === 'suspended' ? ' · <b>suspendu</b>' : ''}${g.status === 'pending' ? ' · <b>demande en attente</b>' : ''}</small>
+            <small>${when(g.seen)}${g.app ? ` · ${esc(g.app)}` : ''}${by(g) ? ` · invité par ${esc(by(g))}` : ''}</small></div>
           <div class="g-grp">${doc.groups.map((x) => `<label class="check small"><input type="checkbox" data-gg="${x.id}" ${(g.groups || []).includes(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>
-          <div class="g-acts"><button class="btn small" data-g="toggle">${g.status === 'suspended' ? 'Réactiver' : 'Suspendre'}</button><button class="btn small ghost danger" data-g="del">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="note">Aucun invité pour l’instant.</p>';
+          <div class="g-acts">${g.status === 'pending' ? `<button class="btn small primary" data-g="accept">Accepter</button><button class="btn small ghost danger" data-g="del">Refuser</button>` : `<button class="btn small ghost" data-g="mail" title="Envoyer l’invitation (e-mail, WhatsApp, SMS)">✉ Inviter</button><button class="btn small" data-g="toggle">${g.status === 'suspended' ? 'Réactiver' : 'Suspendre'}</button><button class="btn small ghost danger" data-g="del">Supprimer</button>`}</div></li>`).join('')}</ul>` : '<p class="note">Aucun invité pour l’instant.</p>';
     };
     const commit = async () => { await A.saveGuestsDoc(doc); render(); sy.run(); };
     render();
@@ -924,10 +978,13 @@ class App extends EventTarget {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Adresse e-mail invalide'); return; }
       if (A.isAdminEmail(email)) { toast('C’est ton adresse d’administrateur'); return; }
       if (doc.guests.some((g) => g.email === email)) { toast('Cet invité est déjà dans la liste'); return; }
-      doc.guests.push({ id: uidS(), name, email, groups: [], status: 'active', at: Date.now() });
+      const h = await A.hashEmail(email);
+      doc.removed = (doc.removed || []).filter((x) => x !== h); // réintégré à la main
+      doc.guests.push({ id: uidS(), name, email, hash: h, groups: [], status: 'active', at: Date.now() });
       e.target.reset();
       await commit();
-      toast(`${name || email} ajouté : envoie-lui le lien d’invitation`, 5000);
+      if (sy.inviteLink()) this.sendInvite(email, sy.inviteLink());
+      else toast(`${name || email} ajouté : son invitation pourra partir après la prochaine synchro (bouton ✉ dans la liste)`, 6000);
     });
     el.querySelector('[data-r="addgroup"]').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -938,6 +995,8 @@ class App extends EventTarget {
       await commit();
     });
     el.addEventListener('change', async (e) => {
+      const op = e.target.closest('[data-opt]');
+      if (op) { doc[op.dataset.opt] = op.checked; await commit(); return; }
       const cb = e.target.closest('[data-gg]');
       if (!cb) return;
       const g = doc.guests.find((x) => x.id === cb.closest('li').dataset.id);
@@ -961,10 +1020,13 @@ class App extends EventTarget {
       const li = b.closest('li[data-id]');
       const g = doc.guests.find((x) => x.id === li?.dataset.id);
       if (!g) return;
+      if (k === 'mail') { if (!sy.inviteLink()) { toast('Le lien arrive à la prochaine synchro : réessaie dans quelques secondes'); return; } this.sendInvite(g.email, sy.inviteLink()); return; }
+      if (k === 'accept') { g.status = 'active'; await commit(); toast(`${g.name || g.email} : accès accepté`); return; }
       if (k === 'toggle') { g.status = g.status === 'suspended' ? 'active' : 'suspended'; await commit(); toast(g.status === 'suspended' ? `${g.name || g.email} : accès suspendu` : `${g.name || g.email} : accès rétabli`); }
       if (k === 'del') {
-        if (!(await confirmBox('Supprimer cet invité ?', `${g.name || g.email} n’aura plus accès à MusiMix. Ses propres morceaux restent dans son Drive ; ceux que tu lui partageais disparaissent de chez lui.`, { ok: 'Supprimer', danger: true }))) return;
+        if (!(await confirmBox(g.status === 'pending' ? 'Refuser cette demande ?' : 'Supprimer cet invité ?', `${g.name || g.email} n’aura plus accès à MusiMix, même si un autre invité l’invite à nouveau (tu pourras le réintégrer en l’ajoutant toi-même). Ses propres morceaux restent dans son Drive ; ceux que tu lui partageais disparaissent de chez lui.`, { ok: g.status === 'pending' ? 'Refuser' : 'Supprimer', danger: true }))) return;
         doc.guests = doc.guests.filter((x) => x.id !== g.id);
+        doc.removed = [...new Set([...(doc.removed || []), g.hash || (await A.hashEmail(g.email))])];
         await commit();
       }
     });
@@ -1005,6 +1067,7 @@ class App extends EventTarget {
       login: ['MusiMix est sur invitation', 'Connecte-toi avec le compte Google que tu as donné à Gabriel. Tes morceaux seront rangés dans ton propre Google Drive.'],
       noinvite: ['Il manque ton lien d’invitation', `Tu es connecté avec ${email}. Ouvre le lien d’invitation que Gabriel t’a envoyé, sur cet appareil.`],
       unknown: ['Pas encore invité', `L’adresse ${email} n’est pas dans la liste des invités. Demande à Gabriel de l’ajouter, ou connecte-toi avec une autre adresse.`],
+      pending: ['Demande envoyée', `Gabriel doit valider l’accès de ${email}. Reviens un peu plus tard (ou touche Réessayer).`],
       suspended: ['Accès suspendu', `L’accès de ${email} à MusiMix est suspendu. Contacte Gabriel.`],
       offline: ['Connexion nécessaire', 'MusiMix doit vérifier ton accès en ligne (au moins une fois tous les 7 jours). Connecte-toi à Internet puis réessaie.'],
     }[acc.why] || ['Accès impossible', ''];

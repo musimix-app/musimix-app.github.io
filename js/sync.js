@@ -569,6 +569,17 @@ export class Sync extends EventTarget {
       const local = await db.get('guests', null);
       if (remote && (!local || (remote.updatedAt || 0) > (local.updatedAt || 0))) { gdoc = remote; await db.set('guests', remote); n++; }
       else gdoc = local;
+      // première fois : clés du canal chiffré des rapports, sujet ntfy
+      const A = await import('./access.js');
+      gdoc ||= { updatedAt: 0, guests: [], groups: [] };
+      let ch = false;
+      if (!gdoc.keys) { gdoc.keys = await A.makeAdminKeys(); ch = true; }
+      if (!gdoc.topic) { gdoc.topic = 'mmx-' + [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, '0')).join(''); ch = true; }
+      for (const g of gdoc.guests) if (g.email && !g.hash) { g.hash = await A.hashEmail(g.email); ch = true; }
+      // rapports des invités : dernière utilisation, personnes qu'ils ont invitées
+      if (await A.readReports(gdoc)) ch = true;
+      for (const g of gdoc.guests) if (g.email && !g.hash) g.hash = await A.hashEmail(g.email);
+      if (ch) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); n++; }
       if (gdoc && (!remote || (gdoc.updatedAt || 0) > (remote.updatedAt || 0))) await this.putSmall({ fileId: q[0]?.id, name: 'invites.json', folder: folderMain, appProperties: { kind: 'invites' }, data: JSON.stringify(gdoc) });
     }
     const guests = gdoc?.guests || [];
@@ -578,11 +589,12 @@ export class Sync extends EventTarget {
     // un dossier par invité (créé une fois, gardé dans la liste privée)
     let docChanged = false;
     for (const g of guests) {
+      if (g.status === 'pending') continue; // en attente : pas encore de dossier
       if (!(await this.folderOk(g.share))) { g.share = await this.makePublicFolder(`MusiMix – pour ${g.name || g.email}`, { musimixGuest: g.id }); docChanged = true; }
     }
     if (docChanged) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); this.again = true; }
     const targets = [{ folder, list: pub, main: true }];
-    for (const g of guests) targets.push({ folder: g.share, list: songs.filter((x) => recipients(x, gdoc).some((r) => r.id === g.id)) });
+    for (const g of guests) if (g.share) targets.push({ folder: g.share, list: songs.filter((x) => recipients(x, gdoc).some((r) => r.id === g.id)) });
     const all = new Map();
     for (const t of targets) for (const x of t.list) all.set(x.id, x);
 
@@ -637,8 +649,9 @@ export class Sync extends EventTarget {
     for (const [bid, fid] of rAudio) if (!keep.has(bid)) { await this.api(`${API}/files/${fid}`, { method: 'DELETE' }, 'none').catch(() => {}); rAudio.delete(bid); }
     // liste d'accès publique (les adresses n'y figurent pas : seulement leur empreinte)
     if (admin) {
-      const acc = { format: 'musimix-acces-1', guests: {} };
-      for (const g of guests) if (g.email) acc.guests[await hashEmail(g.email)] = { s: g.status === 'suspended' ? 'suspended' : 'active', f: g.share };
+      const acc = { format: 'musimix-acces-1', topic: gdoc.topic, key: gdoc.keys?.pub, invites: gdoc.guestInvites !== false, auto: gdoc.autoAccept !== false, guests: {} };
+      for (const h of gdoc.removed || []) acc.guests[h] = { s: 'removed' };
+      for (const g of guests) if (g.email) acc.guests[await hashEmail(g.email)] = { s: ['suspended', 'pending'].includes(g.status) ? g.status : 'active', f: g.status === 'pending' ? null : g.share };
       const sig = JSON.stringify(acc);
       if (!rAccess || this.conf.accessSig !== sig) {
         const f = await this.putSmall({ fileId: rAccess?.id, name: 'acces.json', folder, appProperties: { kind: 'access' }, data: sig });
