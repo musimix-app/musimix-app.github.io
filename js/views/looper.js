@@ -34,6 +34,7 @@ export class LooperView {
   async open() {
     const e = this.eng;
     Object.assign(e.prefs, load(PREFS_KEY, {}));
+    if (e.prefs.mode === 'fixed') e.prefs.mode = 'metro';
     window.__mmxLooper = e; // pour le diagnostic
     this.ctl = load(CTL_KEY, DEFAULT_CTL);
     const el = document.createElement('section');
@@ -59,6 +60,7 @@ export class LooperView {
             <div class="lp-chords" data-r="chords"></div>
             <button class="lp-main" data-a="main"><span class="lp-main-i" data-r="mi"></span><b data-r="ml"></b><small data-r="ms"></small></button>
             <div class="lp-beats" data-r="beats"></div>
+            <div class="lp-count" data-r="count" aria-live="assertive"></div>
           </div>
           <div class="lp-status" data-r="status"></div>
           <div class="lp-tr">
@@ -183,11 +185,12 @@ export class LooperView {
     const key = `${e.bars}/${e.beatsPerBar}/${e.chords.map((c) => c.join(',')).join('|')}`;
     if (key !== this._ticksFor) this.drawTicks();
     // bouton principal
-    let ic = 'rec', label = 'Enregistrer', sub = e.prefs.mode === 'fixed' ? `${e.prefs.fixedBars} mesures à ${e.prefs.fixedBpm} BPM` : 'appuie, joue, rappuie';
+    let ic = 'rec', label = 'Enregistrer', sub = e.prefs.mode === 'metro' ? `décompte à ${e.prefs.fixedBpm} BPM${+e.prefs.fixedBars ? ` · ${e.prefs.fixedBars} mesures` : ''}` : 'appuie, joue, rappuie';
     if (e.state === 'analyzing') { ic = 'sparkle'; label = 'Calage…'; sub = 'tempo, mesures, accords'; }
     else if (e.state === 'countin') { ic = 'metro'; label = 'Décompte'; sub = 'appuie pour annuler'; }
     else if (rec?.kind === 'first') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini'; }
     else if (rec?.kind === 'fixed') { ic = 'rec'; label = 'Enregistre'; sub = 's’arrête au bout du tour'; }
+    else if (rec?.kind === 'metro') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini : la fin se cale sur la mesure'; }
     else if (rec?.kind === 'layer') { ic = 'check'; label = 'Valider la couche'; sub = e.prefs.layerEnd === 'cycle' ? 's’arrête au bout du tour' : 'appuie à la fin'; }
     else if (e.hasLoop) { ic = 'layers'; label = 'Superposer'; sub = e.playing ? 'ajoute une couche' : 'relance et enregistre'; }
     this.$('mi').innerHTML = icon(ic);
@@ -206,7 +209,7 @@ export class LooperView {
     const st = this.$('status');
     st.innerHTML = e.hasLoop
       ? `<span><b>${e.bars}</b> mesure${e.bars > 1 ? 's' : ''}</span><span><b>${Math.round(e.bpm)}</b> BPM</span><span><b>${e.beatsPerBar}</b>/4</span>${e.key ? `<span><b>${esc(keyFr(e.key))}</b></span>` : ''}<span>${fmtSec(e.L)} le tour</span>`
-      : `<span>${e.prefs.mode === 'fixed' ? 'Mode fixé : décompte, puis le tour se ferme tout seul' : 'Mode libre : MusiMix trouve le début, le tempo et la fin'}</span>`;
+      : `<span>${e.prefs.mode === 'metro' ? `Métronome à <b>${e.prefs.fixedBpm}</b> BPM · décompte ${e.prefs.countBars > 1 ? 'de 2 mesures' : 'd’une mesure'} · casque conseillé` : 'Mode libre : MusiMix trouve le début, le tempo et la fin'}</span>`;
     this.renderSetup();
     this.renderTracks();
     this.renderSmart();
@@ -217,12 +220,17 @@ export class LooperView {
     if (!e.hasLoop) {
       const p = e.prefs;
       box.innerHTML = `
-        <div class="lp-row"><b>Première boucle</b><span class="seg"><button data-mode="free" class="${p.mode === 'free' ? 'on' : ''}">Libre</button><button data-mode="fixed" class="${p.mode === 'fixed' ? 'on' : ''}">Fixée</button></span></div>
-        ${p.mode === 'fixed' ? `
-        <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="fbpm-">−</button><output>${p.fixedBpm} BPM</output><button data-a="fbpm+">+</button></span></div>
-        <div class="lp-row"><span>Longueur</span><span class="stepper"><button data-a="fbars-">−</button><output>${p.fixedBars} mes.</output><button data-a="fbars+">+</button></span></div>
-        <div class="lp-row"><span>Décompte (1 mesure)</span><label class="switch"><input type="checkbox" data-p="countIn" ${p.countIn ? 'checked' : ''}><i></i></label></div>`
-        : '<p class="note">Appuie sur Enregistrer, joue ta suite d’accords (une ou deux fois), puis rappuie. Les silences du début et de la fin sont retirés, et la boucle se ferme pile sur la mesure.</p>'}
+        <div class="lp-row"><b>Première boucle</b><span class="seg"><button data-mode="metro" class="${p.mode === 'metro' ? 'on' : ''}">Métronome</button><button data-mode="free" class="${p.mode === 'free' ? 'on' : ''}">Libre</button></span></div>
+        ${p.mode === 'metro' ? `
+        <div class="lp-tempo">
+          <div class="lp-bpm"><button data-a="fbpm-" aria-label="Moins vite">−</button><label><input type="number" inputmode="numeric" min="40" max="240" step="1" value="${p.fixedBpm}" data-k="fbpm" aria-label="Tempo"><small>BPM</small></label><button data-a="fbpm+" aria-label="Plus vite">+</button></div>
+          <button class="lp-tap" data-a="tap"><b>Tap</b><small data-r="tapinfo">tape 4 fois en rythme</small></button>
+          <button class="lp-listen ${e.previewing ? 'on' : ''}" data-a="preview">${icon(e.previewing ? 'stop' : 'metro')}<small>${e.previewing ? 'Arrêter' : 'Écouter'}</small></button>
+        </div>
+        <div class="lp-row"><span>Longueur</span><span class="seg">${[[0, 'Auto'], [2, '2'], [4, '4'], [8, '8'], [16, '16']].map(([v, l]) => `<button data-fbars="${v}" class="${+p.fixedBars === v ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+        <div class="lp-row"><span>Décompte</span><span class="seg"><button data-cbars="1" class="${(+p.countBars || 1) === 1 ? 'on' : ''}">1 mesure</button><button data-cbars="2" class="${+p.countBars === 2 ? 'on' : ''}">2 mesures</button></span></div>
+        <p class="note">${+p.fixedBars ? `Après le décompte (3, 2, 1, Go), tu joues ${p.fixedBars} mesures : la boucle se ferme toute seule.` : 'Après le décompte (3, 2, 1, Go), tu joues, puis tu rappuies quand tu as fini : MusiMix arrondit à la mesure.'} Mets ton casque pour que le clic ne s’enregistre pas.</p>`
+        : '<p class="note">Sans métronome : appuie sur Enregistrer, joue ta suite d’accords (une ou deux fois), puis rappuie. MusiMix retire les silences, trouve ton tempo et ferme la boucle pile sur la mesure.</p>'}
         <div class="lp-row"><span>Mesure</span><span class="seg"><button data-bpb="4" class="${e.beatsPerBar === 4 ? 'on' : ''}">4 temps</button><button data-bpb="3" class="${e.beatsPerBar === 3 ? 'on' : ''}">3 temps</button></span></div>`;
       return;
     }
@@ -318,8 +326,23 @@ export class LooperView {
       meter.style.transform = `scaleX(${Math.min(1, Math.sqrt(e.level) * 1.2)})`;
       meter.classList.toggle('hot', e.level > 0.9);
       if (!e.ctx) return;
+      const cnt = this.$('count');
+      const ci = e.countIn;
+      if (ci) {
+        const now = e.heardNow(), left = Math.ceil((ci.origin - now) / ci.period - 1e-3);
+        let txt = '';
+        if (now < ci.t0) txt = '';
+        else if (left > 0) txt = String(left);
+        else if (now - ci.origin < 0.7) txt = 'Go';
+        if (cnt.textContent !== txt) { cnt.textContent = txt; cnt.className = 'lp-count' + (txt ? ' on' : '') + (txt === 'Go' ? ' go' : ''); if (txt) { void cnt.offsetWidth; cnt.classList.add('pop'); } }
+      } else if (cnt.textContent) { cnt.textContent = ''; cnt.className = 'lp-count'; }
       let frac = 0, beat = -1;
-      if (e.recording?.kind === 'first') {
+      if (e.recording?.kind === 'metro' && e.heardNow() >= e.recording.from) {
+        const d = e.heardNow() - e.recording.from, bd = e.barDur;
+        frac = (d % bd) / bd;
+        beat = Math.floor(d / e.period);
+        this.$('ms').textContent = `mesure ${Math.floor(d / bd) + 1} · rappuie quand tu as fini`;
+      } else if (e.recording?.kind === 'first') {
         // première boucle : l'anneau se remplit doucement (durée inconnue)
         const d = e.heardNow() - e.recording.from;
         frac = (d % 8) / 8;
@@ -379,8 +402,9 @@ export class LooperView {
       case 'half': await e.adjustFirst({ bpm: e.bpm / 2, bars: Math.max(1, Math.round(e.bars / 2)) }); break;
       case 'double': await e.adjustFirst({ bpm: e.bpm * 2, bars: e.bars * 2 }); break;
       case 'once': await e.adjustFirst({ bars: e.bars / 2 }); e.suggest.twice = false; this.render(); break;
-      case 'fbpm-': case 'fbpm+': e.prefs.fixedBpm = Math.max(40, Math.min(220, e.prefs.fixedBpm + (a === 'fbpm+' ? 1 : -1))); this.savePrefs(); this.render(); break;
-      case 'fbars-': case 'fbars+': e.prefs.fixedBars = Math.max(1, Math.min(32, e.prefs.fixedBars + (a === 'fbars+' ? 1 : -1))); this.savePrefs(); this.render(); break;
+      case 'fbpm-': case 'fbpm+': this.setBpm(e.prefs.fixedBpm + (a === 'fbpm+' ? 1 : -1)); break;
+      case 'tap': this.tap(); break;
+      case 'preview': await e.preview(!e.previewing); break;
       case 'settings': this.settingsDialog(); break;
       case 'sessions': this.sessionsDialog(); break;
       case 'export': this.exportDialog(); break;
@@ -399,8 +423,10 @@ export class LooperView {
   onClick(ev) {
     const e = this.eng;
     const inB = ev.target.closest('[data-in]'); if (inB) { this.chooseInput(inB.dataset.in); return; }
-    const md = ev.target.closest('[data-mode]'); if (md) { e.prefs.mode = md.dataset.mode; this.savePrefs(); this.render(); return; }
+    const md = ev.target.closest('[data-mode]'); if (md) { if (md.dataset.mode !== 'metro' && e.previewing) e.preview(false); e.prefs.mode = md.dataset.mode; this.savePrefs(); this.render(); return; }
     const bp = ev.target.closest('[data-bpb]'); if (bp) { e.beatsPerBar = +bp.dataset.bpb; this.render(); return; }
+    const fb = ev.target.closest('[data-fbars]'); if (fb) { e.prefs.fixedBars = +fb.dataset.fbars; this.savePrefs(); this.render(); return; }
+    const cb = ev.target.closest('[data-cbars]'); if (cb) { e.prefs.countBars = +cb.dataset.cbars; this.savePrefs(); this.render(); return; }
     const add = ev.target.closest('[data-add]'); if (add) { e.addSmart(add.dataset.add).then(() => this.render()); return; }
     const b = ev.target.closest('[data-a]'); if (!b) return;
     const tEl = b.closest('[data-t]');
@@ -430,6 +456,7 @@ export class LooperView {
     const p = ev.target.dataset.p;
     if (p) { e.prefs[p] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value; this.savePrefs(); this.render(); return; }
     const k = ev.target.dataset.k;
+    if (k === 'fbpm') { const v = +ev.target.value; if (v >= 30) this.setBpm(v); return; }
     if (k && (k === 'style' || k === 'sound' || k === 'kit')) {
       const t = e.tracks.find((x) => x.id === ev.target.closest('[data-t]')?.dataset.t);
       if (t) e.setProp(t, k, ev.target.value, true);
@@ -437,6 +464,33 @@ export class LooperView {
   }
 
   savePrefs() { store(PREFS_KEY, this.eng.prefs); }
+
+  setBpm(v) {
+    const e = this.eng;
+    e.prefs.fixedBpm = Math.max(40, Math.min(240, Math.round(v)));
+    this.savePrefs();
+    if (e.previewing) e.metroTicker(e.ctx.currentTime + 0.05);
+    this.render();
+  }
+
+  /** Tempo au tap : moyenne des derniers intervalles (on recommence après 2 s sans taper). */
+  tap() {
+    const e = this.eng, now = performance.now();
+    if (!this.taps || now - this.taps[this.taps.length - 1] > 2000) this.taps = [];
+    this.taps.push(now);
+    if (this.taps.length > 9) this.taps.shift();
+    // un petit clic pour sentir le tap
+    try { e.click(e.ctx.currentTime + 0.005, this.taps.length === 1); } catch { /* */ }
+    const info = this.$('tapinfo');
+    if (this.taps.length < 2) { if (info) info.textContent = 'encore…'; return; }
+    const iv = []; for (let i = 1; i < this.taps.length; i++) iv.push(this.taps[i] - this.taps[i - 1]);
+    // écarte un tap raté (intervalle très différent de la médiane)
+    const med = [...iv].sort((x, y) => x - y)[iv.length >> 1];
+    const ok = iv.filter((x) => Math.abs(x - med) < med * 0.25);
+    const bpm = 60000 / (ok.reduce((a, b) => a + b, 0) / ok.length);
+    this.setBpm(bpm);
+    const inf = this.$('tapinfo'); if (inf) inf.textContent = `${this.taps.length} taps · ${Math.round(bpm)} BPM`;
+  }
 
   // ── commandes : clavier, pédale MIDI, vraie pédale de loop
   match(bind) {

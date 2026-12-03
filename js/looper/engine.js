@@ -50,7 +50,7 @@ export class LoopEngine extends EventTarget {
     this.playing = false;
     this.bpm = 100; this.beatsPerBar = 4; this.bars = 4; this.L = 0; this.origin = 0;
     this.chords = []; this.key = null;
-    this.prefs = { mode: 'free', countIn: true, metro: false, metroRec: true, latencyMs: 0, layerStart: 'now', layerEnd: 'press', fills: true, fixedBars: 4, fixedBpm: 90, kit: 'drums' };
+    this.prefs = { mode: 'metro', countIn: true, metro: false, metroRec: true, latencyMs: 0, layerStart: 'now', layerEnd: 'press', fills: true, fixedBars: 0, fixedBpm: 90, countBars: 1, kit: 'drums' };
     this.chunks = []; // derniers morceaux reçus (tampon de 3 s)
     this.level = 0;
     this.session = { id: uid(), name: 'Session du ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }), createdAt: Date.now() };
@@ -125,9 +125,10 @@ export class LoopEngine extends EventTarget {
   // ── bouton principal
   async main() {
     await this.init(); await this.resume();
-    if (this.state === 'analyzing' || this.state === 'countin') { if (this.state === 'countin') this.cancelRecording(); return; }
+    if (this.state === 'analyzing') return;
+    if (this.state === 'countin') { this.cancelRecording(); return; }
     if (this.recording) return this.stopRecording();
-    if (!this.hasLoop) return this.prefs.mode === 'fixed' ? this.startFixed() : this.startFirst();
+    if (!this.hasLoop) { this.stopTicker(); this.previewing = false; return this.prefs.mode === 'metro' ? this.startFixed() : this.startFirst(); }
     if (!this.playing) this.play();
     return this.startLayer();
   }
@@ -139,24 +140,53 @@ export class LoopEngine extends EventTarget {
     this.changed();
   }
 
+  /** Métronome seul (avant l'enregistrement) : un clic par temps à partir de `from`. */
+  metroTicker(from, { accentEvery = this.beatsPerBar } = {}) {
+    this.stopTicker();
+    const period = 60 / this.prefs.fixedBpm;
+    let k = 0;
+    const tick = () => {
+      const horizon = this.ctx.currentTime + 0.25;
+      while (from + k * period < horizon) { const t = from + k * period; if (t > this.ctx.currentTime - 0.01) this.click(t, k % accentEvery === 0); k++; }
+      this._ticker = setTimeout(tick, 40);
+    };
+    tick();
+  }
+  stopTicker() { clearTimeout(this._ticker); this._ticker = null; }
+
+  /** Écoute du tempo choisi, avant d'enregistrer. */
+  async preview(on) {
+    await this.init(); await this.resume();
+    this.previewing = !!on;
+    if (on) this.metroTicker(this.ctx.currentTime + 0.08); else this.stopTicker();
+    this.emit('change');
+  }
+
+  /** Mode métronome : décompte (3, 2, 1, Go), puis enregistrement calé sur le tempo choisi. */
   async startFixed() {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
-    this.bpm = this.prefs.fixedBpm; this.bars = this.prefs.fixedBars; this.L = this.bars * this.barDur;
+    this.previewing = false;
+    this.bpm = this.prefs.fixedBpm;
+    const fixedBars = +this.prefs.fixedBars || 0;
     const t0 = this.ctx.currentTime + 0.15;
-    const pre = this.prefs.countIn ? this.barDur : 0;
-    for (let b = 0; b < (pre ? this.beatsPerBar : 0); b++) this.click(t0 + b * this.period, b === 0, true);
-    this.origin = t0 + pre;
+    const countBeats = Math.max(1, Math.round((+this.prefs.countBars || 1) * this.beatsPerBar));
+    this.origin = t0 + countBeats * this.period;
+    this.countIn = { t0, origin: this.origin, beats: countBeats, period: this.period };
+    // clics : décompte, puis pendant l'enregistrement (au casque)
+    this.metroTicker(t0);
     this.state = 'countin';
-    this.recording = { kind: 'fixed', from: this.origin - 0.05, chunks: [], to: this.origin + this.L };
-    this.firstPending = true;
-    this.startScheduler();
-    this.playing = true;
+    if (fixedBars) {
+      this.bars = fixedBars; this.L = this.bars * this.barDur;
+      this.recording = { kind: 'fixed', from: this.origin - 0.05, chunks: [], to: this.origin + this.L };
+      clearTimeout(this._autoStop);
+      this._autoStop = setTimeout(() => this.recording?.kind === 'fixed' && this.stopRecording(), (this.origin + this.L - this.ctx.currentTime) * 1000 + 220);
+    } else {
+      this.L = 0;
+      this.recording = { kind: 'metro', from: this.origin, chunks: [] };
+    }
     this.changed();
     clearTimeout(this._cntT);
-    this._cntT = setTimeout(() => { if (this.state === 'countin') { this.state = 'playing'; this.changed(); } }, pre * 1000 + 150);
-    // fin automatique au bout du tour
-    clearTimeout(this._autoStop);
-    this._autoStop = setTimeout(() => this.recording?.kind === 'fixed' && this.stopRecording(), (this.origin + this.L - this.ctx.currentTime) * 1000 + 220);
+    this._cntT = setTimeout(() => { if (this.state === 'countin') { this.state = 'recording'; this.changed(); } }, (this.origin - this.ctx.currentTime) * 1000 + 60);
   }
 
   startLayer() {
@@ -174,7 +204,7 @@ export class LoopEngine extends EventTarget {
     this.changed();
   }
 
-  cancelRecording() { clearTimeout(this._autoStop); clearTimeout(this._cntT); if (this.recording?.kind === 'fixed' && !this.tracks.length) { this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
+  cancelRecording() { clearTimeout(this._autoStop); clearTimeout(this._cntT); this.countIn = null; if ((this.recording?.kind === 'fixed' || this.recording?.kind === 'metro') && !this.tracks.length) { this.stopTicker(); this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
 
   async stopRecording(endAt) {
     const rec = this.recording;
@@ -185,20 +215,50 @@ export class LoopEngine extends EventTarget {
     await new Promise((r) => setTimeout(r, rec.kind === 'first' ? 120 : 90));
     this.recording = null;
     if (rec.kind === 'first') return this.finishFirst(rec, to);
+    if (rec.kind === 'metro') return this.finishMetro(rec, to);
     const x = this.render(rec.chunks, rec.from, to);
     if (rec.kind === 'fixed') {
-      this.firstPending = false;
-      if (!this.hasSound(x)) { this.emit('error', 'Rien entendu sur cette entrée : la boucle n’est pas gardée'); this.stop(); this.L = 0; this.state = 'idle'; this.changed(); return; }
+      this.countIn = null;
+      if (!this.hasSound(x)) { this.stopTicker(); this.emit('error', 'Rien entendu sur cette entrée : la boucle n’est pas gardée'); this.L = 0; this.state = 'idle'; this.changed(); return; }
       const t = this.placeLayer(x, rec.from, 1);
-      this.state = 'playing';
       await this.analyzeChords(t);
-      this.addTrack(t, true);
+      this.startLoopFromRecording(t);
       return;
     }
     if (!this.hasSound(x)) { this.emit('error', 'Couche vide : rien n’a été entendu'); this.changed(); return; }
     const d = to - rec.from;
     const mult = d <= this.L * 1.5 ? 1 : Math.min(8, Math.round(d / this.L));
     this.addTrack(this.placeLayer(x, rec.from, mult), true);
+  }
+
+  /** Boucle enregistrée au métronome : le tempo et le début sont connus, MusiMix trouve le nombre de mesures. */
+  async finishMetro(rec, to) {
+    this.countIn = null;
+    this.state = 'analyzing'; this.changed();
+    // un peu après l'appui : la résonance de la dernière note se fond au début
+    await new Promise((r) => setTimeout(r, 60));
+    const x = this.render(rec.chunks, rec.from, Math.max(to, this.heardNow()));
+    const sr = this.ctx.sampleRate;
+    const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar, bpm: this.prefs.fixedBpm, start: 0 });
+    if (a.error) { this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    this.first = { x, sr, a, start: 0, fixedOrigin: true };
+    this.bpm = this.prefs.fixedBpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
+    this.L = this.bars * this.barDur;
+    this.suggest = { ...suggestStyle({ bpm: this.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
+    const t = this.cutFirst();
+    this.startLoopFromRecording(t, { first: true });
+    this.emit('analyzed', a);
+  }
+
+  /** Enchaîne la lecture sans s'arrêter : l'origine reste le « Go » du décompte. */
+  startLoopFromRecording(t, extra = {}) {
+    this.stopTicker();
+    this.playing = true;
+    this.state = 'playing';
+    this.addTrack(t, true, extra);
+    this.startScheduler();
+    this.midiClock?.start(this.origin);
+    this.changed();
   }
 
   hasSound(x) { let p = 0; for (let i = 0; i < x.length; i += 8) p = Math.max(p, Math.abs(x[i])); return p > 0.004; }
@@ -621,6 +681,7 @@ export class LoopEngine extends EventTarget {
   }
 
   async dispose() {
+    this.stopTicker();
     this.stop();
     await this.closeInput();
     clearTimeout(this._saveT);

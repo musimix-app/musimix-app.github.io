@@ -156,6 +156,8 @@ const cos = (a, b) => { let d = 0, n1 = 0, n2 = 0; for (let i = 0; i < 12; i++) 
 export async function analyzeFirstLoop(x, sr, opts = {}) {
   const act = activity(x, sr);
   if (!act || act.end - act.start < 0.6) return { error: 'Je n’ai presque rien entendu : vérifie l’entrée choisie et son volume.' };
+  // début imposé (enregistrement au métronome : le « Go » est le premier temps)
+  if (opts.start != null) act.start = opts.start;
   const beatsPerBar = opts.beatsPerBar || 4;
   const x22 = await resample(x, sr, ANALYSIS_SR);
   const a22 = Math.floor(act.start * ANALYSIS_SR), e22 = Math.min(x22.length, Math.ceil(act.end * ANALYSIS_SR));
