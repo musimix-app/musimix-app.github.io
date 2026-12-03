@@ -3,14 +3,14 @@
 
 import { db } from '../db.js';
 import { esc, icon, fmtTime, toast } from '../ui.js';
-import { readShare, fetchShareFile } from '../sync.js';
+import { readShare, fetchShareFile, readShareFile } from '../sync.js';
 
 /** Partages suivis (liens ouverts) : leurs morceaux arrivent et se mettent à jour tout seuls dans la bibliothèque. */
 export async function followedShares() { return (await db.get('shares', [])) || []; }
-export async function followShare(folder, { managed = false } = {}) {
+export async function followShare(folder, { managed = false, from = '' } = {}) {
   const list = await followedShares();
   const cur = list.find((x) => x.folder === folder);
-  if (!cur) { list.push({ folder, at: Date.now(), managed }); await db.set('shares', list); }
+  if (!cur) { list.push({ folder, at: Date.now(), managed, ...(from ? { from } : {}) }); await db.set('shares', list); }
   else if (managed && !cur.managed) { cur.managed = true; cur.checked = 0; await db.set('shares', list); }
 }
 
@@ -49,9 +49,24 @@ export async function addShared(folder, it) {
 
 let checking = null;
 /** Va voir les partages suivis : nouveaux morceaux ajoutés, morceaux modifiés mis à jour. Renvoie le nombre de changements. */
+let inboxAt = 0;
+/** Invité : lit les boîtes des autres invités (annuaire de la liste d'accès) et suit ce qu'ils lui envoient. */
+async function checkInbox(force) {
+  if (!force && Date.now() - inboxAt < 15 * 60 * 1000) return;
+  inboxAt = Date.now();
+  const A = await import('../access.js');
+  if (A.state().role !== 'guest') return;
+  const dir = await A.directory();
+  if (!dir.me) return;
+  const ppl = dir.people.filter((p) => p.o && p.h !== dir.me);
+  const boxes = await Promise.all(ppl.map((p) => readShareFile(p.o, 'boite.json').catch(() => null)));
+  for (let i = 0; i < ppl.length; i++) if (boxes[i]?.sends?.[dir.me]) await followShare(boxes[i].sends[dir.me], { managed: true, from: ppl[i].n });
+}
+
 export function checkShares({ force = false, onItem } = {}) {
   if (checking) return checking;
   checking = (async () => {
+    await checkInbox(force).catch((e) => console.warn('[boîtes]', e));
     const list = await followedShares();
     let n = 0;
     for (const sh of list) {

@@ -233,7 +233,7 @@ export class LibraryView {
       { icon: 'pdf', label: 'PDF / Imprimer', action: () => this.app.printSong(s) },
       this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(s) },
       { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(s) },
-      this.app.isAdmin && { icon: 'users', label: `Partager avec…${s.sharedWith && ((s.sharedWith.guests || []).length + (s.sharedWith.groups || []).length) ? ' (partagé)' : ''}`, action: () => this.app.shareWithDialog(s) },
+      { icon: 'users', label: `Partager avec…${s.sharedWith && ((s.sharedWith.guests || s.sharedWith.people || []).length + (s.sharedWith.groups || []).length) ? ' (partagé)' : ''}`, action: () => this.app.shareWithDialog(s) },
       { icon: 'upload', label: s.shared ? 'Ne plus partager par lien' : 'Partager par lien', action: () => this.app.toggleShare(s) },
       { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(s); download(blob, name); } },
       '-',

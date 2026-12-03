@@ -52,7 +52,13 @@ class App extends EventTarget {
       if (!acc.ok) { this.gate(acc); return; }
       this.role = acc.role;
       document.documentElement.dataset.role = acc.role;
-      if (acc.role === 'guest') import('./views/shared.js').then((m) => m.checkShares({ force: true })).then((k) => { if (k) this.sync.dispatchEvent(new Event('pulled')); }).catch(() => {});
+      if (acc.role === 'admin') this.sync.addEventListener('messages', async () => {
+        const A2 = await import('./access.js');
+        const n = ((await A2.guestsDoc()).messages || []).filter((m) => m.unread).length;
+        if (n && n !== this._msgN) toast(`${n} message${n > 1 ? 's' : ''} d’invité${n > 1 ? 's' : ''} : Aide → Messages`, 6000);
+        this._msgN = n; this.msgBadge(n);
+      });
+      import('./views/shared.js').then((m) => m.checkShares({ force: true })).then((k) => { if (k) this.sync.dispatchEvent(new Event('pulled')); }).catch(() => {});
     }
     await this.studio.init();
     persistStorage();
@@ -252,9 +258,11 @@ class App extends EventTarget {
       const el = helpPage();
       this.view = { close: () => el.remove() };
       document.title = 'Aide · MusiMix';
+      if (this.isAdmin) { el.querySelector('[data-r="contact-l"]').textContent = 'Messages des invités'; el.querySelector('.help-contact p').textContent = 'Les messages que tes invités t’envoient depuis cette page.'; this.msgBadge(this._msgN || 0); setTimeout(() => this.msgBadge(this._msgN || 0)); }
       el.addEventListener('click', (e) => {
         const a = e.target.closest('[data-act]')?.dataset.act;
         if (a === 'back') history.length > 1 ? history.back() : this.go('#/biblio');
+        if (a === 'contact') this.contactDialog();
         if (a === 'tour') { try { localStorage.removeItem('mmx-tour'); } catch { /* */ } toast('La visite se lancera à la prochaine ouverture de la préparation'); }
       });
       this.mount(el);
@@ -1153,6 +1161,7 @@ class App extends EventTarget {
   /** Partager un morceau avec des invités ou des groupes (cases à cocher). */
   async shareWithDialog(song) {
     const A = await import('./access.js');
+    if (!this.isAdmin) return this.guestShareDialog(song, A);
     const doc = await A.guestsDoc();
     if (!doc.guests.length) { if (await confirmBox('Aucun invité', 'Ajoute d’abord tes invités (Réglages → Invités).', { ok: 'Ouvrir les invités' })) this.guestsDialog(); return; }
     const w = song.sharedWith || { guests: [], groups: [] };
@@ -1172,6 +1181,84 @@ class App extends EventTarget {
     const n = A.recipients(fresh, doc).length;
     toast(n ? `Partagé avec ${n} personne${n > 1 ? 's' : ''} : ça part à la prochaine synchro` : 'Plus partagé avec tes invités', 5000);
     this.sync.run();
+  }
+
+  /** Invité : partager un morceau avec d'autres invités ou un groupe (annuaire publié par l'administrateur). */
+  async guestShareDialog(song, A) {
+    const dir = await A.directory();
+    const people = dir.people.filter((p) => p.h !== dir.me).sort((a, b) => (b.admin ? 1 : 0) - (a.admin ? 1 : 0) || a.n.localeCompare(b.n, 'fr'));
+    if (!people.length) { toast('Personne d’autre pour l’instant : invite quelqu’un dans les Réglages', 5000); return; }
+    const w = song.sharedWith || {};
+    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(song.title || 'Sans titre')} »</h2>
+      <p class="note">Le morceau (paroles, accords, pistes) arrive tout seul chez les personnes cochées, à leur prochaine ouverture de MusiMix. Décoche pour le retirer de chez elles.</p>
+      ${dir.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${dir.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${esc(g.id)}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.n)} <small class="note">(${g.m.length})</small></label>`).join('')}</div>` : ''}
+      <h3 class="prep-h">Personnes</h3><div class="sw-l">${people.map((p) => `<label class="check"><input type="checkbox" name="pe" value="${esc(p.h)}" ${(w.people || []).includes(p.h) ? 'checked' : ''}> ${esc(p.n)}</label>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
+    const form = d.el.querySelector('form');
+    if ((await d.done) !== 'ok') return;
+    const fd = new FormData(form);
+    const fresh = await db.getSong(song.id);
+    fresh.sharedWith = { people: fd.getAll('pe'), groups: fd.getAll('gr') };
+    if (!fresh.sharedWith.people.length && !fresh.sharedWith.groups.length) delete fresh.sharedWith;
+    await db.putSong(fresh);
+    Object.assign(song, { sharedWith: fresh.sharedWith, updatedAt: fresh.updatedAt });
+    const n = A.recipientHashes(fresh, dir).length;
+    if (n && !this.sync.enabled) { toast('Connecte d’abord Google Drive (Réglages) : le partage passe par ton Drive', 6000); return; }
+    toast(n ? `Partagé avec ${n} personne${n > 1 ? 's' : ''} : ça part tout de suite` : 'Plus partagé', 5000);
+    this.sync.run();
+  }
+
+  /** Aide : écrire à Gabriel (invité) ; l'administrateur voit les messages reçus. */
+  async contactDialog() {
+    const A = await import('./access.js');
+    if (this.isAdmin) return this.messagesDialog(A);
+    const d = dialog(`<form method="dialog" class="dlg contact-d"><h2>Écrire à Gabriel</h2>
+      <p class="note">Un souci, une question, une idée ? Ton message arrive directement dans son MusiMix, avec ton adresse pour qu’il te réponde.</p>
+      <div class="seg" data-r="kind"><button type="button" class="on" data-k="probleme">Un problème</button><button type="button" data-k="question">Une question</button><button type="button" data-k="idee">Une idée</button></div>
+      <label class="field">Ton message<textarea name="t" rows="6" placeholder="Explique ce qui se passe : sur quel morceau, ce que tu as touché, ce que tu voyais…"></textarea></label>
+      <label class="check"><input type="checkbox" name="song" ${this.view?.song ? 'checked' : ''} ${this.view?.song ? '' : 'disabled'}> Joindre le nom du morceau ouvert${this.view?.song ? ` (« ${esc(this.view.song.title || '')} »)` : ''}</label>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Envoyer</button></div></form>`, {
+      onOpen: (el) => el.querySelector('[data-r="kind"]').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (!b) return; el.querySelectorAll('[data-k]').forEach((x) => x.classList.toggle('on', x === b)); }),
+    });
+    const ok = await d.done;
+    const t = d.el.querySelector('textarea').value.trim();
+    if (ok !== 'ok') return;
+    if (!t) { toast('Le message est vide'); return; }
+    const kind = d.el.querySelector('[data-k].on')?.dataset.k || 'probleme';
+    const songT = d.el.querySelector('[name="song"]').checked && this.view?.song ? `\n\n[Morceau : ${this.view.song.title || ''}${this.view.song.artist ? ' – ' + this.view.song.artist : ''}]` : '';
+    await A.sendMessage(t + songT, kind);
+    toast('Message envoyé à Gabriel. Merci !', 4000);
+    if (this.sync.enabled) this.sync.run();
+  }
+
+  /** Administrateur : messages des invités. */
+  async messagesDialog(A) {
+    A ||= await import('./access.js');
+    const doc = await A.guestsDoc();
+    const ms = doc.messages || [];
+    const K = { probleme: 'Problème', question: 'Question', idee: 'Idée' };
+    const when = (t) => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const d = dialog(`<div class="dlg msgs-d"><h2>Messages des invités</h2>
+      ${ms.length ? `<ul class="msgs">${ms.map((m) => `<li class="${m.unread ? 'unread' : ''}"><div class="msg-h"><b>${esc(m.name || '')}</b><span class="pst ${m.kind === 'probleme' ? 'todo' : m.kind === 'idee' ? 'ok' : 'check'}">${K[m.kind] || 'Message'}</span><small class="note">${when(m.at)}</small></div>
+        <p>${esc(m.text).replace(/\n/g, '<br>')}</p>
+        <div class="msg-a">${m.email ? `<a class="btn small" href="mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent('MusiMix : ta ' + (K[m.kind] || 'demande').toLowerCase())}&body=${encodeURIComponent('Bonjour,\n\n\n\n> ' + m.text.split('\n').join('\n> '))}">Répondre par mail</a>` : ''}<button type="button" class="btn small ghost" data-del="${esc(m.id)}">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="note">Aucun message pour l’instant. Tes invités peuvent t’écrire depuis Aide → Écrire à Gabriel.</p>'}
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`);
+    d.el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del]');
+      if (!b) return;
+      const doc2 = await A.guestsDoc();
+      doc2.messages = (doc2.messages || []).filter((m) => m.id !== b.dataset.del);
+      await A.saveGuestsDoc(doc2);
+      b.closest('li').remove();
+      this.sync.run();
+    });
+    if (ms.some((m) => m.unread)) { ms.forEach((m) => { delete m.unread; }); await A.saveGuestsDoc(doc); this.msgBadge(0); this.sync.run(); }
+  }
+
+  /** Pastille « messages » (administrateur). */
+  msgBadge(n) {
+    document.documentElement.dataset.msgs = n || '';
+    document.querySelectorAll('[data-r="msg-n"]').forEach((x) => { x.textContent = n ? String(n) : ''; x.hidden = !n; });
   }
 
   /** Porte d'entrée : connexion Google, ou message si l'accès n'est pas (ou plus) ouvert. */

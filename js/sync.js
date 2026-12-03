@@ -584,8 +584,29 @@ export class Sync extends EventTarget {
     }
     const guests = gdoc?.guests || [];
     const pub = songs.filter((s) => s.shared);
-    const folder = await this.shareFolder(pub.length > 0 || guests.length > 0);
+    // invité : ses morceaux partagés avec d'autres invités (un dossier par destinataire) et ses messages
+    const A = await import('./access.js');
+    const dir = admin ? null : await A.directory();
+    const outMsgs = admin ? [] : await db.get('outMsgs', []);
+    const outF = { ...(this.conf.outF || {}) };
+    const byH = new Map();
+    if (!admin) for (const x of songs) if (x.sharedWith?.people || x.sharedWith?.groups) for (const h of A.recipientHashes(x, dir)) { if (!byH.has(h)) byH.set(h, []); byH.get(h).push(x); }
+    const folder = await this.shareFolder(pub.length > 0 || guests.length > 0 || byH.size > 0 || outMsgs.length > 0 || Object.keys(outF).length > 0);
     if (!folder) return n;
+    const outTargets = [];
+    if (!admin) {
+      for (const h of new Set([...byH.keys(), ...Object.keys(outF)])) {
+        if (!(await this.folderOk(outF[h]))) {
+          if (!byH.has(h)) { delete outF[h]; continue; }
+          const found = (await this.listQ(`appProperties has { key='musimixTo' and value='${h}' } and trashed=false`))[0]?.id;
+          const who = dir.people.find((x) => x.h === h)?.n || 'un invité';
+          outF[h] = found || await this.makePublicFolder(`MusiMix – pour ${who}`, { musimixTo: h });
+        }
+        outTargets.push({ folder: outF[h], list: byH.get(h) || [] });
+      }
+      const c0 = this.conf; c0.outF = outF; lsSet(c0);
+      if (A.setOut(folder)) A.sendReport({ force: true });
+    }
     // un dossier par invité (créé une fois, gardé dans la liste privée)
     let docChanged = false;
     for (const g of guests) {
@@ -595,13 +616,15 @@ export class Sync extends EventTarget {
     if (docChanged) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); this.again = true; }
     const targets = [{ folder, list: pub, main: true }];
     for (const g of guests) if (g.share) targets.push({ folder: g.share, list: songs.filter((x) => recipients(x, gdoc).some((r) => r.id === g.id)) });
+    targets.push(...outTargets);
     const all = new Map();
     for (const t of targets) for (const x of t.list) all.set(x.id, x);
 
     const files = await this.listAll(folder);
     const rAudio = new Map();
     let rAccess = null;
-    for (const f of files) { const ap = f.appProperties || {}; if (ap.bid) rAudio.set(ap.bid, f.id); else if (f.name === 'acces.json') rAccess = f; }
+    let rBox = null;
+    for (const f of files) { const ap = f.appProperties || {}; if (ap.bid) rAudio.set(ap.bid, f.id); else if (f.name === 'acces.json') rAccess = f; else if (f.name === 'boite.json') rBox = f; }
     // pistes : une seule fois, dans le dossier principal
     const keep = new Set();
     for (const x of all.values()) {
@@ -647,9 +670,33 @@ export class Sync extends EventTarget {
       }
     }
     for (const [bid, fid] of rAudio) if (!keep.has(bid)) { await this.api(`${API}/files/${fid}`, { method: 'DELETE' }, 'none').catch(() => {}); rAudio.delete(bid); }
+    // boîte de l'invité : dossiers préparés pour chaque destinataire, messages pour l'administrateur
+    if (!admin) {
+      const box = { format: 'musimix-boite-1', from: dir.me, sends: outF, messages: outMsgs.slice(-30) };
+      const sig = JSON.stringify(box);
+      if (!rBox || this.conf.boxSig !== sig) { await this.putSmall({ fileId: rBox?.id, name: 'boite.json', folder, appProperties: { kind: 'box' }, data: sig }); const c = this.conf; c.boxSig = sig; lsSet(c); n++; }
+    }
+    // administrateur : boîtes des invités (messages, morceaux qu'ils m'envoient), au plus toutes les 10 min
+    if (admin && Date.now() - (this.conf.boxesAt || 0) > 10 * 60000) {
+      const me = await hashEmail(this.conf.email);
+      const S = await import('./views/shared.js');
+      let ch = false;
+      for (const g of guests) {
+        if (!g.out || g.status !== 'active') continue;
+        const box = await readShareFile(g.out, 'boite.json').catch(() => null);
+        if (!box) continue;
+        if (A.addBoxMessages(gdoc, g, box)) ch = true;
+        if (box.sends?.[me]) await S.followShare(box.sends[me], { managed: true, from: g.name });
+      }
+      if (ch) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); this.dispatchEvent(new Event('messages')); this.again = true; }
+      const c = this.conf; c.boxesAt = Date.now(); lsSet(c);
+    }
+    if (admin && gdoc?.messages?.some((m) => m.unread)) this.dispatchEvent(new Event('messages'));
     // liste d'accès publique (les adresses n'y figurent pas : seulement leur empreinte)
     if (admin) {
-      const acc = { format: 'musimix-acces-1', topic: gdoc.topic, key: gdoc.keys?.pub, invites: gdoc.guestInvites !== false, auto: gdoc.autoAccept !== false, guests: {} };
+      const dirA = await A.directory();
+      const acc = { format: 'musimix-acces-1', topic: gdoc.topic, key: gdoc.keys?.pub, invites: gdoc.guestInvites !== false, auto: gdoc.autoAccept !== false, guests: {},
+        dir: [{ h: dirA.me, n: 'Gabriel', o: null, admin: true }, ...dirA.people.map(({ h, n, o }) => ({ h, n, o }))], groups: dirA.groups };
       for (const h of gdoc.removed || []) acc.guests[h] = { s: 'removed' };
       for (const g of guests) if (g.email) acc.guests[await hashEmail(g.email)] = { s: ['suspended', 'pending'].includes(g.status) ? g.status : 'active', f: g.status === 'pending' ? null : g.share };
       const sig = JSON.stringify(acc);
@@ -680,6 +727,17 @@ export async function readShare(folderId) {
   const ix = await fetch(pub(`files/${id}?alt=media`));
   if (!ix.ok) throw new Error(`Lecture du partage impossible (${ix.status})`);
   return ix.json();
+}
+
+/** Un fichier précis d'un dossier public (lecture par lien). */
+export async function readShareFile(folderId, name) {
+  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and name='${name}'`);
+  const r = await fetch(pub(`files?q=${q}&fields=files(id)&supportsAllDrives=true`));
+  if (!r.ok) return null;
+  const id = (await r.json()).files?.[0]?.id;
+  if (!id) return null;
+  const f = await fetch(pub(`files/${id}?alt=media`));
+  return f.ok ? f.json() : null;
 }
 
 export async function fetchShareFile(fileId, kind = 'json') {

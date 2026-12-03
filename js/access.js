@@ -54,7 +54,7 @@ export async function resolve(app) {
       save({ ...st, role: null, email }); return { ok: false, why: 'unknown', email };
     }
     if (me.s !== 'active') { save({ ...st, role: null, email, status: me.s }); if (me.s === 'pending') sendReport({ list }); return { ok: false, why: me.s === 'pending' ? 'pending' : 'suspended', email }; }
-    save({ ...st, role: 'guest', email, share: me.f || null, checked: Date.now(), status: 'active' });
+    save({ ...st, role: 'guest', email, share: me.f || null, checked: Date.now(), status: 'active', dir: list.dir || [], groups: list.groups || [] });
     sendReport({ list });
     if (me.f) {
       const S = await import('./views/shared.js');
@@ -153,7 +153,7 @@ export async function sendReport({ force = false, list = null } = {}) {
     list ||= await fetchShareFile(st.invite);
     if (!list?.topic || !list?.key) return;
     const body = await seal({
-      email: st.email, by: st.sponsor || null, seen: Date.now(),
+      email: st.email, by: st.sponsor || null, seen: Date.now(), o: st.out || null, msgs: (await db.get('outMsgs', [])).slice(-10),
       app: window.Capacitor?.isNativePlatform?.() ? 'android' : /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'ordinateur',
       invites: myInvites(),
     }, list.key);
@@ -186,6 +186,8 @@ export async function readReports(doc) {
       doc.guests.push(g); byEmail.set(email, g); changed = true;
     }
     if (g && (r.seen || 0) > (g.seen || 0)) { g.seen = r.seen; g.app = r.app; changed = true; }
+    if (g && r.o && g.out !== r.o) { g.out = r.o; changed = true; }
+    if (g && addMessages(doc, g, r.msgs)) changed = true;
     // les personnes que cet invité a invitées
     if (g && g.status === 'active') for (const inv of r.invites || []) {
       const e2 = String(inv.email || '').toLowerCase();
@@ -196,3 +198,55 @@ export async function readReports(doc) {
   }
   return changed;
 }
+
+// ───────────────────────────────────────────── partage entre invités, messages ──
+// L'administrateur publie dans la liste d'accès un annuaire : prénom + empreinte de chaque invité actif,
+// sa « boîte » (dossier public de son Drive) et les groupes. Chaque personne range dans sa boîte (boite.json)
+// les dossiers qu'elle a préparés pour chaque destinataire, et ses messages pour l'administrateur.
+// Le destinataire lit les boîtes de l'annuaire et suit les dossiers qui lui sont destinés.
+
+/** Annuaire : [{ h, n, o }] et groupes [{ id, n, m: [h] }] (invité : celui de la liste d'accès ; admin : sa liste). */
+export async function directory() {
+  const st = state();
+  if (st.role === 'guest') return { people: st.dir || [], groups: st.groups || [], me: st.email ? await hashEmail(st.email) : null };
+  const doc = await guestsDoc();
+  const people = [];
+  for (const g of doc.guests) if (g.status === 'active' && g.email) people.push({ h: g.hash || await hashEmail(g.email), n: g.name || g.email.split('@')[0], o: g.out || null, id: g.id });
+  const groups = doc.groups.map((gr) => ({ id: gr.id, n: gr.name, m: people.filter((p) => (doc.guests.find((g) => g.id === p.id)?.groups || []).includes(gr.id)).map((p) => p.h) }));
+  return { people, groups, me: await hashEmail(ADMIN_EMAIL) };
+}
+
+/** Destinataires (empreintes) d'un morceau partagé par un invité : sharedWith = { people: [h], groups: [id] }. */
+export function recipientHashes(song, dir) {
+  const w = song.sharedWith || {};
+  const out = new Set(w.people || []);
+  for (const gid of w.groups || []) for (const h of dir.groups.find((g) => g.id === gid)?.m || []) out.add(h);
+  if (dir.me) out.delete(dir.me);
+  return [...out];
+}
+
+export function setOut(folder) { const st = state(); if (st.out !== folder) { save({ ...st, out: folder, reported: 0 }); return true; } return false; }
+
+/** Message d'un invité pour l'administrateur : gardé (boîte + rapport chiffré), envoyé tout de suite. */
+export async function sendMessage(text, kind = 'probleme') {
+  const st = state();
+  const m = { id: Math.random().toString(36).slice(2, 10), at: Date.now(), text: String(text).slice(0, 4000), kind, page: location.hash, app: navigator.userAgent.slice(0, 160), v: document.documentElement.dataset.version || '' };
+  const l = await db.get('outMsgs', []);
+  l.push(m);
+  await db.set('outMsgs', l.slice(-30));
+  if (st.role === 'guest') await sendReport({ force: true });
+  return m;
+}
+
+function addMessages(doc, g, msgs) {
+  if (!msgs?.length) return false;
+  doc.messages ||= [];
+  const have = new Set(doc.messages.map((m) => m.id));
+  let ch = false;
+  for (const m of msgs) if (m?.id && !have.has(m.id)) { doc.messages.push({ ...m, from: g.id, name: g.name || g.email, email: g.email, unread: true }); have.add(m.id); ch = true; }
+  if (ch) doc.messages.sort((a, b) => b.at - a.at);
+  return ch;
+}
+
+/** Administrateur : messages trouvés dans la boîte d'un invité. */
+export function addBoxMessages(doc, g, box) { return addMessages(doc, g, box?.messages); }
