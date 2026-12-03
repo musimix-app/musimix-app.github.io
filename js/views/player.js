@@ -53,6 +53,7 @@ export class PlayerView {
       return db.putSong({ ...this.song, mix: this._sharedMix, master: this._sharedMaster });
     }, 600);
     this.editing = new LyricsEditing(this);
+    if (window.Capacitor?.isNativePlatform?.()) import('../native-audio.js').then((m) => { this._na = m; }).catch(() => {});
     this._onTime = () => this.frame();
     this._onKey = (e) => this.onKey(e);
   }
@@ -1992,8 +1993,13 @@ export class PlayerView {
   // ---------- Enregistrer sa prise ----------
   takeDialog() {
     if (!this.engine.tracks?.length) { toast('Ajoute d’abord l’audio du morceau'); return; }
-    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') { toast('Enregistrement impossible dans ce navigateur', 5000); return; }
+    const NA = this._na; // module des entrées séparées (appli Android), chargé à l'avance
+    const multi = !!NA?.nativeAudio();
+    if (!multi && (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined')) { toast('Enregistrement impossible dans ce navigateur', 5000); return; }
     const s = this.song;
+    let chosen = [];
+    try { chosen = JSON.parse(localStorage.getItem('mmx-take-inputs') || '[]'); } catch { /* */ }
+    const names = multi ? NA.inputNames(8) : [];
     const hasVoice = s.stems.some((st) => st.kind === 'vocals' || st.kind === 'backing');
     const pos = this.engine.currentTime;
     const takes = s.stems.filter((st) => st.kind === 'take');
@@ -2001,6 +2007,9 @@ export class PlayerView {
       <h2>Enregistrer ma prise</h2>
       <p>Chante ou joue par-dessus le morceau : ta prise devient une piste du mixage, calée sur la chanson.</p>
       <p class="take-tip">🎧 Mets un <b>casque</b> : sans casque, le micro reprend aussi le morceau.</p>
+      ${multi ? `<div class="take-ins"><b>Entrées à enregistrer</b> <small class="note">une piste par entrée, en WAV 24 bits (R20 en Multitrack)</small>
+        <div class="take-ins-l">${names.map((n, i) => `<label class="check"><input type="checkbox" name="in" value="${i}" ${chosen.includes(i) ? 'checked' : ''}> ${i + 1} · ${esc(n)}</label>`).join('')}</div>
+        <small class="note">Aucune cochée : une seule piste, comme avant. Les noms se règlent dans Réglages → Entrées de la R20.</small></div>` : ''}
       ${hasVoice ? `<label class="check"><input type="checkbox" name="novoice" checked> Couper la voix d’origine pendant la prise</label>` : ''}
       ${takes.length ? `<label class="check"><input type="checkbox" name="mutetakes" checked> Couper mes prises précédentes</label>` : ''}
       <div class="take-from"><label><input type="radio" name="from" value="start" ${pos < 2 ? 'checked' : ''}> Depuis le début</label><label><input type="radio" name="from" value="here" ${pos >= 2 ? 'checked' : ''}> Depuis ${fmtTime(pos)}</label></div>
@@ -2010,15 +2019,18 @@ export class PlayerView {
     d.done.then((v) => {
       if (v !== 'go') return;
       const fd = new FormData(form);
-      this.startTake({ noVoice: !!fd.get('novoice'), muteTakes: !!fd.get('mutetakes'), from: fd.get('from') || 'here' });
+      const inputs = fd.getAll('in').map(Number);
+      if (multi) try { localStorage.setItem('mmx-take-inputs', JSON.stringify(inputs)); } catch { /* */ }
+      this.startTake({ noVoice: !!fd.get('novoice'), muteTakes: !!fd.get('mutetakes'), from: fd.get('from') || 'here', inputs, names });
     });
   }
 
   async startTake(opts) {
-    const rec = new TakeRecorder(this.engine, { micId: (await this.app.prefs())?.micId || null });
+    const multi = opts.inputs?.length && this._na?.nativeAudio();
+    const rec = multi ? new this._na.NativeTake(this.engine, opts.inputs) : new TakeRecorder(this.engine, { micId: (await this.app.prefs())?.micId || null });
     try { await rec.open(); } catch (err) {
       rec.cancel();
-      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
+      toast(multi ? `Entrées de la carte son : ${err.message}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
       return;
     }
     const s = this.song;
@@ -2029,7 +2041,7 @@ export class PlayerView {
     if (this.engine.loop) { this.engine.setLoop(null, null); this.loopA = null; this.renderLoop?.(); }
     if (restore.rate !== 1) { this.engine.setRate(1); toast('Vitesse remise à 100 % pour la prise'); }
     if (opts.from === 'start') this.engine.seek(0);
-    this.take = { rec, restore, live: false };
+    this.take = { rec, restore, live: false, multi, names: opts.names };
     this.el.classList.add('recording');
     const badge = document.createElement('div');
     badge.className = 'rec-badge';
@@ -2039,7 +2051,7 @@ export class PlayerView {
       badge.querySelector('[data-r="rec-t"]').textContent = fmtTime(rec.elapsed);
       badge.querySelector('.rec-meter span').style.width = `${Math.min(100, rec.level * 140)}%`;
     }, 80);
-    rec.start();
+    await rec.start();
     await this.engine.play();
     if (this.take) this.take.live = true;
   }
@@ -2058,11 +2070,12 @@ export class PlayerView {
     if (this.engine.playing) this.engine.pause();
     this.endTakeUi();
     const s = this.song;
-    const res = await t.rec.stop(s.duration || this.engine.duration);
+    const res = await t.rec.stop(s.duration || this.engine.duration, t.multi ? (x) => toast(`Récupération des pistes… ${Math.round(x * 100)} %`, 30000) : undefined);
     // remet le mixage et la vitesse
     for (const st of s.stems) { const m = s.mix[st.id] || {}; this.engine.setTrack(st.id, { mute: !!m.mute, solo: !!m.solo, vol: m.vol ?? 1 }); }
     if (t.restore.rate !== 1) this.engine.setRate(t.restore.rate);
     this.take = null;
+    if (t.multi) { await this.keepMultiTake(res, t.names); return; }
     if (!res || res.end - res.start < 1) { toast('Prise trop courte : rien n’a été gardé'); return; }
     const lv = levelOf([res.channel]);
     const quiet = lv.peak < 0.02;
@@ -2093,6 +2106,37 @@ export class PlayerView {
     this.engine.seek(pos);
     this.renderMixer();
     toast('Ta prise est dans le mixage. « Sans la voix » pour l’écouter à la place du chant d’origine.', 6000);
+  }
+
+  /** Prise sur plusieurs entrées : une piste par entrée (WAV 24 bits), nommée comme l'entrée. */
+  async keepMultiTake(res, names = []) {
+    if (!res?.length) { toast('Prise trop courte ou sans son : rien n’a été gardé'); return; }
+    const s = this.song;
+    const a = Math.min(...res.map((r) => r.start)), b = Math.max(...res.map((r) => r.end));
+    const d = dialog(`<div class="dlg"><h2>Prise enregistrée</h2>
+      <p>De ${fmtTime(a)} à ${fmtTime(b)} · ${res.length} piste${res.length > 1 ? 's' : ''} :</p>
+      <ul class="take-res">${res.map((r) => `<li><b>${esc(names[r.channel] || `Entrée ${r.channel + 1}`)}</b>${r.peak < 0.02 ? ' <small class="note">très faible (rien de branché ?)</small>' : r.peak > 0.98 ? ' <small class="note">sature : baisse le gain sur la R20</small>' : ''}</li>`).join('')}</ul>
+      <div class="actions"><button class="btn ghost" data-close="">Jeter</button><button class="btn primary" data-close="keep">Garder dans le mixage</button></div></div>`);
+    if ((await d.done) !== 'keep') { toast('Prise jetée'); return; }
+    toast('Enregistrement des pistes…');
+    const n = new Set(s.stems.filter((st) => st.kind === 'take').map((st) => st.take?.group || st.id)).size;
+    const group = uid(), ids = [];
+    for (const r of res) {
+      const blobId = await db.putBlob(r.blob);
+      const id = uid();
+      ids.push(id);
+      const nm = names[r.channel] || `Entrée ${r.channel + 1}`;
+      s.stems.push({ id, kind: 'take', label: `${nm}${n ? ` (prise ${n + 1})` : ''}`, blobId, name: `prise-${nm}.wav`.replace(/[^\w.\-]+/g, '-'), mime: 'audio/wav', size: r.blob.size, level: { peak: r.peak }, take: { at: Date.now(), from: r.start, to: r.end, group, input: r.channel + 1 } });
+      s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
+    }
+    s.stems = sortStems(s.stems);
+    for (const st of s.stems) if (st.kind === 'take' && !ids.includes(st.id)) s.mix[st.id] = { ...(s.mix[st.id] || {}), mute: true };
+    await db.putSong(s);
+    const pos = this.engine.currentTime;
+    await this.loadAudio();
+    this.engine.seek(pos);
+    this.renderMixer();
+    toast(`${res.length} piste${res.length > 1 ? 's' : ''} ajoutée${res.length > 1 ? 's' : ''} au mixage`, 5000);
   }
 
   // ---------- Zoom R20 (surface Mackie Control) ----------

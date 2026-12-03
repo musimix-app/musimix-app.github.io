@@ -113,3 +113,111 @@ export async function inputsDialog() {
   off?.();
   await Inputs.stop();
 }
+
+// ───────────────────────────────────────────── prises séparées ──
+
+function wav24Header(frames, rate) {
+  const b = new ArrayBuffer(44), v = new DataView(b), data = frames * 3;
+  const s = (o, t) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  s(0, 'RIFF'); v.setUint32(4, 36 + data, true); s(8, 'WAVE'); s(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 3, true); v.setUint16(32, 3, true); v.setUint16(34, 24, true); s(36, 'data'); v.setUint32(40, data, true);
+  return b;
+}
+
+/**
+ * Prise sur plusieurs entrées à la fois (une piste par entrée), calée sur le morceau :
+ * horloge des entrées → horloge de la page (au plus juste) → temps du morceau entendu.
+ */
+export class NativeTake {
+  constructor(engine, channels) { this.engine = engine; this.channels = channels; this.pairs = []; this.base = null; this.peakV = 0; }
+
+  async open() {
+    this.st = await Inputs.start({});
+    this.channels = this.channels.filter((c) => c < this.st.channels);
+    if (!this.channels.length) throw new Error(`la carte son n’a que ${this.st.channels} entrée${this.st.channels > 1 ? 's' : ''} : passe la R20 en Multitrack`);
+    this.offLv = Inputs.onLevels((lv) => {
+      if (lv.capMs != null && lv.capFrame != null) {
+        // heure de capture donnée par Android : la plus juste (médiane des dernières mesures)
+        (this.caps ||= []).push(lv.capMs - performance.timeOrigin - (lv.capFrame / lv.rate) * 1000);
+        if (this.caps.length > 400) this.caps.shift();
+        const c = [...this.caps].sort((x, y) => x - y);
+        this.base = c[c.length >> 1];
+      } else {
+        const b = performance.now() - (lv.frame / lv.rate) * 1000; // sinon : arrivée la plus rapide
+        if (this.base == null || b < this.base) this.base = b;
+      }
+      let p = 0; for (const c of this.channels) p = Math.max(p, lv.peak[c] || 0);
+      this.peakV = Math.max(this.peakV * 0.85, p);
+      this.maxPeak = Math.max(this.maxPeak || 0, p);
+    });
+    // quelques mesures avant de commencer, pour l'horloge
+    await new Promise((r) => setTimeout(r, 400));
+  }
+
+  async start() {
+    await Inputs.record(this.channels);
+    this.armed = true;
+    this.t0 = performance.now();
+    const tick = () => {
+      if (!this.armed) return;
+      this._raf = requestAnimationFrame(tick);
+      if (this.engine.playing) this.pairs.push({ p: performance.now(), s: this.engine.displayTime });
+    };
+    tick();
+  }
+
+  get elapsed() { return this.armed ? (performance.now() - this.t0) / 1000 : 0; }
+  get level() { return this.peakV; }
+
+  /** Arrête ; rend [{ channel, blob, start, end, peak }] (temps du morceau) ou null. */
+  async stop(duration, onProgress) {
+    this.armed = false;
+    cancelAnimationFrame(this._raf);
+    const r = await Inputs.stopRecord();
+    this.offLv?.();
+    await Inputs.stop();
+    if (this.pairs.length < 5 || this.base == null || !r.files?.length) { for (const f of r.files || []) Inputs.remove(f.path); return null; }
+    const rate = r.rate;
+    const ds = this.pairs.map((x) => x.s - x.p / 1000).sort((a, b) => a - b);
+    const offSong = ds[ds.length >> 1];
+    const perfOf = (f) => this.base + (f / rate) * 1000;
+    const pA = this.pairs[0].p, pB = this.pairs[this.pairs.length - 1].p;
+    const out = [];
+    let k = 0;
+    for (const f of r.files) {
+      const blob = await Inputs.fileBlob(f.path, (x) => onProgress?.((k + x) / r.files.length));
+      k++;
+      Inputs.remove(f.path);
+      const bytes = new Uint8Array(await blob.arrayBuffer()).subarray(44);
+      const n = Math.floor(bytes.length / 3), f0 = r.startFrame;
+      // seulement ce qui a été joué pendant la lecture du morceau
+      const fa = Math.max(f0, Math.ceil(((pA - this.base) / 1000) * rate));
+      const fb = Math.min(f0 + n, Math.floor(((pB - this.base) / 1000) * rate));
+      if (fb - fa < rate) continue;
+      let songA = perfOf(fa) / 1000 + offSong;
+      let skip = 0;
+      if (songA < 0) { skip = Math.ceil(-songA * rate); songA = 0; }
+      const body = bytes.subarray((fa - f0 + skip) * 3, (fb - f0) * 3);
+      const pre = Math.round(songA * rate);
+      const total = pre + body.length / 3;
+      // fondu de 10 ms aux bords (24 bits signés)
+      const fade = Math.min(Math.round(0.01 * rate), Math.floor(body.length / 6));
+      const sample = (i) => { let v = body[i * 3] | (body[i * 3 + 1] << 8) | (body[i * 3 + 2] << 16); return v & 0x800000 ? v - 0x1000000 : v; };
+      const setS = (i, v) => { body[i * 3] = v & 0xff; body[i * 3 + 1] = (v >> 8) & 0xff; body[i * 3 + 2] = (v >> 16) & 0xff; };
+      const m = body.length / 3;
+      let peak = 0;
+      for (let i = 0; i < m; i += 7) peak = Math.max(peak, Math.abs(sample(i)) / 8388607);
+      for (let i = 0; i < fade; i++) { const g = i / fade; setS(i, Math.round(sample(i) * g)); setS(m - 1 - i, Math.round(sample(m - 1 - i) * g)); }
+      out.push({ channel: f.channel, blob: new Blob([wav24Header(total, rate), new Uint8Array(pre * 3), body], { type: 'audio/wav' }), start: songA, end: songA + m / rate, peak, rate });
+    }
+    return out.length ? out : null;
+  }
+
+  cancel() {
+    this.armed = false;
+    cancelAnimationFrame(this._raf);
+    this.offLv?.();
+    Inputs.stopRecord().then((r) => { for (const f of r.files || []) Inputs.remove(f.path); }).catch(() => {}).finally(() => Inputs.stop());
+  }
+}

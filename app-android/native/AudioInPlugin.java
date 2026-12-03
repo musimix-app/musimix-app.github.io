@@ -6,6 +6,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioTimestamp;
 import android.media.MediaRecorder;
 import android.util.Base64;
 
@@ -200,10 +201,19 @@ public class AudioInPlugin extends Plugin {
             acc += fr;
             if (acc >= meterEvery) {
                 JSArray pk = new JSArray(), rm = new JSArray();
-                for (int c = 0; c < ch; c++) { pk.put(Math.round(peak[c] * 1000) / 1000.0); rm.put(Math.round(Math.sqrt(sum[c] / acc) * 1000) / 1000.0); peak[c] = 0; sum[c] = 0; }
+                for (int c = 0; c < ch; c++) { pk.put((Object) Double.valueOf(Math.round(peak[c] * 1000) / 1000.0)); rm.put((Object) Double.valueOf(Math.round(Math.sqrt(sum[c] / acc) * 1000) / 1000.0)); peak[c] = 0; sum[c] = 0; }
                 JSObject ev = new JSObject();
                 ev.put("peak", pk); ev.put("rms", rm); ev.put("frame", frames); ev.put("rate", rate);
                 ev.put("recFrames", recording && written != null ? Math.max(0, frames - Math.max(0, recStartFrame)) : 0);
+                // heure exacte de capture d'une image (horloge murale, en ms) : la page s'en sert pour caler les prises
+                try {
+                    AudioTimestamp ts = new AudioTimestamp();
+                    if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                        double cap = System.currentTimeMillis() - (System.nanoTime() - ts.nanoTime) / 1e6;
+                        ev.put("capFrame", ts.framePosition);
+                        ev.put("capMs", cap);
+                    }
+                } catch (Exception ignored) {}
                 notifyListeners("levels", ev);
                 acc = 0;
             }
