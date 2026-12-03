@@ -39,7 +39,19 @@ class App extends EventTarget {
   async start() {
     await this.applyTheme();
     this.engine.userLatency = ((await this.prefs()).latency || 0) / 1000;
+    // lien d'invitation : on retient la liste d'accès de l'administrateur
+    const inv = location.hash.match(/^#\/invite\/([\w-]+)/);
+    const A = await import('./access.js');
+    if (inv) { A.rememberInvite(inv[1]); history.replaceState(null, '', location.pathname + '#/'); }
     if (await this.sync.boot()) return;  // part chez Google renouveler la connexion, revient aussitôt
+    // accès : toi (administrateur) ou un invité de ta liste ; « suivre en direct » reste ouvert à tous
+    if (!/^#\/suivre\//.test(location.hash)) {
+      const acc = await A.resolve(this);
+      if (!acc.ok) { this.gate(acc); return; }
+      this.role = acc.role;
+      document.documentElement.dataset.role = acc.role;
+      if (acc.role === 'guest') import('./views/shared.js').then((m) => m.checkShares({ force: true })).then((k) => { if (k) this.sync.dispatchEvent(new Event('pulled')); }).catch(() => {});
+    }
     await this.studio.init();
     persistStorage();
     window.addEventListener('hashchange', () => this.route());
@@ -781,13 +793,17 @@ class App extends EventTarget {
           <p class="note">Ton téléphone suit en direct la tablette (ou le PC) : même morceau, même endroit, paroles et accords. Il sert aussi de télécommande.</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="live">${icon('wifi')} Appareils en direct</button></div>
         </div>
-        ${'showDirectoryPicker' in window && !window.Capacitor?.isNativePlatform?.() && !/Android|iPhone|iPad/i.test(navigator.userAgent) ? `<div class="group"><h2>Mes enregistrements</h2>
+        ${this.isAdmin && 'showDirectoryPicker' in window && !window.Capacitor?.isNativePlatform?.() && !/Android|iPhone|iPad/i.test(navigator.userAgent) ? `<div class="group"><h2>Mes enregistrements</h2>
           <p class="note">Choisis une fois un dossier de cet ordinateur (par exemple Musique › MusiMix) : toutes tes prises, y compris celles faites sur la tablette, y sont copiées toutes seules, un dossier par morceau, prêtes pour Cubase ou Audition.</p>
           <p data-r="takesdir" class="note"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="takes-choose">${icon('folder')} Choisir le dossier</button><button class="btn ghost" data-act="takes-now">Copier maintenant</button><button class="btn ghost" data-act="takes-forget">Oublier ce dossier</button></div></div>` : ''}
+        ${this.isAdmin ? `<div class="group"><h2>Invités</h2>
+          <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
+          <p class="note" data-r="guests-sum"></p>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="guests">${icon('users')} Gérer les invités</button></div></div>` : ''}
         <div class="group"><h2>Matériel</h2>
           <p class="note">Zoom R20, clavier MIDI, micro : vérifie ce que l’appareil voit, choisis le micro utilisé par MusiMix et copie un rapport en cas de souci.</p>
-          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button>${window.Capacitor?.isNativePlatform?.() ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button>${window.Capacitor?.isNativePlatform?.() && this.isAdmin ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
         </div>
         <div class="group"><h2>Stockage</h2>
           <p class="note">${est ? `${fmtBytes(est.usage)} utilisés sur cet appareil.` : ''} Les morceaux restent sur l’appareil, même hors ligne. Sans synchronisation : menu d’un morceau → Télécharger le pack, puis l’ouvrir dans MusiMix sur l’autre appareil.</p>
@@ -799,6 +815,7 @@ class App extends EventTarget {
     this.settingsEl = el;
     this.mount(el);
     this.renderTakesDir(el);
+    if (this.isAdmin) import('./access.js').then(async (A) => { const d = await A.guestsDoc(); const b = el.querySelector('[data-r="guests-sum"]'); if (b) b.textContent = d.guests.length ? `${d.guests.length} invité${d.guests.length > 1 ? 's' : ''} · ${d.guests.filter((g) => g.status === 'suspended').length} suspendu${d.guests.filter((g) => g.status === 'suspended').length > 1 ? 's' : ''}` : 'Aucun invité pour l’instant.'; });
     const sync = () => {
       el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || (g.dataset.g === 'theme' ? 'auto' : 'guitar')))));
       el.querySelector('[data-r="lat"]').textContent = `${p.latency || 0} ms`;
@@ -848,6 +865,7 @@ class App extends EventTarget {
       if (a === 'gsync') sy.run();
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
       if (a === 'inputs') import('./native-audio.js').then((m) => m.inputsDialog());
+      if (a === 'guests') this.guestsDialog();
       if (a === 'takes-choose' || a === 'takes-now' || a === 'takes-forget') {
         const F = await import('./folders.js');
         try {
@@ -862,6 +880,146 @@ class App extends EventTarget {
       if (a === 'sharelink') { if (!sy.enabled) toast('Connecte d’abord la synchronisation Google Drive', 5000); else this.shareDialog(); }
       if (a === 'gdisconnect' && (await confirmBox('Déconnecter Google Drive ?', 'Les morceaux restent sur cet appareil et dans ton Drive ; ils ne se synchroniseront plus ici.', { ok: 'Déconnecter' }))) sy.disconnect();
       if (a === 'studio') this.studioDialog();
+    });
+  }
+
+  get isAdmin() { return this.role !== 'guest'; }
+
+  // ─────────────────────────────────────────────────────── invités (administrateur) ──
+
+  async guestsDialog() {
+    const A = await import('./access.js');
+    const doc = await A.guestsDoc();
+    const sy = this.sync;
+    const uidS = () => Math.random().toString(36).slice(2, 10);
+    const d = dialog(`<div class="dlg guests-d">
+      <h2>Invités</h2>
+      <div data-r="link"></div>
+      <h3 class="prep-h">Ajouter un invité</h3>
+      <form class="g-add" data-r="add"><input name="name" placeholder="Prénom Nom" aria-label="Nom" required><input name="email" type="email" placeholder="adresse Gmail" aria-label="Adresse e-mail" required><button class="btn primary small">Ajouter</button></form>
+      <h3 class="prep-h">Groupes</h3>
+      <div data-r="groups"></div>
+      <form class="g-add" data-r="addgroup"><input name="g" placeholder="Nouveau groupe (ex. Mon groupe, Élèves)" aria-label="Nom du groupe" required><button class="btn small">Créer</button></form>
+      <h3 class="prep-h">Liste</h3>
+      <div data-r="list"></div>
+      <p class="note">Une suspension prend effet à la prochaine ouverture de MusiMix chez l’invité (au plus tard 7 jours s’il reste hors ligne). Tes changements partent à la prochaine synchro.</p>
+      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'guests-dlg' });
+    const el = d.el;
+    const render = () => {
+      const link = sy.inviteLink();
+      el.querySelector('[data-r="link"]').innerHTML = !sy.enabled ? '<p class="callout">Connecte d’abord la synchronisation Google Drive : la liste des invités passe par ton Drive.</p>'
+        : link ? `<p class="note">Envoie ce <b>lien d’invitation</b> à chaque invité (le même pour tous) : il l’ouvre une fois, puis se connecte avec son compte Google.</p><div class="g-link"><input readonly value="${esc(link)}" data-r="lk"><button class="btn small" data-g="copy">Copier</button>${navigator.share ? '<button class="btn small" data-g="send">Envoyer…</button>' : ''}</div>`
+          : '<p class="note">Le lien d’invitation apparaîtra après la prochaine synchro (quelques secondes après avoir ajouté un invité).</p>';
+      el.querySelector('[data-r="groups"]').innerHTML = doc.groups.length ? `<div class="g-chips">${doc.groups.map((g) => `<span class="g-chip">${esc(g.name)} <small>${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length}</small><button type="button" data-gdel="${g.id}" aria-label="Supprimer le groupe ${esc(g.name)}">×</button></span>`).join('')}</div>` : '<p class="note">Aucun groupe.</p>';
+      el.querySelector('[data-r="list"]').innerHTML = doc.guests.length ? `<ul class="g-list">${doc.guests.map((g) => `<li data-id="${g.id}" class="${g.status === 'suspended' ? 'off' : ''}">
+          <div class="g-who"><b>${esc(g.name || g.email)}</b><small>${esc(g.email)}${g.status === 'suspended' ? ' · <b>suspendu</b>' : ''}</small></div>
+          <div class="g-grp">${doc.groups.map((x) => `<label class="check small"><input type="checkbox" data-gg="${x.id}" ${(g.groups || []).includes(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>
+          <div class="g-acts"><button class="btn small" data-g="toggle">${g.status === 'suspended' ? 'Réactiver' : 'Suspendre'}</button><button class="btn small ghost danger" data-g="del">Supprimer</button></div></li>`).join('')}</ul>` : '<p class="note">Aucun invité pour l’instant.</p>';
+    };
+    const commit = async () => { await A.saveGuestsDoc(doc); render(); sy.run(); };
+    render();
+    el.querySelector('[data-r="add"]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target), email = String(f.get('email')).trim().toLowerCase(), name = String(f.get('name')).trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Adresse e-mail invalide'); return; }
+      if (A.isAdminEmail(email)) { toast('C’est ton adresse d’administrateur'); return; }
+      if (doc.guests.some((g) => g.email === email)) { toast('Cet invité est déjà dans la liste'); return; }
+      doc.guests.push({ id: uidS(), name, email, groups: [], status: 'active', at: Date.now() });
+      e.target.reset();
+      await commit();
+      toast(`${name || email} ajouté : envoie-lui le lien d’invitation`, 5000);
+    });
+    el.querySelector('[data-r="addgroup"]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = String(new FormData(e.target).get('g')).trim();
+      if (!name) return;
+      doc.groups.push({ id: uidS(), name });
+      e.target.reset();
+      await commit();
+    });
+    el.addEventListener('change', async (e) => {
+      const cb = e.target.closest('[data-gg]');
+      if (!cb) return;
+      const g = doc.guests.find((x) => x.id === cb.closest('li').dataset.id);
+      g.groups = cb.checked ? [...new Set([...(g.groups || []), cb.dataset.gg])] : (g.groups || []).filter((x) => x !== cb.dataset.gg);
+      await commit();
+    });
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-g], [data-gdel]');
+      if (!b) return;
+      if (b.dataset.gdel) {
+        const gr = doc.groups.find((x) => x.id === b.dataset.gdel);
+        if (!(await confirmBox('Supprimer ce groupe ?', `Le groupe « ${gr.name} » disparaît ; les morceaux partagés seulement par ce groupe ne seront plus partagés à ses membres.`, { ok: 'Supprimer', danger: true }))) return;
+        doc.groups = doc.groups.filter((x) => x.id !== gr.id);
+        for (const g of doc.guests) g.groups = (g.groups || []).filter((x) => x !== gr.id);
+        await commit();
+        return;
+      }
+      const k = b.dataset.g;
+      if (k === 'copy') { try { await navigator.clipboard.writeText(sy.inviteLink()); toast('Lien copié'); } catch { el.querySelector('[data-r="lk"]').select(); toast('Sélectionné : fais Copier'); } return; }
+      if (k === 'send') { navigator.share({ title: 'Invitation MusiMix', text: 'Je t’invite sur MusiMix : ouvre ce lien, puis connecte-toi avec ton compte Google.', url: sy.inviteLink() }).catch(() => {}); return; }
+      const li = b.closest('li[data-id]');
+      const g = doc.guests.find((x) => x.id === li?.dataset.id);
+      if (!g) return;
+      if (k === 'toggle') { g.status = g.status === 'suspended' ? 'active' : 'suspended'; await commit(); toast(g.status === 'suspended' ? `${g.name || g.email} : accès suspendu` : `${g.name || g.email} : accès rétabli`); }
+      if (k === 'del') {
+        if (!(await confirmBox('Supprimer cet invité ?', `${g.name || g.email} n’aura plus accès à MusiMix. Ses propres morceaux restent dans son Drive ; ceux que tu lui partageais disparaissent de chez lui.`, { ok: 'Supprimer', danger: true }))) return;
+        doc.guests = doc.guests.filter((x) => x.id !== g.id);
+        await commit();
+      }
+    });
+    sy.run();
+    const onCh = () => render();
+    sy.addEventListener('change', onCh);
+    d.done.then(() => sy.removeEventListener('change', onCh));
+  }
+
+  /** Partager un morceau avec des invités ou des groupes (cases à cocher). */
+  async shareWithDialog(song) {
+    const A = await import('./access.js');
+    const doc = await A.guestsDoc();
+    if (!doc.guests.length) { if (await confirmBox('Aucun invité', 'Ajoute d’abord tes invités (Réglages → Invités).', { ok: 'Ouvrir les invités' })) this.guestsDialog(); return; }
+    const w = song.sharedWith || { guests: [], groups: [] };
+    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(song.title || 'Sans titre')} »</h2>
+      <p class="note">Le morceau (paroles, accords, pistes) arrive tout seul chez les personnes cochées ; décoche pour le retirer de chez elles.</p>
+      ${doc.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${doc.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${g.id}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name)} <small class="note">(${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length})</small></label>`).join('')}</div>` : ''}
+      <h3 class="prep-h">Invités</h3><div class="sw-l">${doc.guests.map((g) => `<label class="check"><input type="checkbox" name="gu" value="${g.id}" ${(w.guests || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name || g.email)}${g.status === 'suspended' ? ' <small class="note">(suspendu)</small>' : ''}</label>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
+    const form = d.el.querySelector('form');
+    if ((await d.done) !== 'ok') return;
+    const fd = new FormData(form);
+    const fresh = await db.getSong(song.id);
+    fresh.sharedWith = { guests: fd.getAll('gu'), groups: fd.getAll('gr') };
+    if (!fresh.sharedWith.guests.length && !fresh.sharedWith.groups.length) delete fresh.sharedWith;
+    await db.putSong(fresh);
+    Object.assign(song, { sharedWith: fresh.sharedWith, updatedAt: fresh.updatedAt });
+    const n = A.recipients(fresh, doc).length;
+    toast(n ? `Partagé avec ${n} personne${n > 1 ? 's' : ''} : ça part à la prochaine synchro` : 'Plus partagé avec tes invités', 5000);
+    this.sync.run();
+  }
+
+  /** Porte d'entrée : connexion Google, ou message si l'accès n'est pas (ou plus) ouvert. */
+  gate(acc) {
+    const email = acc.email ? `<b>${esc(acc.email)}</b>` : '';
+    const msg = {
+      login: ['MusiMix est sur invitation', 'Connecte-toi avec le compte Google que tu as donné à Gabriel. Tes morceaux seront rangés dans ton propre Google Drive.'],
+      noinvite: ['Il manque ton lien d’invitation', `Tu es connecté avec ${email}. Ouvre le lien d’invitation que Gabriel t’a envoyé, sur cet appareil.`],
+      unknown: ['Pas encore invité', `L’adresse ${email} n’est pas dans la liste des invités. Demande à Gabriel de l’ajouter, ou connecte-toi avec une autre adresse.`],
+      suspended: ['Accès suspendu', `L’accès de ${email} à MusiMix est suspendu. Contacte Gabriel.`],
+      offline: ['Connexion nécessaire', 'MusiMix doit vérifier ton accès en ligne (au moins une fois tous les 7 jours). Connecte-toi à Internet puis réessaie.'],
+    }[acc.why] || ['Accès impossible', ''];
+    const el = document.createElement('section');
+    el.className = 'view gate-view';
+    el.innerHTML = `<main class="gate"><img src="assets/icons/icon-192.png" alt="" class="gate-logo"><h1>${msg[0]}</h1><p>${msg[1]}</p>
+      <div class="gate-acts">${acc.why === 'login' ? `<button class="btn primary" data-g="login">Se connecter avec Google</button>` : ''}
+      ${acc.why === 'unknown' || acc.why === 'noinvite' || acc.why === 'suspended' ? `<button class="btn" data-g="other">Changer de compte Google</button>` : ''}
+      ${acc.why !== 'login' ? `<button class="btn ghost" data-g="retry">Réessayer</button>` : ''}</div></main>`;
+    this.mount(el);
+    el.addEventListener('click', async (e) => {
+      const g = e.target.closest('[data-g]')?.dataset.g;
+      if (g === 'login') { try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
+      if (g === 'other') { this.sync.disconnect(); try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
+      if (g === 'retry') location.reload();
     });
   }
 

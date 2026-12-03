@@ -51,6 +51,7 @@ const PATHS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   sync: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5M4 20v-4.5h4.5"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  users: '<path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.1a3.5 3.5 0 0 1 0 6.8"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
 };
 
@@ -76,6 +77,7 @@ let menuHist = false;
 function onMenuPop() { if (menuHist) { menuHist = false; closeMenu(true); } }
 if (typeof window !== 'undefined') window.addEventListener('popstate', onMenuPop);
 export function openMenu(anchor, items) {
+  items = items.filter(Boolean); // éléments réservés à l'administrateur : absents
   closeMenu();
   const phone = window.innerWidth <= 640 || window.innerHeight <= 500;
   const bd = document.createElement('div');

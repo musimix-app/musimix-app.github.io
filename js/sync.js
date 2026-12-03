@@ -534,60 +534,124 @@ export class Sync extends EventTarget {
     return id;
   }
 
+  /** Dossier lisible par qui a le lien (pas listé publiquement). */
+  async makePublicFolder(name, appProperties) {
+    const id = (await this.api(`${API}/files?fields=id`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', appProperties }),
+    })).id;
+    await this.api(`${API}/files/${id}/permissions?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false }) });
+    return id;
+  }
+
+  async folderOk(id) {
+    if (!id) return false;
+    try { const f = await this.api(`${API}/files/${id}?fields=id,trashed`); return !f.trashed; } catch (e) { if (e.status === 404) return false; throw e; }
+  }
+
+  /**
+   * Partages : le lien public (morceaux « partagés par lien ») et, pour l'administrateur, un dossier par invité
+   * (les morceaux cochés pour lui ou pour un de ses groupes). Les pistes audio ne sont rangées qu'une fois,
+   * dans le dossier principal ; chaque dossier n'a que sa liste (index.json) et ses fiches.
+   * L'administrateur publie aussi la liste d'accès (acces.json : empreinte de l'adresse → actif / suspendu, dossier).
+   */
   async sharePass() {
     const songs = await db.allSongs();
-    const shared = songs.filter((s) => s.shared);
-    const folder = await this.shareFolder(shared.length > 0);
-    if (!folder) return 0;
-    const files = await this.listAll(folder);
-    const rJson = new Map(), rAudio = new Map();
-    let rIndex = null;
-    for (const f of files) {
-      const ap = f.appProperties || {};
-      if (ap.sid) rJson.set(ap.sid, { id: f.id, upd: +ap.upd || 0 });
-      else if (ap.bid) rAudio.set(ap.bid, f.id);
-      else if (f.name === 'index.json') rIndex = f;
-    }
+    const { isAdminEmail, hashEmail, recipients } = await import('./access.js');
+    const admin = isAdminEmail(this.conf.email);
     let n = 0;
+    // liste privée des invités, synchronisée entre les appareils de l'administrateur
+    let gdoc = null;
+    if (admin) {
+      const folderMain = await this.folder();
+      const q = await this.listQ(`'${folderMain}' in parents and name='invites.json' and trashed=false`);
+      const remote = q[0] ? await this.api(`${API}/files/${q[0].id}?alt=media`).catch(() => null) : null;
+      const local = await db.get('guests', null);
+      if (remote && (!local || (remote.updatedAt || 0) > (local.updatedAt || 0))) { gdoc = remote; await db.set('guests', remote); n++; }
+      else gdoc = local;
+      if (gdoc && (!remote || (gdoc.updatedAt || 0) > (remote.updatedAt || 0))) await this.putSmall({ fileId: q[0]?.id, name: 'invites.json', folder: folderMain, appProperties: { kind: 'invites' }, data: JSON.stringify(gdoc) });
+    }
+    const guests = gdoc?.guests || [];
+    const pub = songs.filter((s) => s.shared);
+    const folder = await this.shareFolder(pub.length > 0 || guests.length > 0);
+    if (!folder) return n;
+    // un dossier par invité (créé une fois, gardé dans la liste privée)
+    let docChanged = false;
+    for (const g of guests) {
+      if (!(await this.folderOk(g.share))) { g.share = await this.makePublicFolder(`MusiMix – pour ${g.name || g.email}`, { musimixGuest: g.id }); docChanged = true; }
+    }
+    if (docChanged) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); this.again = true; }
+    const targets = [{ folder, list: pub, main: true }];
+    for (const g of guests) targets.push({ folder: g.share, list: songs.filter((x) => recipients(x, gdoc).some((r) => r.id === g.id)) });
+    const all = new Map();
+    for (const t of targets) for (const x of t.list) all.set(x.id, x);
+
+    const files = await this.listAll(folder);
+    const rAudio = new Map();
+    let rAccess = null;
+    for (const f of files) { const ap = f.appProperties || {}; if (ap.bid) rAudio.set(ap.bid, f.id); else if (f.name === 'acces.json') rAccess = f; }
+    // pistes : une seule fois, dans le dossier principal
     const keep = new Set();
-    for (const s of shared) {
-      const stems = blobsOf(s).filter((st) => st.blobId);
-      for (const st of stems) {
+    for (const x of all.values()) {
+      for (const st of blobsOf(x).filter((y) => y.blobId)) {
         keep.add(st.blobId);
         if (rAudio.has(st.blobId)) continue;
         const blob = await db.getBlob(st.blobId);
         if (!blob) continue;
-        this.set('syncing', `Partage de « ${s.title || 'morceau'} »…`);
+        this.set('syncing', `Partage de « ${x.title || 'morceau'} »…`);
         const f = await this.putAudio({ name: `audio-${st.blobId}`, folder, appProperties: { bid: st.blobId }, blob });
         rAudio.set(st.blobId, f.id);
       }
-      const R = rJson.get(s.id);
-      if (!R || R.upd < (s.updatedAt || 0)) {
-        const { shared: _s, playCount, lastPlayedAt, sharedFrom, sepVersions: _v, ...pub } = s; // partage : seulement la séparation active
-        const f = await this.putSmall({ fileId: R?.id, name: `morceau-${s.id}.json`, folder, appProperties: { sid: s.id, upd: String(s.updatedAt || 0) }, data: JSON.stringify(pub) });
-        rJson.set(s.id, { id: f.id, upd: s.updatedAt || 0 });
+    }
+    // fiches et liste de chaque dossier
+    const sigs = { ...(this.conf.shareSigs || {}) };
+    for (const t of targets) {
+      const tf = t.main ? files : await this.listAll(t.folder);
+      const rJson = new Map();
+      let rIndex = null;
+      for (const f of tf) { const ap = f.appProperties || {}; if (ap.sid) rJson.set(ap.sid, { id: f.id, upd: +ap.upd || 0 }); else if (f.name === 'index.json') rIndex = f; }
+      for (const x of t.list) {
+        const R = rJson.get(x.id);
+        if (!R || R.upd < (x.updatedAt || 0)) {
+          const { shared: _s, playCount, lastPlayedAt, sharedFrom, sharedWith: _w, sepVersions: _v, ...pubSong } = x; // seulement la séparation utilisée
+          const f = await this.putSmall({ fileId: R?.id, name: `morceau-${x.id}.json`, folder: t.folder, appProperties: { sid: x.id, upd: String(x.updatedAt || 0) }, data: JSON.stringify(pubSong) });
+          rJson.set(x.id, { id: f.id, upd: x.updatedAt || 0 });
+          n++;
+        }
+      }
+      const ids = new Set(t.list.map((x) => x.id));
+      for (const [sid, R] of rJson) if (!ids.has(sid)) { await this.api(`${API}/files/${R.id}`, { method: 'DELETE' }, 'none').catch(() => {}); rJson.delete(sid); n++; }
+      const index = {
+        format: 'musimix-partage-1',
+        songs: t.list.map((x) => ({ id: x.id, title: x.title, artist: x.artist, duration: x.duration, key: x.key, bpm: x.bpm, upd: x.updatedAt || 0, json: rJson.get(x.id)?.id, stems: (x.stems || []).filter((st) => st.blobId && rAudio.has(st.blobId)).map((st) => ({ bid: st.blobId, file: rAudio.get(st.blobId), size: st.size || 0 })),
+          ...(x.score?.blobId && rAudio.has(x.score.blobId) ? { score: { bid: x.score.blobId, file: rAudio.get(x.score.blobId) } } : {}) }))
+          .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'fr')),
+      };
+      const sig = JSON.stringify(index.songs.map((x) => [x.id, x.upd, x.title, x.artist, x.stems.length, x.score?.bid || '']));
+      if (!rIndex || sigs[t.folder] !== sig) {
+        await this.putSmall({ fileId: rIndex?.id, name: 'index.json', folder: t.folder, appProperties: { kind: 'index' }, data: JSON.stringify({ ...index, at: Date.now() }) });
+        sigs[t.folder] = sig;
         n++;
       }
     }
-    // morceaux qui ne sont plus partagés : retirés du dossier
-    const sharedIds = new Set(shared.map((s) => s.id));
-    for (const [sid, R] of rJson) if (!sharedIds.has(sid)) { await this.api(`${API}/files/${R.id}`, { method: 'DELETE' }, 'none').catch(() => {}); rJson.delete(sid); n++; }
     for (const [bid, fid] of rAudio) if (!keep.has(bid)) { await this.api(`${API}/files/${fid}`, { method: 'DELETE' }, 'none').catch(() => {}); rAudio.delete(bid); }
-    // index (seulement s'il a changé)
-    const index = {
-      format: 'musimix-partage-1',
-      songs: shared.map((s) => ({ id: s.id, title: s.title, artist: s.artist, duration: s.duration, key: s.key, bpm: s.bpm, upd: s.updatedAt || 0, json: rJson.get(s.id)?.id, stems: (s.stems || []).filter((st) => st.blobId && rAudio.has(st.blobId)).map((st) => ({ bid: st.blobId, file: rAudio.get(st.blobId), size: st.size || 0 })),
-        ...(s.score?.blobId && rAudio.has(s.score.blobId) ? { score: { bid: s.score.blobId, file: rAudio.get(s.score.blobId) } } : {}) }))
-        .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'fr')),
-    };
-    const sig = JSON.stringify(index.songs.map((x) => [x.id, x.upd, x.title, x.artist, x.stems.length, x.score?.bid || '']));
-    if (!rIndex || this.conf.shareSig !== sig) {
-      await this.putSmall({ fileId: rIndex?.id, name: 'index.json', folder, appProperties: { kind: 'index' }, data: JSON.stringify({ ...index, at: Date.now() }) });
-      const c = this.conf; c.shareSig = sig; lsSet(c);
-      n++;
+    // liste d'accès publique (les adresses n'y figurent pas : seulement leur empreinte)
+    if (admin) {
+      const acc = { format: 'musimix-acces-1', guests: {} };
+      for (const g of guests) if (g.email) acc.guests[await hashEmail(g.email)] = { s: g.status === 'suspended' ? 'suspended' : 'active', f: g.share };
+      const sig = JSON.stringify(acc);
+      if (!rAccess || this.conf.accessSig !== sig) {
+        const f = await this.putSmall({ fileId: rAccess?.id, name: 'acces.json', folder, appProperties: { kind: 'access' }, data: sig });
+        const c = this.conf; c.accessSig = sig; c.accessFile = rAccess?.id || f.id; lsSet(c);
+        n++;
+      } else if (this.conf.accessFile !== rAccess.id) { const c = this.conf; c.accessFile = rAccess.id; lsSet(c); }
     }
+    const c = this.conf; c.shareSigs = sigs; lsSet(c);
     return n;
   }
+
+  /** Lien d'invitation (le même pour tous les invités) : il mène à la liste d'accès. */
+  inviteLink() { const id = this.conf.accessFile; return id ? `${location.origin}${location.pathname}#/invite/${id}` : ''; }
 }
 
 // ───────────────────────────────────────────── lecture d'un partage (sans compte) ──

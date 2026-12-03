@@ -7,9 +7,11 @@ import { readShare, fetchShareFile } from '../sync.js';
 
 /** Partages suivis (liens ouverts) : leurs morceaux arrivent et se mettent à jour tout seuls dans la bibliothèque. */
 export async function followedShares() { return (await db.get('shares', [])) || []; }
-async function followShare(folder) {
+export async function followShare(folder, { managed = false } = {}) {
   const list = await followedShares();
-  if (!list.some((x) => x.folder === folder)) { list.push({ folder, at: Date.now() }); await db.set('shares', list); }
+  const cur = list.find((x) => x.folder === folder);
+  if (!cur) { list.push({ folder, at: Date.now(), managed }); await db.set('shares', list); }
+  else if (managed && !cur.managed) { cur.managed = true; cur.checked = 0; await db.set('shares', list); }
 }
 
 export async function shareStatus(item) {
@@ -56,6 +58,11 @@ export function checkShares({ force = false, onItem } = {}) {
       if (!force && Date.now() - (sh.checked || 0) < 20 * 60 * 1000) continue;
       try {
         const index = await readShare(sh.folder);
+        // partage choisi par l'administrateur : un morceau qu'il ne te partage plus disparaît de chez toi
+        if (sh.managed) {
+          const ids = new Set((index.songs || []).map((x) => x.id));
+          for (const loc of await db.allSongs()) if (loc.sharedFrom?.folder === sh.folder && !ids.has(loc.id)) { await db.deleteSong(loc.id); n++; }
+        }
         for (const it of index.songs || []) {
           const st = await shareStatus(it);
           if (st !== 'new' && st !== 'update') continue;

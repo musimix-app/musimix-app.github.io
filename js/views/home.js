@@ -41,7 +41,7 @@ export class HomeView {
         </div>
         <div data-r="resume"></div>
         <nav class="home-grid" aria-label="Raccourcis">
-          ${TILES.map((x) => `
+          ${TILES.filter((x) => x.act !== 'piano' || this.app.isAdmin).map((x) => `
             <button class="home-tile c-${x.c}${x.big ? ' big' : ''}" data-act="${x.act}">
               <span class="ht-ico">${icon(x.icon)}</span>
               <span class="ht-txt"><b>${x.t}</b><small>${x.d}</small>${x.act === 'library' ? '<em data-r="count"></em>' : ''}</span>

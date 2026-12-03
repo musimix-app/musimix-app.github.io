@@ -262,7 +262,7 @@ export class PlayerView {
     this.setMode(this.mode, false);
     this.setInstrument(this.instrument, false);
     if (this.midiOn) this.midiStart(false);
-    if (this.r20On) this.r20Start(false);
+    if (this.r20On && this.app.isAdmin) this.r20Start(false);
     if (this.fontSize) this.el.style.setProperty('--lyrics-size', this.fontSize + 'px');
     this.railWidth = this.prefsSnap?.railWidth || null;
     if (this.railWidth) this.el.style.setProperty('--rail-w', this.railWidth + 'px');
@@ -1994,7 +1994,7 @@ export class PlayerView {
   takeDialog() {
     if (!this.engine.tracks?.length) { toast('Ajoute d’abord l’audio du morceau'); return; }
     const NA = this._na; // module des entrées séparées (appli Android), chargé à l'avance
-    const multi = !!NA?.nativeAudio();
+    const multi = !!NA?.nativeAudio() && this.app.isAdmin;
     if (!multi && (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined')) { toast('Enregistrement impossible dans ce navigateur', 5000); return; }
     const s = this.song;
     let chosen = [];
@@ -2881,18 +2881,19 @@ export class PlayerView {
           { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.prepDialog() },
           { head: 'Jouer et apprendre' },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
-          { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
+          this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
-          { icon: 'mix', label: this.r20On ? '✓ Zoom R20 : potards et lecture (activé)' : 'Zoom R20 : piloter avec ses potards', action: () => {
+          this.app.isAdmin && { icon: 'mix', label: this.r20On ? '✓ Zoom R20 : potards et lecture (activé)' : 'Zoom R20 : piloter avec ses potards', action: () => {
             this.r20On = !this.r20On; this.app.setPref('r20', this.r20On);
             if (this.r20On) this.r20Start(true); else { this.r20Stop(); toast('R20 : pilotage coupé'); }
           } },
           { head: 'Finaliser et partager' },
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
-          { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
+          this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
-          { icon: 'upload', label: this.song.shared ? 'Ne plus partager' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },
+          this.app.isAdmin && { icon: 'users', label: 'Partager avec…', action: () => this.app.shareWithDialog(this.song) },
+          { icon: 'upload', label: this.song.shared ? 'Ne plus partager par lien' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },
           { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(this.song); download(blob, name); } },
         ]);
         break;

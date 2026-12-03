@@ -201,9 +201,10 @@ export class LibraryView {
       { icon: 'mix', label: sepInfo(s) ? `Refaire la séparation (actuelle : ${sepInfo(s).name}${s.sepVersions?.length ? ` +${s.sepVersions.length}` : ''})…` : 'Séparer les pistes…', action: () => this.app.separateDialog(s, { sepOnly: true }) },
       { head: 'Finaliser et partager' },
       { icon: 'pdf', label: 'PDF / Imprimer', action: () => this.app.printSong(s) },
-      { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(s) },
+      this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(s) },
       { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(s) },
-      { icon: 'upload', label: s.shared ? 'Ne plus partager' : 'Partager par lien', action: () => this.app.toggleShare(s) },
+      this.app.isAdmin && { icon: 'users', label: `Partager avec…${s.sharedWith && ((s.sharedWith.guests || []).length + (s.sharedWith.groups || []).length) ? ' (partagé)' : ''}`, action: () => this.app.shareWithDialog(s) },
+      { icon: 'upload', label: s.shared ? 'Ne plus partager par lien' : 'Partager par lien', action: () => this.app.toggleShare(s) },
       { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(s); download(blob, name); } },
       '-',
       { icon: 'trash', label: 'Supprimer', danger: true, action: async () => {

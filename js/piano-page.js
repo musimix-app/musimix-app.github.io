@@ -6,6 +6,8 @@ import { loadFiles, demoSong, fromMusimixSong } from './keys/model.js';
 import { db } from './db.js';
 import { mountSchool } from './keys/school.js';
 import { keepScreenOn } from './wakelock.js';
+// réservée à l'administrateur : un invité revient à l'accueil
+try { if (JSON.parse(localStorage.getItem('mmx-access') || '{}').role === 'guest') location.replace('./'); } catch { /* */ }
 keepScreenOn();
 
 const app = mountKeys(document.getElementById('app'), { soundsBase: 'assets/sounds/' });
