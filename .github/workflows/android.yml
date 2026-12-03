@@ -1,0 +1,60 @@
+name: Appli Android (tablette)
+
+on:
+  push:
+    branches: [main]
+    paths: ['app-android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Outils Capacitor
+        run: npm install --no-audit --no-fund
+      - name: Projet Android
+        run: |
+          npx cap add android
+          node scripts/patch-android.mjs android ..
+          npx cap sync android
+      - name: Clé de signature
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE }}
+        run: echo "$KS" | base64 -d > "$RUNNER_TEMP/musimix.p12"
+      - name: Fabrication du .apk
+        working-directory: app-android/android
+        env:
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/musimix.p12" \
+            -Pandroid.injected.signing.store.password="$PASS" \
+            -Pandroid.injected.signing.key.alias=musimix \
+            -Pandroid.injected.signing.key.password="$PASS"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/MusiMix.apk"
+      - name: Mise en ligne (page Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android --title "MusiMix pour Android" --notes "Appli MusiMix pour la tablette. Télécharge MusiMix.apk sur la tablette et ouvre-le pour l'installer (ou le mettre à jour)." --latest=false
+          gh release upload android "$RUNNER_TEMP/MusiMix.apk" --clobber
+          gh release edit android --notes "Appli MusiMix pour la tablette — version 1.0.${GITHUB_RUN_NUMBER} ($(date -u +%Y-%m-%d)). Télécharge MusiMix.apk sur la tablette et ouvre-le pour l'installer (ou le mettre à jour)."
