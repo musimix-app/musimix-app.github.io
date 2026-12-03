@@ -1,0 +1,68 @@
+// Aide de la préparation : bulles « ? », page complète (#/aide) et visite guidée au premier morceau.
+import { dialog, icon, esc } from './ui.js';
+
+export const TIPS = {
+  sep: { t: 'Pistes', p: 'MusiMix sépare la voix, la batterie, la basse, la guitare, le piano et le reste. Dans le mixage, tu montes ou baisses chacun : par exemple, coupe la voix pour chanter à la place.' },
+  lyrics: { t: 'Paroles', p: 'Les paroles sont cherchées en ligne puis posées mot à mot sur la voix. Si elles sont introuvables, colle-les (copiées d’un site) : MusiMix les calera tout seul.' },
+  chords: { t: 'Accords', p: 'Les accords sont trouvés à l’écoute. C’est une bonne base. Si tu as une grille copiée d’un site, colle-la : elle passe avant.' },
+  verify: { t: 'Vérifier', p: 'MusiMix te fait écouter 10 secondes de chaque partie. Si les paroles arrivent trop tôt ou trop tard, touche « C’est décalé », relance, puis touche « Ici » au moment où la partie commence vraiment.' },
+  quality: { t: 'Qualité', p: 'Sur ordinateur, la séparation est faite en qualité « Max ». Sur tablette et téléphone, en « Rapide » pour ne pas y passer la nuit. Tu peux refaire en meilleure qualité dans « Plus d’options ».' },
+};
+
+export function tip(k) {
+  const x = TIPS[k];
+  if (!x) return;
+  dialog(`<div class="dlg tip-d"><h2>${esc(x.t)}</h2><p>${esc(x.p)}</p><p class="note"><a href="#/aide" data-close="">Toute l’aide</a></p><div class="actions"><button class="btn primary" data-close="">Compris</button></div></div>`);
+}
+
+export const qBtn = (k) => `<button type="button" class="q-help" data-tip="${k}" aria-label="Aide : ${esc(TIPS[k]?.t || '')}">?</button>`;
+
+/** Page d'aide complète. */
+export function helpPage() {
+  const el = document.createElement('section');
+  el.className = 'view';
+  const sec = (h, ps) => `<div class="group"><h2>${h}</h2>${ps.map((p) => `<p>${p}</p>`).join('')}</div>`;
+  el.innerHTML = `<header class="topbar"><button class="icon-btn" data-act="back" aria-label="Retour">${icon('back')}</button><div class="song-title"><b>Aide</b></div></header>
+    <main class="settings help-page">
+      ${sec('Ajouter un morceau', ['Touche <b>Ajouter</b> dans la bibliothèque et choisis un fichier audio (mp3, wav, m4a…). Le morceau se prépare <b>tout seul</b>.', 'Tu peux en ajouter plusieurs d’un coup : ils se préparent l’un après l’autre. Pendant ce temps, joue d’autres morceaux.'])}
+      ${sec('Ce que fait la préparation', ['<b>1. Pistes</b> : la voix et les instruments sont séparés. ' + TIPS.sep.p.split('. ').slice(1).join('. '), '<b>2. Paroles</b> : ' + TIPS.lyrics.p, '<b>3. Accords</b> : ' + TIPS.chords.p, TIPS.quality.p])}
+      ${sec('Les pastilles de la bibliothèque', ['<span class="pst ok">Prêt</span> tout est fait et vérifié.', '<span class="pst run">En cours</span> la préparation tourne (avec le pourcentage).', '<span class="pst wait">En attente</span> le morceau attend son tour.', '<span class="pst check">À vérifier</span> c’est prêt : écoute 1 minute pour confirmer que les paroles tombent juste.', '<span class="pst todo">À préparer</span> il manque quelque chose : touche la pastille.'])}
+      ${sec('Vérifier en 1 minute', [TIPS.verify.p, 'Le bouton « Ici » décale toute la partie d’un coup : pas besoin de reprendre chaque ligne.'])}
+      ${sec('Si quelque chose ne va pas', ['Ouvre le morceau → menu → <b>Préparation</b> → <b>Plus d’options</b> : refaire la séparation en meilleure qualité, recaler, poser les repères des parties, décaler toutes les paroles, modifier le texte ou les accords.', 'Les paroles ne sont pas trouvées ? Vérifie le titre et l’artiste (Infos et pistes), ou colle-les.'])}
+      <div class="group"><button class="btn" data-act="tour">Revoir la visite guidée</button></div>
+    </main>`;
+  return el;
+}
+
+const TOUR = [
+  { sel: '[data-r="prep-steps"]', t: 'La préparation', p: 'Ces 3 étapes se font toutes seules : pistes, paroles, accords. Une coche verte = fini.' },
+  { sel: '[data-tip]', t: 'Besoin d’aide ?', p: 'Touche un « ? » pour comprendre une étape.' },
+  { sel: '[data-p="verify"]', t: 'Vérifier', p: 'Quand c’est prêt, écoute 1 minute pour confirmer que tout tombe juste.' },
+  { sel: '.prep-more summary', t: 'Plus d’options', p: 'Les réglages fins sont rangés ici. Tu n’en auras sans doute pas besoin.' },
+];
+
+/** Visite guidée (bulles successives) dans la fenêtre de préparation. */
+export function tour(root, { force = false } = {}) {
+  try { if (!force && localStorage.getItem('mmx-tour')) return; localStorage.setItem('mmx-tour', '1'); } catch { /* */ }
+  const steps = TOUR.filter((s) => root.querySelector(s.sel));
+  let k = 0;
+  const bub = document.createElement('div');
+  bub.className = 'tour-bub';
+  root.appendChild(bub);
+  const show = () => {
+    root.querySelectorAll('.tour-on').forEach((x) => x.classList.remove('tour-on'));
+    if (k >= steps.length) { bub.remove(); return; }
+    const s = steps[k], target = root.querySelector(s.sel);
+    target.classList.add('tour-on');
+    target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    bub.innerHTML = `<b>${esc(s.t)}</b><p>${esc(s.p)}</p><div><span class="note">${k + 1}/${steps.length}</span><button type="button" class="btn small ghost" data-tour="skip">Passer</button><button type="button" class="btn small primary" data-tour="next">${k + 1 < steps.length ? 'Suivant' : 'C’est parti'}</button></div>`;
+  };
+  bub.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tour]');
+    if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.tour === 'skip') k = steps.length; else k++;
+    show();
+  });
+  show();
+}

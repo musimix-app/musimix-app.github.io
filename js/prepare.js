@@ -30,7 +30,7 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
   const span = separate ? 0.75 : 0;
   if (separate) {
     report.kept = keepSep && song.stems.some((x) => x.sep);
-    song = await separateSong(songId, { quality, keep: keepSep, signal, onProgress: (p) => onProgress({ progress: p.progress * span, message: p.message }) });
+    song = await separateSong(songId, { quality, keep: keepSep, signal, onProgress: (p) => onProgress({ step: 'sep', progress: p.progress * span, message: p.message }) });
     report.separated = true;
     report.sepQuality = song.separation?.quality;
   }
@@ -46,7 +46,7 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
     const harmony = harmonyStems.length ? await Promise.all(harmonyStems.map(blob)) : [await blob(mix)];
     ana = await analyzeAudio({ harmony: harmony.filter(Boolean), bass: await blob(by('bass')), drums: await blob(by('drums')) }, {
       duration: song.duration,
-      onProgress: (f, m) => onProgress({ progress: span + (0.9 - span) * f * 0.95, message: m }),
+      onProgress: (f, m) => onProgress({ step: 'chords', progress: span + (0.9 - span) * f * 0.95, message: m }),
     });
     report.chords = ana.chords.length; report.bpm = ana.bpm; report.key = ana.key;
   }
@@ -55,13 +55,13 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
   // ── 3. paroles (0,9 → 0,97)
   let found = null;
   if (lyrics) {
-    onProgress({ progress: 0.92, message: 'Recherche des paroles synchronisées…' });
+    onProgress({ step: 'lyrics', progress: 0.92, message: 'Recherche des paroles en ligne…' });
     if (lrc.trim()) found = { syncedLyrics: lrc, trackName: song.title, artistName: song.artist, fromFile: true };
     else try { found = pickLyrics(await lrclibSearch({ title: song.title, artist: song.artist, duration: song.duration }), song.duration); } catch { /* hors ligne */ }
   }
 
   // ── 4. assemblage (on relit le morceau : il a pu être modifié pendant ce temps)
-  onProgress({ progress: 0.97, message: 'Mise en place des paroles et des accords…' });
+  onProgress({ step: 'lyrics', progress: 0.97, message: 'Mise en place des paroles et des accords…' });
   const fresh = await db.getSong(songId);
   if (restart) fresh.doc = { meta: fresh.doc.meta || {}, lines: [] };
   if (sheet.trim()) {
@@ -119,7 +119,7 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
   if (calibrate && fresh.doc.lines.some((l) => (l.type === 'lyric' && l.text?.trim()) || l.chords?.length)) {
     try {
       const { calibrate: cal } = await import('./lyricsync.js');
-      const r = await cal(fresh, (id) => db.getBlob(id), { onProgress: (p) => onProgress({ progress: 0.97 + 0.03 * p.progress, message: p.message }) });
+      const r = await cal(fresh, (id) => db.getBlob(id), { onProgress: (p) => onProgress({ step: 'lyrics', progress: 0.97 + 0.03 * p.progress, message: p.message }) });
       fresh.calUndo = { lines: JSON.stringify(fresh.doc.lines), offset: fresh.prefs?.offset || 0, at: Date.now() };
       fresh.doc.lines = r.lines;
       if (fresh.prefs) fresh.prefs.offset = 0;
@@ -143,7 +143,9 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
     } catch (e) { console.warn('[tablature]', e); report.tabError = e.message; }
   }
   fresh.doc.meta = { ...(fresh.doc.meta || {}), title: fresh.title, artist: fresh.artist, key: fresh.key, capo: fresh.capo, bpm: fresh.bpm };
+  report.noLyrics = !lyricLines(fresh.doc).some((l) => l.text?.trim());
   fresh.prepared = { at: Date.now(), by: 'navigateur', ...report };
+  fresh.verify = true; // nouvelle préparation : à vérifier à l'écoute
   await db.putSong(fresh);
   onProgress({ progress: 1, message: 'Terminé' });
   return { song: fresh, report };

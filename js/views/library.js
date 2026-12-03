@@ -51,7 +51,7 @@ export class LibraryView {
     this._tk = () => this.renderTakes();
     this.app.addEventListener('takes', this._tk);
     this.renderTakes();
-    this._jobs = () => this.renderJobs();
+    this._jobs = () => { this.renderJobs(); this.updatePastilles(); };
     this.app.addEventListener('jobs', this._jobs);
     this.render();
     this.renderJobs();
@@ -126,12 +126,12 @@ export class LibraryView {
       const synced = s.doc?.lines?.some((l) => l.s != null && l.words?.length && !l.words[0].est) || s.doc?.lines?.some((l) => l.s != null);
       const chords = s.doc?.lines?.some((l) => l.chords?.length) || s.detectedChords?.length;
       const stems = s.stems.length > 1;
-      const todo = !prepStatus(s).ready;
+      const pst = this.pastille(s);
       const k = songKey(s);
       const sep = sepInfo(s), nv = (s.sepVersions || []).length;
       const sepTag = sep ? ` <i class="sep-q sep-${sep.quality}" title="Séparation ${esc(sep.name)}${nv ? ` · ${nv} autre${nv > 1 ? 's' : ''} version${nv > 1 ? 's' : ''} gardée${nv > 1 ? 's' : ''} : ${(s.sepVersions || []).map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')}` : ''}">${esc(sep.name)}${nv ? ` +${nv}` : ''}</i>` : '';
       return `<li class="song-row" data-id="${s.id}" tabindex="0" aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
-        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${todo ? ` <button class="todo-tag" data-prep="${s.id}" title="Ouvrir la préparation">à préparer</button>` : ''}</b><span>${esc(s.artist || '—')}</span></div>
+        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${pst}</b><span>${esc(s.artist || '—')}</span></div>
         <div class="meta">
           <span class="knobs" title="${[synced && 'Paroles synchronisées', chords && 'Accords', stems && 'Pistes séparées'].filter(Boolean).join(' · ') || 'Audio seul'}"><i class="knob voice ${synced ? 'on' : ''}"></i><i class="knob harmony ${chords ? 'on' : ''}"></i><i class="knob rhythm ${stems ? 'on' : ''}"></i></span>
           <span class="bpm">${s.bpm ? Math.round(s.bpm) + ' bpm' : ''}</span>
@@ -150,12 +150,42 @@ export class LibraryView {
     box.innerHTML = n ? `<div class="callout" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${n} prise${n > 1 ? 's' : ''} à copier dans ton dossier « Mes enregistrements ».</span><button class="btn small primary" data-act="takes-allow">Copier</button></div>` : '';
   }
 
+  /** Une pastille par morceau : Prêt / En cours x % / En attente / À vérifier / À préparer. */
+  pastille(s) {
+    const j = [...this.app.jobs.values()].find((x) => x.songId === s.id);
+    let c, t;
+    if (j && j.error) { c = 'err'; t = 'Échec'; }
+    else if (j && j.queued) { c = 'wait'; t = 'En attente'; }
+    else if (j) { c = 'run'; t = `En cours ${Math.round((j.progress || 0) * 100)} %`; }
+    else {
+      const st = prepStatus(s);
+      const noLyr = s.prepared && !st.lyrics && !s.prepared.instrumental;
+      if (!st.ready || noLyr) { c = 'todo'; t = noLyr ? 'Paroles ?' : 'À préparer'; }
+      else if (s.verify && !s.sharedFrom) { c = 'check'; t = 'À vérifier'; }
+      else { c = 'ok'; t = 'Prêt'; }
+    }
+    return ` <button class="pst ${c}" data-prep="${s.id}" data-pst="${s.id}" title="Ouvrir la préparation">${t}</button>`;
+  }
+
+  updatePastilles() {
+    const byId = new Map((this.songs || []).map((s) => [s.id, s]));
+    this.el?.querySelectorAll('[data-pst]').forEach((b) => {
+      const s = byId.get(b.dataset.pst);
+      if (!s) return;
+      const was = b.className;
+      b.outerHTML = this.pastille(s).trim();
+      // fin de préparation : on relit le morceau (pastille et pictos à jour)
+      if (/\b(run|wait)\b/.test(was) && ![...this.app.jobs.values()].some((j) => j.songId === s.id)) db.getSong(s.id).then((x) => { if (x) { Object.assign(s, x); this.render(); } });
+    });
+  }
+
   renderJobs() {
     const box = this.el?.querySelector('[data-r="jobs"]');
     if (!box) return;
-    const jobs = [...this.app.jobs.values()];
+    // les morceaux déjà dans la bibliothèque ont leur pastille : ici seulement le Studio et les échecs
+    const jobs = [...this.app.jobs.entries()].filter(([, j]) => !j.songId || j.error);
     if (!jobs.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<p class="section-title">En préparation</p><ul class="songs">${[...this.app.jobs.entries()].map(([k, j]) => `
+    box.innerHTML = `<p class="section-title">En préparation</p><ul class="songs">${jobs.map(([k, j]) => `
       <li class="song-row job">
         <div class="t"><b>${esc(j.title)}</b><span>${esc(j.message || 'En attente du Studio…')}</span><div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div></div>
         <div class="meta">${j.error ? `<span style="color:#c42b2b">Échec</span>` : `${Math.round((j.progress || 0) * 100)} %`}</div>

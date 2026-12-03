@@ -247,6 +247,17 @@ class App extends EventTarget {
     } else if (name === 'settings') {
       this.view = { close: () => this.settingsEl?.remove() };
       await this.renderSettings();
+    } else if (name === 'aide') {
+      const { helpPage } = await import('./help.js');
+      const el = helpPage();
+      this.view = { close: () => el.remove() };
+      document.title = 'Aide · MusiMix';
+      el.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-act]')?.dataset.act;
+        if (a === 'back') history.length > 1 ? history.back() : this.go('#/biblio');
+        if (a === 'tour') { try { localStorage.removeItem('mmx-tour'); } catch { /* */ } toast('La visite se lancera à la prochaine ouverture de la préparation'); }
+      });
+      this.mount(el);
     } else if (name === 'biblio') {
       this.view = new LibraryView(this);
       document.title = 'Bibliothèque · MusiMix';
@@ -342,10 +353,103 @@ class App extends EventTarget {
         if (songs.length === 1 && !audioOnly.length) { this.go(`#/play/${songs[0].id}`); return; }
         if (this.view instanceof LibraryView) this.route();
       }
-      for (const f of audioOnly) await this.prepareDialog(f, extras);
+      // un fichier audio seul : il se prépare tout seul (pistes, accords, paroles), en file d'attente
+      if (audioOnly.length) {
+        const sheets = await this.extrasText(extras);
+        const added = [];
+        for (const f of audioOnly) {
+          const g = guessTitleArtist(f.name);
+          let song = await importSingleAudio(f, { sheetText: audioOnly.length === 1 ? sheets.sheet : '', title: g.title, artist: g.artist });
+          added.push(song);
+          this.autoPrepare(song, { lrc: audioOnly.length === 1 ? sheets.lrc : '' });
+        }
+        toast(added.length === 1 ? `« ${added[0].title} » se prépare tout seul : tu peux faire autre chose en attendant` : `${added.length} morceaux ajoutés : ils se préparent l’un après l’autre`, 6000);
+        if (!(this.view instanceof LibraryView)) this.go('#/biblio'); else this.route();
+      }
     } catch (e) {
       console.error(e);
       toast(e.message || 'Import impossible');
+    }
+  }
+
+  /** Grille et .lrc joints à l'audio (copiés d'un site, ou fichiers). */
+  async extrasText(extras = []) {
+    let sheet = '', lrc = '';
+    for (const x of extras || []) {
+      if (!/\.(cho|chopro|chordpro|txt|crd|pro|lrc|html?)$/i.test(x.name)) continue;
+      let t = await x.text();
+      if (/\.html?$/i.test(x.name)) { const dd = new DOMParser().parseFromString(t, 'text/html'); t = dd.body?.innerText || dd.body?.textContent || ''; }
+      if (/\.lrc$/i.test(x.name) || looksLikeLRC(t)) { if (!lrc) lrc = t; } else if (!sheet) sheet = t;
+    }
+    return { sheet, lrc };
+  }
+
+  /** Qualité de séparation selon l'appareil : Max sur ordinateur (avec carte graphique), Rapide sur tablette ou téléphone. */
+  async autoQuality() {
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !!window.Capacitor?.isNativePlatform?.();
+    if (mobile) return 'fast';
+    try { const m = await modelInfo('best'); return m.usable ? 'best' : 'fast'; } catch { return 'fast'; }
+  }
+
+  /** Appareil peu puissant : on demande avant de lancer une séparation (longue). Rend true = séparer. */
+  async askSlowDevice(title) {
+    const slow = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
+    if (!slow) return true;
+    if (this._slowChoice) return this._slowChoice === 'sep';
+    const d = dialog(`<div class="dlg"><h2>Appareil peu puissant</h2>
+      <p>Séparer les pistes de « ${esc(title)} » ici peut être <b>très long</b> (et chauffer l’appareil).</p>
+      <p class="note">Sans séparer, les paroles et les accords sont quand même préparés. Tu pourras séparer plus tard sur un ordinateur : le résultat arrivera ici par la synchro.</p>
+      <label class="check"><input type="checkbox" data-r="same" checked> Même choix pour les autres morceaux de cet import</label>
+      <div class="actions"><button class="btn ghost" data-close="sep">Séparer quand même</button><button class="btn primary" data-close="nosep">Préparer sans séparer</button></div></div>`);
+    const v = (await d.done) || 'nosep';
+    if (d.el.querySelector('[data-r="same"]')?.checked) { this._slowChoice = v; setTimeout(() => { this._slowChoice = null; }, 10 * 60000); }
+    return v === 'sep';
+  }
+
+  /** Préparation automatique (avec les réglages par défaut), en file d'attente : un morceau à la fois. */
+  async autoPrepare(song, { lrc = '', separate } = {}) {
+    if ([...this.jobs.values()].some((j) => j.songId === song.id)) return;
+    const key = 'sep-' + song.id;
+    const job = { title: song.title || 'Morceau', songId: song.id, progress: 0, message: 'En attente', queued: true, step: null };
+    this.jobs.set(key, job);
+    this.dispatchEvent(new Event('jobs'));
+    this._prepChain = (this._prepChain || Promise.resolve()).then(async () => {
+      if (!this.jobs.has(key)) return; // annulé en attendant
+      job.queued = false;
+      const sep = separate ?? (song.stems.some((x) => x.sep) ? false : await this.askSlowDevice(song.title || 'ce morceau'));
+      const quality = await this.autoQuality();
+      this.jobs.delete(key);
+      await this.runSeparation(song, { separate: sep, quality, keepSep: true, lyrics: true, chords: true, calibrate: true, lrc, auto: true });
+    }).catch((e) => console.warn('[préparation]', e));
+  }
+
+  /** Paroles introuvables : on les colle (ou une page de grille), MusiMix les cale sur la voix. */
+  async lyricsDialog(songId) {
+    if (document.querySelector('dialog[open]')) { setTimeout(() => this.lyricsDialog(songId), 4000); return; }
+    const song = await db.getSong(songId);
+    if (!song) return;
+    const det = song.detectedChords?.length || 0;
+    const d = dialog(`<form method="dialog" class="dlg lyr-d">
+      <h2>Je n’ai pas trouvé les paroles de « ${esc(song.title || 'ce morceau')} »</h2>
+      <p class="note">Colle-les ici : MusiMix les calera tout seul sur la voix. Une page entière d’un site de tablatures convient aussi, avec ses accords.</p>
+      <label class="field">Paroles (ou paroles avec accords)<textarea name="t" rows="9" placeholder="[Couplet 1]&#10;Première ligne…&#10;Deuxième ligne…"></textarea></label>
+      <p class="note">${det ? `✓ <b>${det} accords</b> trouvés sur l’audio : ils seront placés sur tes paroles (une grille collée passe avant).` : 'Les accords seront cherchés sur l’audio.'} Les titres de parties ([Intro], Couplet, Refrain…) aident le calage.</p>
+      <div class="actions"><button class="btn ghost" data-close="later">Plus tard</button><button class="btn" data-close="none">Pas de paroles</button><button class="btn primary" data-close="go">Caler ces paroles</button></div></form>`);
+    const v = await d.done;
+    const txt = d.el.querySelector('textarea').value.trim();
+    if (v === 'none') { song.prepared = { ...(song.prepared || {}), instrumental: true, noLyrics: false }; await db.putSong(song); toast('Morceau instrumental : seuls les accords sont gardés'); this.route(); return; }
+    if (v !== 'go' || !txt) return;
+    // texte posé dans le morceau, accords trouvés placés dessus si le texte n'en a pas, puis calage sur la voix
+    const { parseSheet, placeChords, fillLineEnds } = await import('./sheet.js');
+    const doc = parseSheet(txt);
+    const fresh = await db.getSong(songId);
+    fresh.doc = { meta: { ...(fresh.doc?.meta || {}), ...doc.meta }, lines: doc.lines };
+    fresh.prepared = { ...(fresh.prepared || {}), noLyrics: false };
+    await db.putSong(fresh);
+    await this.runSeparation(fresh, { separate: false, lyrics: false, chords: !doc.lines.some((l) => l.chords?.length) && !fresh.detectedChords?.length, calibrate: true, auto: true, title: fresh.title });
+    if (fresh.detectedChords?.length && !doc.lines.some((l) => l.chords?.length)) {
+      const s2 = await db.getSong(songId);
+      if (!s2.doc.lines.some((l) => l.chords?.length)) { s2.doc.lines = placeChords(s2.doc.lines, s2.detectedChords, 60 / (s2.bpm || 100)); fillLineEnds(s2.doc.lines); await db.putSong(s2); }
     }
   }
 
@@ -609,16 +713,16 @@ class App extends EventTarget {
   async runSeparation(song, opts) {
     const key = 'sep-' + song.id;
     const ctrl = new AbortController();
-    const job = { title: opts.title || song.title || 'Morceau', songId: song.id, progress: 0, message: 'Démarrage…', abort: () => ctrl.abort() };
+    const job = { title: opts.title || song.title || 'Morceau', songId: song.id, progress: 0, message: 'Démarrage…', abort: () => ctrl.abort(), t0: Date.now(), steps: { sep: opts.separate !== false, chords: opts.chords !== false, lyrics: opts.lyrics !== false }, step: null };
     this.jobs.set(key, job);
     this.dispatchEvent(new Event('jobs'));
-    if (!(this.view instanceof LibraryView)) this.go('#/biblio');
+    if (!opts.auto && !(this.view instanceof LibraryView)) this.go('#/biblio');
     let lock = null;
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
     try {
       const { report } = await prepareSong(song.id, {
         ...opts, signal: ctrl.signal,
-        onProgress: (s) => { job.progress = s.progress ?? job.progress; job.message = s.message || job.message; this.dispatchEvent(new Event('jobs')); },
+        onProgress: (s) => { job.progress = s.progress ?? job.progress; job.message = s.message || job.message; if (s.step) job.step = s.step; this.dispatchEvent(new Event('jobs')); },
       });
       this.jobs.delete(key);
       this.dispatchEvent(new Event('jobs'));
@@ -628,8 +732,12 @@ class App extends EventTarget {
       if (opts.chords) bits.push(report.keptChords ? `tempo ${report.bpm}` : `${report.chords} accords · ${report.key} · ${report.bpm} BPM`);
       if (report.tab) bits.push(`tablature calée (${report.tab.notes} notes)`);
       if (report.cal) bits.push(`calé mot à mot (${report.cal.words} mots${report.cal.changes ? `, ${report.cal.changes} accords replacés` : ''})`);
-      toast(`Prêt : ${job.title} — ${bits.join(', ')}`, 7000);
+      if (opts.auto) {
+        if (report.noLyrics) { toast(`« ${job.title} » : je n’ai pas trouvé les paroles. Ajoute-les quand tu veux.`, 7000); this.lyricsDialog(song.id); }
+        else toast(`« ${job.title} » est prêt : vérifie le calage en 1 minute`, 7000);
+      } else toast(`Prêt : ${job.title} — ${bits.join(', ')}`, 7000);
       if (this.view instanceof LibraryView) this.route();
+      if (this.view?.song?.id === song.id) { const fresh = await db.getSong(song.id); if (fresh) { this.view.song = fresh; this.view.afterDocChange?.(); } }
     } catch (e) {
       console.error(e);
       const net = /Failed to fetch|NetworkError|Load failed|dynamically imported module|importing a module/i.test(e.message || '');

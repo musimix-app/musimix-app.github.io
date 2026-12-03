@@ -15,6 +15,7 @@ import { TakeRecorder } from '../take.js';
 import { ScoreView, SCORE_EXT } from '../score.js';
 import { AsciiTabView, isAsciiTab, applyRepeats } from '../asciitab.js';
 import { pickFiles } from '../ui.js';
+import { tip, qBtn, tour } from '../help.js';
 import { improLayers, neckSvg, keysSvg, ALL_KEYS, keyLabelFr, SCALES } from '../impro.js';
 import { parseKey, pcName } from '../theory.js';
 import { encodeOpus, opusSupported } from '../opus.js';
@@ -2553,19 +2554,40 @@ export class PlayerView {
   prepDialog() {
     const s = this.song, p = s.prefs;
     const st = prepStatus(s);
-    const row = (ok, t, sub) => `<li class="${ok === true ? 'ok' : ok === 'half' ? 'half' : ''}"><i>${ok === true ? '✓' : ok === 'half' ? '◐' : '○'}</i><span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span></li>`;
+    const job = [...this.app.jobs.values()].find((j) => j.songId === s.id);
     const act = (k, ic, t, sub) => `<button type="button" class="prep-act" data-p="${k}">${icon(ic)}<span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+    const noLyr = !st.lyrics && !s.prepared?.instrumental;
+    // 3 étapes : fini (✓), en cours (◐ avec %), à faire (○)
+    const stepState = (k, done) => {
+      if (job && !job.error && !job.queued) {
+        const order = ['sep', 'chords', 'lyrics'];
+        const cur = order.indexOf(job.step || 'sep'), me = order.indexOf(k);
+        if (job.steps && job.steps[k] === false) return done ? 'ok' : 'skip';
+        return me < cur ? 'ok' : me === cur ? 'run' : 'todo';
+      }
+      return done ? 'ok' : 'todo';
+    };
+    const steps = [
+      ['sep', 'Pistes', st.stems, st.stems ? (sepInfo(s) ? `qualité ${sepInfo(s).name}` : 'séparées') : 'voix et instruments séparés'],
+      ['lyrics', 'Paroles', st.words || (st.synced && st.lyrics) || s.prepared?.instrumental, s.prepared?.instrumental ? 'morceau instrumental' : st.words ? 'calées mot à mot' : st.synced ? 'calées ligne par ligne' : noLyr ? 'introuvables : colle-les' : 'pas encore calées'],
+      ['chords', 'Accords', st.chords > 0, st.chords ? `${st.chords} accord${st.chords > 1 ? 's' : ''}${st.bpm ? ` · ${Math.round(st.bpm)} BPM` : ''}` : 'trouvés à l’écoute'],
+    ];
+    const pct = job ? Math.round((job.progress || 0) * 100) : 0;
+    const left = job && !job.queued && job.t0 && job.progress > 0.04 ? Math.max(1, Math.round(((Date.now() - job.t0) / job.progress) * (1 - job.progress) / 60000)) : null;
+    const ready = st.ready && !job;
+    const main = job ? (job.queued ? '<p class="prep-run">En attente : un autre morceau se prépare d’abord.</p>' : `<p class="prep-run"><b>${pct} %</b>${left ? ` · encore ${left} min environ` : ''} · tu peux fermer et jouer autre chose : tu seras prévenu.</p>`)
+      : noLyr && st.stems ? `<button type="button" class="btn primary prep-main" data-p="paste">${icon('edit')} Coller les paroles<small>MusiMix les cale tout seul sur la voix</small></button>`
+      : ready ? `<button type="button" class="btn primary prep-main" data-p="verify">${icon('play')} ${s.verify ? 'Vérifier en 1 minute' : 'Revérifier'}<small>10 secondes de chaque partie</small></button>`
+      : `<button type="button" class="btn primary prep-main" data-p="auto">${icon('mix')} Tout préparer<small>pistes, paroles, accords : tout seul</small></button>`;
     const d = dialog(`<div class="dlg prep-d">
       <h2>Préparation</h2>
-      <p class="note">À faire une fois, quand tu ajoutes le morceau. Ensuite, des retouches seulement si quelque chose n’est pas parfait.</p>
-      <ul class="prep-st">
-        ${row(st.stems, 'Pistes séparées', st.stems ? (sepInfo(s) ? `séparation <b>${sepInfo(s).name}</b>${s.sepVersions?.length ? ` · ${s.sepVersions.length + 1} versions` : ''}` : 'voix, instruments : réglables dans le mixage') : 'pour isoler la voix ou un instrument')}
-        ${row(st.words ? true : st.synced ? 'half' : false, 'Paroles synchronisées', !st.lyrics ? 'pas encore de paroles' : st.words ? 'calées mot à mot' : st.synced ? 'ligne par ligne : « Caler sur l’audio » pour du mot à mot' : 'pas encore calées')}
-        ${row(st.chords ? true : false, 'Accords', st.chords ? `${st.chords} dans la grille${st.bpm ? ` · ${Math.round(st.bpm)} BPM` : ''}` : 'colle une grille ou laisse MusiMix les trouver')}
-        ${row(st.score ? (st.tab && !st.tabSynced ? 'half' : true) : false, 'Partition ou tab', st.score ? `${esc(s.score.name || 'partition')}${st.tab ? (st.tabSynced ? ' · calée sur l’audio' : ' · pas encore calée') : ''}` : 'facultatif')}
-      </ul>
-      <button type="button" class="btn primary prep-main" data-p="all">${icon('mix')} ${st.ready ? 'Refaire la préparation' : 'Tout préparer'}<small>pistes, paroles, accords, tab</small></button>
-      <h3 class="prep-h">Retouches</h3>
+      <ul class="prep-steps" data-r="prep-steps">${steps.map(([k, t, done, sub]) => { const x = stepState(k, done); return `<li class="${x}"><i>${x === 'ok' ? '✓' : x === 'run' ? '◐' : x === 'skip' ? '–' : '○'}</i><span><b>${t}</b><small>${x === 'run' ? esc(job.message || 'en cours…') : sub}</small></span>${qBtn(k)}</li>`; }).join('')}</ul>
+      ${job ? `<div class="bar prep-bar"><i style="width:${pct}%"></i></div>` : ''}
+      ${main}
+      ${ready ? `<p class="note prep-v">${s.verify ? 'Prêt ! Écoute 1 minute pour confirmer que les paroles tombent juste.' : '✓ Vérifié.'} ${qBtn('verify')}</p>` : ''}
+      <details class="prep-more"><summary>Plus d’options</summary>
+      ${act('all', 'mix', 'Préparer avec mes réglages', 'qualité, grille collée, .lrc, partition…')}
+      ${act('paste', 'edit', 'Coller les paroles ou une grille', 'remplace les paroles, puis recale sur la voix')}
       <div class="prep-acts">
         ${act('sep', 'mix', 'Séparation des pistes', sepInfo(s) ? `actuelle : ${sepInfo(s).name}${s.sepVersions?.length ? ` · ${s.sepVersions.length} autre${s.sepVersions.length > 1 ? 's' : ''} gardée${s.sepVersions.length > 1 ? 's' : ''}` : ''} · refaire, comparer` : 'pas encore faite')}
         ${act('cal', 'tap', 'Caler paroles et accords sur l’audio', 'chaque mot sur la voix, chaque accord sur le bon mot')}
@@ -2578,9 +2600,14 @@ export class PlayerView {
         ${act('score', 'upload', st.score ? 'Partition : changer ou retirer' : 'Ajouter une partition ou une tab', 'Guitar Pro, MusicXML, tab texte')}
         ${st.tab ? act('tabcal', 'tap', 'Caler la tablature sur l’audio', 'chaque note posée sur la guitare') : ''}
         ${act('info', 'info', 'Infos et pistes', 'titre, tonalité, tempo, fichiers audio')}
-      </div>
-      <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'prep-dlg' });
+      </div></details>
+      <div class="actions"><a class="btn ghost" href="#/aide" data-close="">Aide</a><span style="flex:1"></span><button class="btn ghost" data-close="">Fermer</button></div></div>`, { cls: 'prep-dlg' });
+    if (job) { const upd = () => { if (!d.el.isConnected) { this.app.removeEventListener('jobs', upd); return; } if (!this.app.jobs.size || ![...this.app.jobs.values()].some((j) => j.songId === s.id)) { this.app.removeEventListener('jobs', upd); return; } const j = [...this.app.jobs.values()].find((x) => x.songId === s.id); const b = d.el.querySelector('.prep-bar i'); if (b) b.style.width = Math.round((j.progress || 0) * 100) + '%'; const r = d.el.querySelector('.prep-run b'); if (r) r.textContent = Math.round((j.progress || 0) * 100) + ' %'; }; this.app.addEventListener('jobs', upd); }
+    tour(d.el);
     d.el.addEventListener('click', (e) => {
+      const tp = e.target.closest('[data-tip]');
+      if (tp) { e.preventDefault(); e.stopPropagation(); tip(tp.dataset.tip); return; }
+      if (e.target.closest('.tour-bub')) return;
       const k = e.target.closest('[data-p]')?.dataset.p;
       if (!k) return;
       if (k === 'off-' || k === 'off+') {
@@ -2593,6 +2620,9 @@ export class PlayerView {
       const id = encodeURIComponent(s.id);
       ({
         all: () => this.app.separateDialog(s),
+        auto: () => { this.app.autoPrepare(s); toast('Préparation lancée : tu peux jouer pendant ce temps'); },
+        verify: () => this.verifyDialog(),
+        paste: () => this.app.lyricsDialog(s.id),
         sep: () => this.sepDialog(),
         cal: () => this.calibrateAudio(),
         marks: () => this.marksDialog(),
@@ -2606,6 +2636,122 @@ export class PlayerView {
         info: () => this.app.go(`#/edit/${id}/info`),
       })[k]?.();
     });
+  }
+
+  /** Vérification guidée : 10 s de chaque partie, « C'est bon » ou « C'est décalé » puis « Ici » pour recaler la partie d'un coup. */
+  verifyDialog() {
+    const s = this.song;
+    const off = (s.prefs?.offset || 0) / 1000;
+    // parties : les titres [Couplet]… sinon des blocs de 4 lignes
+    const lines = s.doc.lines;
+    let parts = [];
+    const secLines = [];
+    lines.forEach((l, li) => { if (l.type === 'section') secLines.push(li); });
+    const firstT = (a, b) => { for (let i = a; i < b; i++) { const l = lines[i]; if (l.type === 'lyric' && l.s != null) return l.s; if (l.type === 'chords') { const c = l.chords?.find((x) => x.t != null); if (c) return c.t; } } return null; };
+    if (secLines.length) secLines.forEach((li, k) => { const end = secLines[k + 1] ?? lines.length; const t = firstT(li + 1, end); if (t != null) parts.push({ li, end, label: lines[li].label || sectionLabelFr(lines[li].kind), t, n: k }); });
+    if (!parts.length) {
+      const ly = lines.map((l, li) => ({ l, li })).filter((x) => x.l.type === 'lyric' && x.l.s != null);
+      for (let k = 0; k < ly.length; k += 4) parts.push({ li: ly[k].li, end: ly[k + 4]?.li ?? lines.length, label: `« ${(ly[k].l.text || '').split(/\s+/).slice(0, 4).join(' ')}… »`, t: ly[k].l.s });
+    }
+    if (!parts.length) { toast('Rien à vérifier : pas encore de paroles calées'); return; }
+    parts = parts.slice(0, 12);
+    const res = new Map();
+    let cur = 0, stopAt = null, shifting = false;
+    const f = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    const d = dialog(`<div class="dlg verify-d">
+      <div class="vf-head"><b>Vérifier le calage</b><span class="note" data-r="vf-n"></span>${qBtn('verify')}<button type="button" class="icon-btn" data-close="" aria-label="Fermer">${icon('close')}</button></div>
+      <div class="vf-part"><b data-r="vf-label"></b><span class="note" data-r="vf-t"></span></div>
+      <p class="note" data-r="vf-help">Écoute : les paroles s’allument-elles au bon moment ?</p>
+      <div class="vf-btns vf-main">
+        <button type="button" class="btn" data-v="play">${icon('play')} Réécouter</button>
+        <button type="button" class="btn vf-bad" data-v="bad">C’est décalé</button>
+        <button type="button" class="btn primary" data-v="ok">✓ C’est bon</button>
+      </div>
+      <div class="vf-here" hidden><p class="note">Relance et touche <b>Ici</b> au moment où <b data-r="vf-l2"></b> commence vraiment (le premier mot chanté).</p>
+        <div class="vf-btns"><button type="button" class="btn" data-v="replay">${icon('play')} Relancer</button><button type="button" class="btn primary vf-ici" data-v="here">Ici</button></div></div>
+    </div>`, { cls: 'verify-dlg', dismissable: true });
+    const el = d.el;
+    const playPart = async (pre = 1) => {
+      const p = parts[cur];
+      await this.engine.seek(Math.max(0, p.t + off - pre));
+      stopAt = p.t + off + 10;
+      if (!this.engine.playing) this.engine.play();
+    };
+    const show = () => {
+      const p = parts[cur];
+      el.querySelector('[data-r="vf-n"]').textContent = `partie ${cur + 1} sur ${parts.length}`;
+      el.querySelector('[data-r="vf-label"]').textContent = p.label;
+      el.querySelector('[data-r="vf-l2"]').textContent = p.label;
+      el.querySelector('[data-r="vf-t"]').textContent = f(p.t + off);
+      el.querySelector('.vf-here').hidden = true;
+      el.querySelector('.vf-main').hidden = false;
+      el.querySelector('[data-r="vf-help"]').hidden = false;
+      shifting = false;
+      playPart();
+    };
+    const finish = async () => {
+      if (this.engine.playing) this.engine.pause();
+      const bad = [...res.values()].filter((x) => x === 'bad').length;
+      delete s.verify;
+      s.verified = Date.now();
+      await db.putSong(s);
+      d.close();
+      toast(bad ? `Merci : ${bad} partie${bad > 1 ? 's' : ''} recalée${bad > 1 ? 's' : ''}. Le morceau est prêt.` : 'Parfait : le morceau est prêt !', 4000);
+      this.app.dispatchEvent(new Event('jobs'));
+    };
+    const next = () => { cur++; if (cur >= parts.length) finish(); else show(); };
+    /** Décale toute la partie (lignes, mots, accords) pour qu'elle commence à t (temps affiché). */
+    const shiftTo = async (tShown) => {
+      const p = parts[cur];
+      const delta = tShown - off - p.t;
+      if (Math.abs(delta) < 0.05) return 0;
+      for (let i = p.li; i < p.end; i++) {
+        const l = lines[i];
+        if (l.s != null) l.s = Math.max(0, l.s + delta);
+        if (l.e != null) l.e = Math.max(0, l.e + delta);
+        l.words?.forEach((w) => { if (w.s != null) w.s = Math.max(0, w.s + delta); if (w.e != null) w.e = Math.max(0, w.e + delta); });
+        l.chords?.forEach((c) => { if (c.t != null) c.t = Math.max(0, c.t + delta); });
+      }
+      p.t += delta;
+      if (p.n != null) {
+        const m = (s.sectionMarks || []).filter((x) => x.n !== p.n);
+        m.push({ n: p.n, label: p.label, t: +p.t.toFixed(2) });
+        s.sectionMarks = m.sort((a, b) => a.t - b.t);
+      }
+      await db.putSong(s);
+      this.afterDocChange();
+      return delta;
+    };
+    const tick = () => {
+      if (!el.isConnected) { if (this.engine.playing && stopAt != null) this.engine.pause(); return; }
+      if (!shifting && stopAt != null && this.engine.playing && this.engine.currentTime >= stopAt) { this.engine.pause(); stopAt = null; }
+      requestAnimationFrame(tick);
+    };
+    el.addEventListener('click', async (e) => {
+      const tp = e.target.closest('[data-tip]');
+      if (tp) { e.stopPropagation(); tip(tp.dataset.tip); return; }
+      const v = e.target.closest('[data-v]')?.dataset.v;
+      if (!v) return;
+      if (v === 'play') playPart();
+      else if (v === 'ok') { res.set(cur, 'ok'); next(); }
+      else if (v === 'bad') { el.querySelector('.vf-here').hidden = false; el.querySelector('.vf-main').hidden = true; el.querySelector('[data-r="vf-help"]').hidden = true; shifting = true; playPart(4); stopAt = parts[cur].t + off + 12; }
+      else if (v === 'replay') { playPart(4); stopAt = parts[cur].t + off + 12; }
+      else if (v === 'here') {
+        const dl = await shiftTo(this.engine.currentTime);
+        res.set(cur, 'bad');
+        toast(Math.abs(dl) < 0.05 ? 'Déjà calé à cet endroit' : `${parts[cur].label} : ${dl > 0 ? 'plus tard' : 'plus tôt'} de ${Math.abs(dl).toFixed(1)} s`, 2000);
+        shifting = false;
+        el.querySelector('.vf-here').hidden = true;
+        el.querySelector('.vf-main').hidden = false;
+        el.querySelector('[data-r="vf-help"]').hidden = false;
+        el.querySelector('[data-r="vf-help"]').textContent = 'Réécoute pour contrôler, puis « C’est bon ».';
+        playPart(1);
+      }
+    });
+    d.done.then(() => { if (this.engine.playing) this.engine.pause(); });
+    if (this.mode !== 'lyrics') this.setMode?.('lyrics');
+    show();
+    tick();
   }
 
   /** Fait entendre un accord avec l'instrument et le son choisis. */
