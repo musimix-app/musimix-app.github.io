@@ -2774,6 +2774,7 @@ export class PlayerView {
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
+          { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
           { icon: 'mix', label: this.r20On ? '✓ Zoom R20 : potards et lecture (activé)' : 'Zoom R20 : piloter avec ses potards', action: () => {
             this.r20On = !this.r20On; this.app.setPref('r20', this.r20On);
             if (this.r20On) this.r20Start(true); else { this.r20Stop(); toast('R20 : pilotage coupé'); }
@@ -2824,6 +2825,12 @@ export class PlayerView {
   }
 
   onKey(e) {
+    // Ctrl+Z / Ctrl+Y en mode modification des accords
+    if ((e.ctrlKey || e.metaKey) && this.editing?.on && !e.target.closest('input, textarea, [contenteditable]') && /^[zy]$/i.test(e.key)) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === 'y' || e.shiftKey) this.editing.redoLast(); else this.editing.undoLast();
+      return;
+    }
     if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (document.querySelector('dialog[open], .menu')) return;
     const k = e.key;

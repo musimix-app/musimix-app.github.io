@@ -846,6 +846,23 @@ class App extends EventTarget {
     });
   }
 
+  /** Bouton « Actualiser » : synchro, nouvelle version de l'appli, puis rechargement de la page. */
+  async refresh() {
+    if (this._refreshing) return;
+    if (this.view?.leave && !(await this.view.leave())) return;
+    this._refreshing = true;
+    toast('Actualisation…', 20000);
+    const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+    try {
+      if (this.sync?.enabled) await within(this.sync.run(), 20000);
+      await within(import('./views/shared.js').then((m) => m.checkShares({ force: true })), 30000);
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      if (reg) await within(reg.update().catch(() => {}), 6000);
+    } catch (e) { console.warn('[actualiser]', e); }
+    if (this.view?.dirty !== undefined) this.view.dirty = false;
+    location.reload();
+  }
+
   registerSW() {
     // nouvelle version : rechargement automatique dès que rien n'est en cours (lecture, séparation, calage…)
     import('./swupdate.js').then(({ autoUpdate }) => autoUpdate({

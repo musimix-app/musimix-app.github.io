@@ -29,6 +29,7 @@ export class HomeView {
       <header class="topbar">
         <a class="brand" href="#/" aria-label="MusiMix, accueil"><img src="assets/icons/icon-192.png" alt=""><b>MusiMix</b></a>
         <div class="spacer"></div>
+        <button class="icon-btn" data-act="refresh" aria-label="Actualiser" title="Actualiser (synchro et mise à jour)">${icon('sync')}</button>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
         <button class="studio-pill" data-act="studio"><i></i><span>Studio</span></button>
       </header>
@@ -119,6 +120,7 @@ export class HomeView {
     else if (a === 'live') this.app.liveDialog();
     else if (a === 'settings') this.app.go('#/settings');
     else if (a === 'studio') this.app.studioDialog();
+    else if (a === 'refresh') this.app.refresh();
     else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
   }
 }

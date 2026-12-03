@@ -1966,3 +1966,7 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 @media (max-width: 640px) { .live-cols { grid-template-columns: 1fr; } }
 
 .own-mix { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font: 700 11px var(--font-ui); color: var(--chord); border: 1px solid color-mix(in srgb, var(--chord) 50%, transparent); vertical-align: 2px; }
+
+/* Rétablir : la flèche d'Annuler, retournée */
+.redo-i .i { transform: scaleX(-1); }
+@media (max-width: 520px) { .edit-acts .redo-i span { display: none; } }

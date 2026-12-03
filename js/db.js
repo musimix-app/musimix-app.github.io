@@ -74,6 +74,10 @@ export const db = {
   async deleteSetlist(id) { await this.deleteSetlistRaw(id); await tomb('setlists', id); changed(); },
   async deleteSetlistRaw(id) { return tx('setlists', 'readwrite', (s) => req2p(s.delete(id))); },
   async get(key, def = null) { const v = await tx('kv', 'readonly', (s) => req2p(s.get(key))); return v === undefined ? def : v; },
+  /** Compositions (atelier Composer) : synchronisées entre appareils comme les setlists. */
+  async allCompos() { return (await this.get('compos', [])) || []; },
+  async putCompos(list) { await this.set('compos', list); changed(); },
+  async tombCompo(id) { await tomb('compos', id); changed(); },
   async set(key, value) { return tx('kv', 'readwrite', (s) => req2p(s.put(value, key))); },
 };
 

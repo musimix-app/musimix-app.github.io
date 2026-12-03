@@ -5,6 +5,72 @@ import { db } from '../db.js';
 import { esc, icon, fmtTime, toast } from '../ui.js';
 import { readShare, fetchShareFile } from '../sync.js';
 
+/** Partages suivis (liens ouverts) : leurs morceaux arrivent et se mettent à jour tout seuls dans la bibliothèque. */
+export async function followedShares() { return (await db.get('shares', [])) || []; }
+async function followShare(folder) {
+  const list = await followedShares();
+  if (!list.some((x) => x.folder === folder)) { list.push({ folder, at: Date.now() }); await db.set('shares', list); }
+}
+
+export async function shareStatus(item) {
+  const local = await db.getSong(item.id);
+  if (!local) return 'new';
+  if (!local.sharedFrom) return 'mine';
+  return (local.sharedFrom.upd || 0) < item.upd ? 'update' : 'ok';
+}
+
+/** Ajoute (ou met à jour) un morceau d'un partage dans la bibliothèque de cet appareil. */
+export async function addShared(folder, it) {
+  const song = await fetchShareFile(it.json);
+  const files = new Map(it.stems.map((x) => [x.bid, x.file]));
+  if (it.score) files.set(it.score.bid, it.score.file);
+  const wanted = [...(song.stems || []), ...(song.score?.blobId ? [{ blobId: song.score.blobId, mime: song.score.mime }] : [])];
+  for (const st of wanted) {
+    if (!st.blobId || (await db.getBlob(st.blobId))) continue;
+    const fid = files.get(st.blobId);
+    if (!fid) continue;
+    const blob = await fetchShareFile(fid, 'blob');
+    await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
+  }
+  const local = await db.getSong(it.id);
+  if (local && !local.sharedFrom) throw new Error('Un morceau avec le même identifiant existe déjà');
+  // une mise à jour garde les réglages de la personne (mixage, transposition…)
+  if (local) { const off = song.prefs?.offset; song.mix = local.mix || song.mix; song.prefs = { ...(local.prefs || song.prefs || {}), offset: off }; song.playCount = local.playCount; } // le calage des paroles suit celui qui partage
+  for (const st of local?.stems || []) if (st.blobId && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
+  if (local?.score?.blobId && local.score.blobId !== song.score?.blobId) await db.deleteBlob(local.score.blobId);
+  if (song.score && !files.has(song.score.blobId) && !(await db.getBlob(song.score.blobId))) delete song.score; // partition pas encore partagée
+  song.sharedFrom = { folder, upd: it.upd, at: Date.now() };
+  delete song.shared;
+  await db.putSong(song);
+  return song;
+}
+
+let checking = null;
+/** Va voir les partages suivis : nouveaux morceaux ajoutés, morceaux modifiés mis à jour. Renvoie le nombre de changements. */
+export function checkShares({ force = false, onItem } = {}) {
+  if (checking) return checking;
+  checking = (async () => {
+    const list = await followedShares();
+    let n = 0;
+    for (const sh of list) {
+      if (!force && Date.now() - (sh.checked || 0) < 20 * 60 * 1000) continue;
+      try {
+        const index = await readShare(sh.folder);
+        for (const it of index.songs || []) {
+          const st = await shareStatus(it);
+          if (st !== 'new' && st !== 'update') continue;
+          onItem?.(it);
+          try { await addShared(sh.folder, it); n++; } catch (e) { console.warn('[partage suivi]', it.title, e); }
+        }
+        sh.checked = Date.now();
+      } catch (e) { console.warn('[partage suivi]', e); }
+    }
+    if (list.length) await db.set('shares', list);
+    return n;
+  })().finally(() => { checking = null; });
+  return checking;
+}
+
 export class SharedView {
   constructor(app) { this.app = app; this.busy = new Set(); }
 
@@ -27,19 +93,23 @@ export class SharedView {
     const body = this.el.querySelector('[data-r="body"]');
     try {
       this.index = await readShare(this.folder);
+      await followShare(this.folder);
     } catch (e) {
       body.innerHTML = `<div class="callout"><b>Partage indisponible.</b> ${esc(e.message)}</div>`;
       return;
     }
     await this.render();
+    // premier passage sur le lien : tout arrive dans la bibliothèque, sans avoir à toucher « Ajouter »
+    const todo = [];
+    for (const it of this.index.songs || []) { const s = await this.status(it); if (s === 'new' || s === 'update') todo.push(it); }
+    if (todo.length) {
+      toast(`Ajout de ${todo.length} morceau${todo.length > 1 ? 'x' : ''} à ta bibliothèque…`, 4000);
+      for (const it of todo) await this.add(it.id, true);
+      toast('C’est dans ta bibliothèque : les mises à jour arriveront toutes seules', 5000);
+    }
   }
 
-  async status(item) {
-    const local = await db.getSong(item.id);
-    if (!local) return 'new';
-    if (!local.sharedFrom) return 'mine';
-    return (local.sharedFrom.upd || 0) < item.upd ? 'update' : 'ok';
-  }
+  status(item) { return shareStatus(item); }
 
   async render() {
     if (!this.el) return;
@@ -50,7 +120,8 @@ export class SharedView {
     const todo = items.filter((_, i) => st[i] === 'new' || st[i] === 'update').length;
     body.innerHTML = `
       <div class="group">
-        <p class="note">${items.length} morceau${items.length > 1 ? 'x' : ''} partagé${items.length > 1 ? 's' : ''} avec toi : paroles, accords, minutage et pistes. Une fois ajoutés, ils restent dans ta bibliothèque, même hors ligne ; reviens sur ce lien pour récupérer les mises à jour.</p>
+        <p class="note">${items.length} morceau${items.length > 1 ? 'x' : ''} partagé${items.length > 1 ? 's' : ''} avec toi : paroles, accords, minutage et pistes. Ils s’ajoutent tout seuls à ta bibliothèque (même hors ligne ensuite), et les nouveautés de ce partage arriveront aussi toutes seules.</p>
+        <p><button class="btn" data-act="biblio">${icon('back')} Aller à ma bibliothèque</button></p>
         ${todo > 1 ? `<p><button class="btn primary" data-act="all">${icon('download')} Tout ajouter (${todo})</button></p>` : ''}
         <ul class="songs">${items.map((it, i) => {
           const s = st[i];
@@ -68,7 +139,7 @@ export class SharedView {
 
   async onClick(e) {
     const a = e.target.closest('[data-act]')?.dataset.act;
-    if (a === 'back') { this.app.go('#/biblio'); return; }
+    if (a === 'back' || a === 'biblio') { this.app.go('#/biblio'); return; }
     const add = e.target.closest('[data-add]');
     if (add) { await this.add(add.dataset.add); return; }
     const op = e.target.closest('[data-open]');
@@ -85,27 +156,7 @@ export class SharedView {
     this.busy.add(id);
     this.render();
     try {
-      const song = await fetchShareFile(it.json);
-      const files = new Map(it.stems.map((x) => [x.bid, x.file]));
-      if (it.score) files.set(it.score.bid, it.score.file);
-      const wanted = [...(song.stems || []), ...(song.score?.blobId ? [{ blobId: song.score.blobId, mime: song.score.mime }] : [])];
-      for (const st of wanted) {
-        if (!st.blobId || (await db.getBlob(st.blobId))) continue;
-        const fid = files.get(st.blobId);
-        if (!fid) continue;
-        const blob = await fetchShareFile(fid, 'blob');
-        await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
-      }
-      const local = await db.getSong(id);
-      if (local && !local.sharedFrom) throw new Error('Un morceau avec le même identifiant existe déjà');
-      // une mise à jour garde les réglages de la personne (mixage, transposition…)
-      if (local) { const off = song.prefs?.offset; song.mix = local.mix || song.mix; song.prefs = { ...(local.prefs || song.prefs || {}), offset: off }; song.playCount = local.playCount; } // le calage des paroles suit celui qui partage
-      for (const st of local?.stems || []) if (st.blobId && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
-      if (local?.score?.blobId && local.score.blobId !== song.score?.blobId) await db.deleteBlob(local.score.blobId);
-      if (song.score && !files.has(song.score.blobId) && !(await db.getBlob(song.score.blobId))) delete song.score; // partition pas encore partagée
-      song.sharedFrom = { folder: this.folder, upd: it.upd, at: Date.now() };
-      delete song.shared;
-      await db.putSong(song);
+      const song = await addShared(this.folder, it);
       if (!quiet) toast(`Ajouté : ${song.title}`);
     } catch (err) {
       console.error(err);

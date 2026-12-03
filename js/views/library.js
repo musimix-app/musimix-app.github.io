@@ -19,6 +19,7 @@ export class LibraryView {
       <header class="topbar">
         <a class="icon-btn lib-home" href="#/" aria-label="Accueil" title="Accueil">${icon('back')}</a>
         <div class="spacer"></div>
+        <button class="icon-btn" data-act="refresh" aria-label="Actualiser" title="Actualiser (synchro et mise à jour)">${icon('sync')}</button>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
         <button class="studio-pill" data-act="studio"><i></i><span>Studio</span></button>
       </header>
@@ -43,6 +44,8 @@ export class LibraryView {
     this._pull = async () => { this.songs = await db.allSongs(); this.render(); };
     this.app.sync.addEventListener('change', this._sy);
     this.app.sync.addEventListener('pulled', this._pull);
+    // partages suivis (liens d'amis) : nouveaux morceaux et mises à jour, tout seuls
+    setTimeout(() => import('./shared.js').then((m) => m.checkShares()).then((n) => { if (n && this.el) { this._pull(); toast(`${n} morceau${n > 1 ? 'x' : ''} partagé${n > 1 ? 's' : ''} reçu${n > 1 ? 's' : ''}`); } }).catch(() => {}), 1500);
     setTimeout(() => scanLibraryLevels(), 3000); // repère les pistes vides de tous les morceaux, tranquillement
     this._jobs = () => this.renderJobs();
     this.app.addEventListener('jobs', this._jobs);
@@ -123,7 +126,7 @@ export class LibraryView {
       const sep = sepInfo(s), nv = (s.sepVersions || []).length;
       const sepTag = sep ? ` <i class="sep-q sep-${sep.quality}" title="Séparation ${esc(sep.name)}${nv ? ` · ${nv} autre${nv > 1 ? 's' : ''} version${nv > 1 ? 's' : ''} gardée${nv > 1 ? 's' : ''} : ${(s.sepVersions || []).map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')}` : ''}">${esc(sep.name)}${nv ? ` +${nv}` : ''}</i>` : '';
       return `<li class="song-row" data-id="${s.id}" tabindex="0" aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
-        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : ''}${sepTag}${todo ? ` <button class="todo-tag" data-prep="${s.id}" title="Ouvrir la préparation">à préparer</button>` : ''}</b><span>${esc(s.artist || '—')}</span></div>
+        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${todo ? ` <button class="todo-tag" data-prep="${s.id}" title="Ouvrir la préparation">à préparer</button>` : ''}</b><span>${esc(s.artist || '—')}</span></div>
         <div class="meta">
           <span class="knobs" title="${[synced && 'Paroles synchronisées', chords && 'Accords', stems && 'Pistes séparées'].filter(Boolean).join(' · ') || 'Audio seul'}"><i class="knob voice ${synced ? 'on' : ''}"></i><i class="knob harmony ${chords ? 'on' : ''}"></i><i class="knob rhythm ${stems ? 'on' : ''}"></i></span>
           <span class="bpm">${s.bpm ? Math.round(s.bpm) + ' bpm' : ''}</span>
@@ -166,6 +169,7 @@ export class LibraryView {
       else if (a === 'setlists') this.app.go('#/setlists');
       else if (a === 'compo') this.app.go('#/compo');
       else if (a === 'studio') this.app.studioDialog();
+      else if (a === 'refresh') this.app.refresh();
       else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
       else if (a === 'job-cancel') { this.app.jobs.get(act.dataset.k)?.abort?.(); }
       else if (a === 'song-menu') { e.stopPropagation(); this.songMenu(act, act.closest('[data-id]').dataset.id); }

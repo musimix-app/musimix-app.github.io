@@ -21,6 +21,7 @@ export class LyricsEditing {
     this.p = player;
     this.on = false;
     this.undo = [];
+    this.redo = [];
     this.drag = null;
     this.skipClick = false;
   }
@@ -42,13 +43,14 @@ export class LyricsEditing {
       bar = document.createElement('div');
       bar.className = 'edit-bar';
       bar.innerHTML = `<span><b>Modifier</b> · glisse un accord pour le déplacer · touche un accord pour le changer · touche un mot pour ajouter un accord, couper la ligne ou changer le texte</span>
-        <span class="edit-acts"><button class="btn small" data-ed="undo" disabled>${icon('undo') || '↶'} Annuler</button><button class="btn small primary" data-ed="done">Terminé</button></span>`;
+        <span class="edit-acts"><button class="btn small" data-ed="undo" disabled>${icon('undo') || '↶'} Annuler</button><button class="btn small redo-i" data-ed="redo" disabled aria-label="Rétablir" title="Rétablir">${icon('undo')} <span>Rétablir</span></button><button class="btn small primary" data-ed="done">Terminé</button></span>`;
       lyr.parentElement.insertBefore(bar, lyr);
       bar.addEventListener('click', (e) => {
         const b = e.target.closest('[data-ed]');
         if (!b) return;
         if (b.dataset.ed === 'done') this.toggle(false);
         else if (b.dataset.ed === 'undo') this.undoLast();
+        else if (b.dataset.ed === 'redo') this.redoLast();
       });
       if (!this._bound) this.bindDrag();
       toast('Mode modification : la lecture continue, tes changements sont enregistrés au fur et à mesure', 5000);
@@ -59,21 +61,39 @@ export class LyricsEditing {
   updateUndo() {
     const b = this.p.el.querySelector('[data-ed="undo"]');
     if (b) b.disabled = !this.undo.length;
+    const r = this.p.el.querySelector('[data-ed="redo"]');
+    if (r) r.disabled = !this.redo.length;
+  }
+
+  state() { return JSON.stringify({ lines: this.lines, shapes: this.song.doc.meta?.shapes || null, piano: this.song.doc.meta?.piano || null }); }
+
+  restore(s) {
+    const st = JSON.parse(s);
+    this.song.doc.lines = st.lines;
+    this.song.doc.meta = { ...(this.song.doc.meta || {}), shapes: st.shapes || undefined, piano: st.piano || undefined };
+    this.commit(false);
+  }
+
+  redoLast() {
+    const s = this.redo.pop();
+    if (!s) return;
+    this.undo.push(this.state());
+    this.restore(s);
+    toast('Rétabli');
   }
 
   snapshot() {
-    this.undo.push(JSON.stringify({ lines: this.lines, shapes: this.song.doc.meta?.shapes || null, piano: this.song.doc.meta?.piano || null }));
+    this.undo.push(this.state());
     if (this.undo.length > 50) this.undo.shift();
+    this.redo = [];
     this.updateUndo();
   }
 
   undoLast() {
     const s = this.undo.pop();
     if (!s) return;
-    const st = JSON.parse(s);
-    this.song.doc.lines = st.lines;
-    this.song.doc.meta = { ...(this.song.doc.meta || {}), shapes: st.shapes || undefined, piano: st.piano || undefined };
-    this.commit(false);
+    this.redo.push(this.state());
+    this.restore(s);
     toast('Annulé');
   }
 

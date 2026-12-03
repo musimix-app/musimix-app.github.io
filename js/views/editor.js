@@ -32,6 +32,9 @@ export class EditorView {
     el.addEventListener('click', (e) => this.onClick(e));
     this._key = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); this.save(); }
+      if (this.tab === 'text' && (e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+        e.preventDefault(); this.histStep(e.key.toLowerCase() === 'y' || e.shiftKey ? 1 : -1);
+      }
       if (this.tab === 'sync' && !e.target.closest('input, textarea')) {
         if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.tap(); }
         if (e.key === 'p' || e.key === 'P') { e.preventDefault(); this.engine.toggle(); }
@@ -78,6 +81,8 @@ export class EditorView {
           <button class="btn small" data-act="lrclib">${icon('search')} Chercher les paroles</button>
           <button class="btn small" data-act="import-text">${icon('upload')} Ouvrir un fichier</button>
           <span class="spacer"></span>
+          <button class="icon-btn" data-act="h-undo" aria-label="Annuler" title="Annuler (Ctrl+Z)">${icon('undo')}</button>
+          <button class="icon-btn redo-i" data-act="h-redo" aria-label="Rétablir" title="Rétablir (Ctrl+Y)">${icon('undo')}</button>
           <span class="stepper" title="Transposer le texte"><button data-act="tt-">−</button><output>Ton</output><button data-act="tt+">+</button></span>
         </div>
         <div class="callout" data-r="grid-hint" hidden style="margin:10px 16px 0">Ce texte ressemble à une grille « accords au-dessus des paroles » (une page entière copiée d’un site convient : en-tête, pubs, doigtés, tablatures et notes sont retirés). <button class="btn small" data-act="convert">Convertir en ChordPro</button></div>
@@ -89,7 +94,11 @@ export class EditorView {
       </div></div>`;
     this.textarea = body.querySelector('textarea');
     const upd = debounce(() => this.updatePreview(), 200);
-    this.textarea.addEventListener('input', () => { this.dirty = true; this.pendingText = this.textarea.value; upd(); });
+    // historique Annuler / Rétablir (le nôtre : celui du navigateur ne voit pas les changements faits par les boutons)
+    this.hist ||= { undo: [], redo: [], last: this.textarea.value };
+    this.hist.last ??= this.textarea.value;
+    const snap = debounce(() => this.histCommit(), 700);
+    this.textarea.addEventListener('input', () => { this.dirty = true; this.pendingText = this.textarea.value; upd(); snap(); this.histUI(); });
     // coller un LRC dans le texte : on ajoute seulement le minutage, la grille et ses accords restent
     this.textarea.addEventListener('paste', (e) => {
       const t = e.clipboardData?.getData('text/plain') || '';
@@ -98,6 +107,45 @@ export class EditorView {
       this.mergeLRC(t);
     });
     this.updatePreview();
+    this.histUI();
+  }
+
+  /** Photo du texte dans l'historique s'il a changé depuis la dernière. */
+  histCommit() {
+    const ta = this.textarea, h = this.hist;
+    if (!ta || !h || ta.value === h.last) return;
+    h.undo.push(h.last); if (h.undo.length > 200) h.undo.shift();
+    h.last = ta.value; h.redo = [];
+    this.histUI();
+  }
+
+  histStep(dir) {
+    const ta = this.textarea, h = this.hist;
+    if (!ta || !h) return;
+    this.histCommit();
+    const from = dir < 0 ? h.undo : h.redo, to = dir < 0 ? h.redo : h.undo;
+    if (!from.length) return;
+    to.push(ta.value);
+    const v = from.pop();
+    const pos = ta.selectionStart;
+    ta.value = v; h.last = v;
+    try { ta.setSelectionRange(Math.min(pos, v.length), Math.min(pos, v.length)); } catch { /* */ }
+    this.pendingText = v; this.dirty = true;
+    this.updatePreview(); this.histUI();
+  }
+
+  histUI() {
+    const h = this.hist, ta = this.textarea;
+    const u = this.el?.querySelector('[data-act="h-undo"]'), r = this.el?.querySelector('[data-act="h-redo"]');
+    if (u) u.disabled = !(h?.undo.length || (ta && ta.value !== h?.last));
+    if (r) r.disabled = !h?.redo.length || (ta && ta.value !== h.last);
+  }
+
+  /** Texte remplacé par un bouton (convertir, transposer, ouvrir…) : annulable. */
+  setText(v) {
+    this.histCommit();
+    this.textarea.value = v;
+    this.histCommit();
   }
 
   updatePreview() {
@@ -118,7 +166,7 @@ export class EditorView {
     fillLineEnds(s.doc.lines);
     this.dirty = true;
     const cp = toChordPro({ ...s.doc, meta: { ...s.doc.meta, title: s.title, artist: s.artist } });
-    if (this.textarea) this.textarea.value = cp;
+    if (this.textarea) this.setText(cp);
     this.pendingText = cp;
     const n = s.doc.lines.filter((l) => l.type === 'lyric' && l.s != null).length;
     const tot = s.doc.lines.filter((l) => l.type === 'lyric').length;
@@ -149,8 +197,8 @@ export class EditorView {
     const ta = this.textarea;
     const key = parseKey(parseSheet(ta.value).meta.key);
     const target = key ? transposeKey(key, n) : null;
-    ta.value = ta.value.replace(/\[([^\]]+)\]/g, (m, c) => `[${transposeChord(c, n, target)}]`)
-      .replace(/\{key:\s*([^}]+)\}/, (m, k) => { const kk = parseKey(k); return kk ? `{key: ${transposeChord(k.trim(), n, transposeKey(kk, n))}}` : m; });
+    this.setText(ta.value.replace(/\[([^\]]+)\]/g, (m, c) => `[${transposeChord(c, n, target)}]`)
+      .replace(/\{key:\s*([^}]+)\}/, (m, k) => { const kk = parseKey(k); return kk ? `{key: ${transposeChord(k.trim(), n, transposeKey(kk, n))}}` : m; }));
     this.dirty = true;
     this.pendingText = ta.value;
     this.updatePreview();
@@ -395,9 +443,11 @@ export class EditorView {
     const s = this.song;
     if (a === 'back') { if (await this.leave()) { this.dirty = false; this.app.go(`#/play/${s.id}`); } }
     else if (a === 'save') this.save();
+    else if (a === 'h-undo') this.histStep(-1);
+    else if (a === 'h-redo') this.histStep(1);
     else if (a === 'tt-' || a === 'tt+') this.transposeText(a === 'tt+' ? 1 : -1);
     else if (a === 'lrclib') this.lrclib();
-    else if (a === 'convert') { const doc = parseSheet(this.textarea.value); this.textarea.value = toChordPro({ ...doc, meta: { ...doc.meta, title: s.title, artist: s.artist } }); this.pendingText = this.textarea.value; this.dirty = true; this.updatePreview(); }
+    else if (a === 'convert') { const doc = parseSheet(this.textarea.value); this.setText(toChordPro({ ...doc, meta: { ...doc.meta, title: s.title, artist: s.artist } })); this.pendingText = this.textarea.value; this.dirty = true; this.updatePreview(); }
     else if (a === 'import-text') {
       const [f] = await pickFiles({ accept: '.cho,.chopro,.chordpro,.txt,.lrc,.crd,.pro', multiple: false });
       if (!f) return;
@@ -412,7 +462,7 @@ export class EditorView {
         this.dirty = true;
         toast('Synchro LRC importée');
         this.showTab('text');
-      } else { this.textarea.value = txt; this.pendingText = txt; this.dirty = true; this.updatePreview(); }
+      } else { this.setText(txt); this.pendingText = txt; this.dirty = true; this.updatePreview(); }
     }
     else if (a === 'sync-play') this.engine.toggle();
     else if (a === 'tap') this.tap();

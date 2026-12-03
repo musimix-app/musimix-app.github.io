@@ -51,7 +51,10 @@ export class ComposeView {
   constructor(app) { this.app = app; this.player = new GridPlayer(); this.undo = []; this.tab = 'next'; }
 
   async open(id) {
-    this.list = (await db.get('compos', [])) || [];
+    this.list = await db.allCompos();
+    // compositions reçues d'un autre appareil : liste à jour (la composition ouverte n'est pas touchée)
+    this._pull = async () => { const cur = this.c; this.list = await db.allCompos(); if (cur) { const i = this.list.findIndex((x) => x.id === cur.id); if (i >= 0) this.list[i] = cur; } else this.render?.(); };
+    this.app.sync?.addEventListener('pulled', this._pull);
     this.c = id ? this.list.find((x) => x.id === id) : null;
     const el = document.createElement('section');
     el.className = 'view compose';
@@ -72,11 +75,11 @@ export class ComposeView {
 
   }
 
-  close() { cancelAnimationFrame(this._raf); this.player.stop(); document.removeEventListener('keydown', this.keyH); this.capStop(); this.midiOff(true); this.listener?.stop(); this.el?.remove(); }
+  close() { this.app.sync?.removeEventListener('pulled', this._pull); cancelAnimationFrame(this._raf); this.player.stop(); document.removeEventListener('keydown', this.keyH); this.capStop(); this.midiOff(true); this.listener?.stop(); this.el?.remove(); }
 
   async persist() {
     if (this.c) { this.c.updatedAt = Date.now(); const i = this.list.findIndex((x) => x.id === this.c.id); if (i >= 0) this.list[i] = this.c; else this.list.unshift(this.c); }
-    await db.set('compos', this.list);
+    await db.putCompos(this.list);
     this.setSaved(true);
   }
 
@@ -1169,13 +1172,13 @@ export class ComposeView {
       case 'back': this.player.stop(); this.app.go('#/compo'); break;
       case 'new': {
         const x = blank(`Composition ${this.list.length + 1}`);
-        this.list.unshift(x); await db.set('compos', this.list);
+        this.list.unshift(x); await db.putCompos(this.list);
         this.app.go(`#/compo/${x.id}`); break;
       }
       case 'del': {
         e.stopPropagation();
         const x = this.list.find((y) => y.id === v);
-        if (x && await confirmBox('Supprimer la composition ?', `« ${x.name} » sera supprimée.`, { ok: 'Supprimer', danger: true })) { this.list = this.list.filter((y) => y.id !== v); await db.set('compos', this.list); this.render(); }
+        if (x && await confirmBox('Supprimer la composition ?', `« ${x.name} » sera supprimée.`, { ok: 'Supprimer', danger: true })) { this.list = this.list.filter((y) => y.id !== v); await db.tombCompo(v); await db.putCompos(this.list); this.render(); }
         break;
       }
       case 'undo': if (this.undo.length) { const id = c.id; this.redo.push(JSON.stringify(c)); this.c = JSON.parse(this.undo.pop()); this.c.id = id; this.save(); this.render(); } break;
@@ -1183,7 +1186,7 @@ export class ComposeView {
       case 'more': openMenu(t, [
         { icon: 'list', label: 'Copier la grille (texte)', action: async () => { try { await navigator.clipboard.writeText(this.exportText()); toast('Grille copiée : colle-la dans l’éditeur d’un morceau'); } catch { toast('Copie impossible'); } } },
         { icon: 'plus', label: 'Créer un morceau avec cette grille', action: () => this.toSong() },
-        { icon: 'edit', label: 'Dupliquer la composition', action: async () => { const x = JSON.parse(JSON.stringify(c)); x.id = uid(); x.name += ' (copie)'; this.list.unshift(x); await db.set('compos', this.list); this.app.go(`#/compo/${x.id}`); } },
+        { icon: 'edit', label: 'Dupliquer la composition', action: async () => { const x = JSON.parse(JSON.stringify(c)); x.id = uid(); x.name += ' (copie)'; x.updatedAt = Date.now(); this.list.unshift(x); await db.putCompos(this.list); this.app.go(`#/compo/${x.id}`); } },
       ]); break;
       case 'inst': this._soundReady = false; c.instrument = v; if (c.sound !== 'synth') c.sound = undefined; this.changed(); break;
       case 'play': this.play(); break;

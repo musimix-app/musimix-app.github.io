@@ -399,6 +399,40 @@ export class Sync extends EventTarget {
     await db.set('syncTombs', tombs);
     if (changedRemote) await this.putSmall({ fileId: rSets?.id, name: 'setlists.json', folder, appProperties: { kind: 'setlists' }, data: JSON.stringify({ items: mItems, tombs: mTombs }) });
     if (changedLocal || changedRemote) n++;
+    // ── compositions (atelier Composer) : même fusion, élément par élément (la plus récente gagne)
+    try {
+      const rComp = files.find((f) => f.name === 'compos.json');
+      const rc = rComp ? await this.api(`${API}/files/${rComp.id}?alt=media`).catch(() => null) : null;
+      const rI = rc?.items || {}, rT = rc?.tombs || {};
+      const lList = await db.allCompos();
+      const lI = Object.fromEntries(lList.map((c) => [c.id, c]));
+      const lT = tombs.compos || {};
+      const mI = {}, mT = {};
+      let chL = false, chR = !rComp;
+      for (const id of new Set([...Object.keys(rI), ...Object.keys(rT), ...Object.keys(lI), ...Object.keys(lT)])) {
+        const c = [
+          lI[id] && { t: lI[id].updatedAt || 0, v: lI[id] }, lT[id] && { t: lT[id], del: true },
+          rI[id] && { t: rI[id].updatedAt || 0, v: rI[id] }, rT[id] && { t: rT[id], del: true },
+        ].filter(Boolean).sort((a, b) => b.t - a.t || (a.del ? -1 : 1));
+        const w = c[0];
+        if (w.del) mT[id] = w.t; else mI[id] = w.v;
+        const want = w.del ? -w.t : w.t;
+        const lNow = lI[id] ? (lI[id].updatedAt || 0) : lT[id] ? -lT[id] : null;
+        const rNow = rI[id] ? (rI[id].updatedAt || 0) : rT[id] ? -rT[id] : null;
+        if (lNow !== want || (lI[id] && !w.del && JSON.stringify(lI[id]) !== JSON.stringify(w.v))) chL = true;
+        if (rNow !== want) chR = true;
+      }
+      if (chL) {
+        // ordre gardé pour celles déjà là, les nouvelles (des autres appareils) en tête, les plus récentes d'abord
+        const known = lList.filter((c) => mI[c.id]).map((c) => mI[c.id]);
+        const fresh = Object.values(mI).filter((c) => !lI[c.id]).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        await db.set('compos', [...fresh, ...known]);
+        n++;
+      }
+      tombs.compos = mT;
+      await db.set('syncTombs', tombs);
+      if (chR) { await this.putSmall({ fileId: rComp?.id, name: 'compos.json', folder, appProperties: { kind: 'compos' }, data: JSON.stringify({ items: mI, tombs: mT }) }); n++; }
+    } catch (e) { console.warn('[compos]', e); }
     // ── MusiMix Piano : progression, temps de pratique, essais (fusion entre appareils)
     try {
       const { mergeRemote, snapshot } = await import('./keys/stats.js');
