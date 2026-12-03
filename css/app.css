@@ -2086,3 +2086,13 @@ dialog.verify-dlg .dlg { padding: 14px 16px; }
 .msgs p { margin: 6px 0; white-space: normal; }
 .msg-a { display: flex; gap: 8px; }
 .contact-d .seg { margin-bottom: 10px; }
+/* titre seul sur sa ligne ; artiste + étiquettes dessous */
+.song-row .t .tl { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; }
+.song-row .t .tl > .ar { min-width: 0; flex: 0 1 auto; color: var(--ink-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song-row .t .tags { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.song-row .t .tags:empty { display: none; }
+.song-row .t .tags > * { margin: 0 !important; vertical-align: 0 !important; font-size: 10.5px; padding: 0 7px; line-height: 1.55; }
+.song-row .t { overflow: hidden; }
+.song-row .t .tl { flex-wrap: wrap; row-gap: 3px; }
+.song-row .t .tl > .ar { max-width: 100%; }
+.song-row .t .tags { flex: 0 1 auto; flex-wrap: wrap; row-gap: 3px; min-width: 0; }

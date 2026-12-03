@@ -131,7 +131,7 @@ export class LibraryView {
       const sep = sepInfo(s), nv = (s.sepVersions || []).length;
       const sepTag = sep ? ` <i class="sep-q sep-${sep.quality}" title="Séparation ${esc(sep.name)}${nv ? ` · ${nv} autre${nv > 1 ? 's' : ''} version${nv > 1 ? 's' : ''} gardée${nv > 1 ? 's' : ''} : ${(s.sepVersions || []).map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')}` : ''}">${esc(sep.name)}${nv ? ` +${nv}` : ''}</i>` : '';
       return `<li class="song-row" data-id="${s.id}" tabindex="0" aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
-        <div class="t"><b>${esc(s.title || 'Sans titre')}${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${pst}</b><span>${esc(s.artist || '—')}</span></div>
+        <div class="t"><b>${esc(s.title || 'Sans titre')}</b><div class="tl"><span class="ar">${esc(s.artist || '—')}</span><span class="tags">${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${pst}</span></div></div>
         <div class="meta">
           <span class="knobs" title="${[synced && 'Paroles synchronisées', chords && 'Accords', stems && 'Pistes séparées'].filter(Boolean).join(' · ') || 'Audio seul'}"><i class="knob voice ${synced ? 'on' : ''}"></i><i class="knob harmony ${chords ? 'on' : ''}"></i><i class="knob rhythm ${stems ? 'on' : ''}"></i></span>
           <span class="bpm">${s.bpm ? Math.round(s.bpm) + ' bpm' : ''}</span>
