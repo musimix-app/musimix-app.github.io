@@ -307,25 +307,51 @@ export async function calibrate(song, getBlob, { onProgress = () => {}, words = 
     if (windows.intro) report.introAt = windows.intro;
     const res = await ask({ type: 'align', lines: lyr.map((l) => tokenize(l.text).map((x) => x.w)), windows: windows.list });
     const off = (song.prefs?.offset || 0) / 1000; // ancien minutage (LRC…) = temps audio + décalage
+    // l'ancien minutage (LRC) n'est un filet de sécurité que s'il est fiable : il doit s'accorder avec
+    // les lignes que la voix reconnaît bien. Sinon (autre version, LRC décalé), c'est la voix partout.
+    const conf = res.lines.map((x) => x.conf);
+    const dev = [];
+    lyr.forEach((l, i) => { if (l.s != null && conf[i] >= 0.02) dev.push(Math.abs(l.s - off - res.words[i][0].s)); });
+    dev.sort((a, b) => a - b);
+    const lrcTrusted = dev.length >= 3 && dev[dev.length >> 1] < 1.2;
+    report.lrcTrusted = lrcTrusted;
+    const keep = lyr.map((l, i) => {
+      if (!lrcTrusted || l.s == null || conf[i] >= 0.005) return false;
+      const win = windows.list[i];
+      if (win && ((win.min != null && l.s - off < win.min - 0.5) || (win.max != null && l.s - off > win.max + 0.5))) return false;
+      return Math.abs(l.s - off - res.words[i][0].s) > 1.5;
+    });
+    // un ancien temps gardé ne doit jamais faire revenir en arrière : il reste entre ses voisines
+    const startOf = (i) => (keep[i] ? lyr[i].s - off : res.words[i][0].s);
+    for (let i = 0; i < lyr.length; i++) {
+      if (!keep[i]) continue;
+      const t = startOf(i);
+      let prev = null, next = null;
+      for (let k = i - 1; k >= 0; k--) if (!keep[k]) { prev = res.words[k][res.words[k].length - 1].e; break; }
+      for (let k = i + 1; k < lyr.length; k++) if (!keep[k]) { next = res.words[k][0].s; break; }
+      if ((prev != null && t < prev - 0.3) || (next != null && t > next + 0.3)) keep[i] = false;
+    }
     lyr.forEach((l, i) => {
       const ws = res.words[i];
-      const unsure = res.lines[i].conf < 0.005; // la voix ne ressemble pas au texte (vocalises, chœurs, autre texte)
-      const s = ws[0].s;
-      // filet de sécurité : ligne peu sûre et très loin de l'ancien minutage (LRC) → on garde l'ancien
-      const win = windows.list[i];
-      const oldOk = l.s != null && (!win || ((win.min == null || l.s - off >= win.min - 0.5) && (win.max == null || l.s - off <= win.max + 0.5)));
-      if (unsure && oldOk && Math.abs(l.s - off - s) > 1.5) {
+      if (keep[i]) {
         const d = -off;
         l.s += d; if (l.e != null) l.e += d; l.words?.forEach((w) => { w.s += d; if (w.e != null) w.e += d; });
         l.sync = 'lrc'; report.keptLrc = (report.keptLrc || 0) + 1;
         return;
       }
-      if (unsure) report.lowConf++;
+      if (conf[i] < 0.005) report.lowConf++;
       l.words = ws.map((w) => ({ s: +w.s.toFixed(3), e: +w.e.toFixed(3) }));
       l.s = l.words[0].s; l.e = l.words[l.words.length - 1].e;
       l.sync = 'voix';
       report.words += ws.length;
     });
+    // ordre garanti : aucune ligne ne commence avant la précédente
+    let last = -1;
+    for (const l of lyr) {
+      if (l.s == null) continue;
+      if (l.s < last) { const d = last - l.s + 0.05; l.s += d; if (l.e != null) l.e = Math.max(l.e + d, l.s + 0.3); l.words?.forEach((w) => { w.s += d; if (w.e != null) w.e += d; }); }
+      last = l.s;
+    }
     // les lignes sans paroles calées gardent leur ancien temps, ramené à l'audio
     for (const l of lines) if (l.type === 'lyric' && !lyr.includes(l) && l.s != null && off) { l.s -= off; if (l.e != null) l.e -= off; }
   }
