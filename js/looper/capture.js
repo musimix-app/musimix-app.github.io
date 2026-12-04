@@ -40,7 +40,7 @@ export async function listInputs({ fresh = false } = {}) {
       const usb = (info.devices || []).filter((d) => d.usb);
       const want = Math.max(0, ...usb.flatMap((d) => d.channelCounts || []));
       // R20 passée de Stereo Mix à Multitrack (ou rebranchée) : le flux ouvert avant n'a que 2 voies, voire est mort → on le rouvre
-      if (fresh || (Inputs.state && want > Inputs.state.channels)) await Inputs.stop();
+      if (fresh || (Inputs.state && want && want !== Inputs.state.channels)) await Inputs.stop(); // dans les deux sens : 8 voies lues sur une R20 en 2 voies = son haché, saturé
       const st = await Inputs.start({});
       n = Math.max(1, st.channels || 2);
     } catch { /* */ }
