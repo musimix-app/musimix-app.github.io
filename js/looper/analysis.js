@@ -233,7 +233,8 @@ async function repeatLength(seg, env, fps) {
   }
   let Lf = bl; const k = bl - a;
   if (k > 0 && k < sc.length - 1) { const y0 = sc[k - 1], y1 = sc[k], y2 = sc[k + 1], d = y0 - 2 * y1 + y2; if (d) Lf = bl + 0.5 * (y0 - y2) / d; }
-  return best > 0.25 ? Lf / fps : T0;
+  // les attaques doivent revenir elles aussi (sinon : même tonalité, mais pas la même phrase)
+  return best > 0.55 ? Lf / fps : null;
 }
 
 /**
@@ -303,7 +304,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   if (!opts.bpm && !opts.bars) {
     const T = await repeatLength(seg, env, fps).catch(() => null);
     const n = T ? Math.floor((act.end - act.start) / T + 0.12) : 0;
-    if (T && n >= 2) {
+    if (T && n >= 2 && n <= 4 && T >= 2) {
       // nombre de mesures du tour : celui qui donne le tempo le plus proche de l'estimation
       // nombre de mesures du tour : la grille de temps qui tombe le mieux sur tes attaques (4 mesures un peu favorisées)
       let me = 0; for (const v of env) me += v; me = me / env.length || 1;
@@ -325,7 +326,8 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
         const cch = info.map((x) => x.chords);
         const ck = keyOf(cch.flat().filter(Boolean));
         return { start: act.start, end: act.end, taps: act.taps, bpm: 60 / per, period: per, beatsPerBar, bars: n * c.v, loopLen: T, chords: cch, key: ck || key, twice: false, density: 0,
-          cycle: { bars: c.v, count: n, index, start: act.start + off, chords: cch, measured: true } };
+          cycle: { bars: c.v, count: n, index, start: act.start + off, chords: cch, measured: true },
+          full: { bpm, bars, chords, start: act.start } };
       }
     }
   }
@@ -350,7 +352,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   // densité de jeu (attaques par temps) : aide à choisir le style d'accompagnement
   let peaks = 0; for (let i = 1; i < env.length - 1; i++) if (env[i] > mx * 0.25 && env[i] >= env[i - 1] && env[i] > env[i + 1]) peaks++;
   const density = peaks / Math.max(1, (seg.length / ANALYSIS_SR) / period);
-  return { start: act.start, end: act.end, taps: act.taps, cycle, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
+  return { start: act.start, end: act.end, taps: act.taps, cycle, full: { bpm, bars, chords, start: act.start }, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
 }
 
 /** Accords et tonalité d'une boucle déjà calée (après réglage à la main). */

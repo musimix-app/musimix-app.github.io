@@ -461,6 +461,21 @@ export class LoopEngine extends EventTarget {
     this.suggest.twice = false;
   }
 
+  /** « Garder toute la prise » : annule le choix d'un tour répété (si le Looper a cru voir une répétition). */
+  async keepWhole() {
+    const f = this.first?.a?.full;
+    const t = this.tracks.find((x) => x.first);
+    if (!f || !t) return;
+    this.bpm = f.bpm || this.bpm; this.bars = f.bars; this.chords = f.chords;
+    this.first.start = this.first.base = f.start;
+    this.first.cycle = false;
+    this.L = this.bars * this.barDur;
+    const nt = this.cutFirst();
+    Object.assign(t, { data: nt.data, peaks: nt.peaks, mult: 1, ver: Date.now() });
+    if (this.playing) this.play();
+    this.changed();
+  }
+
   /** Découpe la première boucle : début à ta première note, fin sur la barre de mesure, résonance fondue au début. */
   cutFirst() {
     const { x, sr, start } = this.first;

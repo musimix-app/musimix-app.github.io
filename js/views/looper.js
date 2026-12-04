@@ -292,7 +292,7 @@ export class LooperView {
       <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="bpm-">−</button><output>${e.bpm.toFixed(1).replace('.', ',')}</output><button data-a="bpm+">+</button></span></div>
       <div class="lp-row"><span>Début</span><span class="stepper"><button data-a="shift-" aria-label="10 ms plus tôt">‹</button><output>${Math.round((e.first.start - (e.first.base ?? e.first.a.start)) * 1000)} ms</output><button data-a="shift+" aria-label="10 ms plus tard">›</button></span></div>
       <div class="lp-quick">
-        <button class="btn small ghost" data-a="half">Tempo ÷ 2</button><button class="btn small ghost" data-a="double">Tempo × 2</button>
+        <button class="btn small ghost" data-a="half">Tempo ÷ 2</button><button class="btn small ghost" data-a="double">Tempo × 2</button>${e.first?.cycle ? '<button class="btn small" data-a="whole">Garder toute la prise</button>' : ''}
         ${e.suggest?.twice && e.bars % 2 === 0 ? '<button class="btn small" data-a="once">Un seul tour (suite jouée deux fois)</button>' : ''}
       </div>`;
   }
@@ -454,6 +454,7 @@ export class LooperView {
       case 'shift-': case 'shift+': await e.adjustFirst({ shift: a === 'shift+' ? 0.01 : -0.01 }); break;
       case 'half': await e.adjustFirst({ bpm: e.bpm / 2, bars: Math.max(1, Math.round(e.bars / 2)) }); break;
       case 'double': await e.adjustFirst({ bpm: e.bpm * 2, bars: e.bars * 2 }); break;
+      case 'whole': await e.keepWhole(); this.render(); toast('Toute la prise est gardée', 2000); break;
       case 'once': await e.adjustFirst({ bars: e.bars / 2 }); e.suggest.twice = false; this.render(); break;
       case 'fbpm-': case 'fbpm+': this.setBpm(e.prefs.fixedBpm + (a === 'fbpm+' ? 1 : -1)); break;
       case 'tap': this.tap(); break;
