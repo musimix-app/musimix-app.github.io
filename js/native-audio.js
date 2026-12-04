@@ -22,10 +22,57 @@ function bind() {
   add('levels'); add('pcm');
 }
 
+// Réglage qui marche (fréquence, nombre de voies), retenu sur l'appareil
+const CFG_KEY = 'mmx-in-cfg';
+const peekLevels = (ms) => new Promise((res) => {
+  let mx = 0, got = 0;
+  const f = (lv) => { got++; for (const v of lv.peak || []) mx = Math.max(mx, v); };
+  listeners.levels.add(f);
+  setTimeout(() => { listeners.levels.delete(f); res({ mx, got }); }, ms);
+});
+/**
+ * Certaines tablettes ouvrent la carte son mais ne livrent que des zéros (fréquence différente de celle de la R20,
+ * trop de voies…). Un vrai préampli a toujours un petit souffle : « exactement 0 partout » = mauvais réglage.
+ * On essaie 44,1 / 48 kHz, 8 puis 2 voies, et on garde le premier qui laisse passer du son.
+ */
+async function startSmart() {
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(CFG_KEY) || 'null'); } catch { /* */ }
+  let usb = null;
+  try { const info = await call('info'); usb = (info.devices || []).find((d) => d.usb) || null; } catch { /* */ }
+  if (!usb) return call('start', {});
+  const rates = (usb.rates || []).filter(Boolean);
+  const rs = [...new Set([...(rates.length ? rates : [44100, 48000]).sort((a, b) => (a === 44100 ? -1 : b === 44100 ? 1 : a - b)), 44100, 48000])];
+  const maxCh = Math.max(2, ...(usb.channelCounts || []));
+  const tries = [];
+  if (saved && saved.dev === usb.name) tries.push({ rate: saved.rate, channels: saved.channels });
+  for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch });
+  let first = null;
+  for (const t of tries) {
+    let st;
+    try { st = await call('start', { deviceId: usb.id, ...t }); } catch { continue; }
+    if (!first) first = { st, t };
+    const { mx, got } = await peekLevels(900);
+    if (mx > 0 || !got) {
+      try { localStorage.setItem(CFG_KEY, JSON.stringify({ dev: usb.name, rate: t.rate, channels: t.channels })); } catch { /* */ }
+      return { ...st, tried: t };
+    }
+    await call('stop').catch(() => {});
+  }
+  // rien ne passe : on rouvre le premier réglage et on le dit
+  const st = await call('start', first ? { deviceId: usb.id, ...first.t } : {});
+  return { ...st, silent: true, rates };
+}
+
 export const Inputs = {
   state: null, // { channels, rate, float, device }
   async info() { return call('info'); },
-  async start(opts = {}) { bind(); if (!this.state) this.state = await call('start', opts); return this.state; },
+  async start(opts = {}) {
+    bind();
+    if (this.state) return this.state;
+    if (Object.keys(opts).length) { this.state = await call('start', opts); return this.state; }
+    this.state = await startSmart();
+    return this.state;
+  },
   async stop() { await call('stop').catch(() => {}); this.state = null; },
   onLevels(f) { bind(); listeners.levels.add(f); return () => listeners.levels.delete(f); },
   /** Mélange des entrées choisies (indices 0…7), reçu en morceaux Float32 : f(samples, rate, frame). */
@@ -87,9 +134,10 @@ export async function inputsDialog() {
   try {
     const info = await Inputs.info();
     const usb = (info.devices || []).filter((x) => x.usb);
-    const st = await Inputs.start({});
+    await Inputs.stop();
+    const st = await Inputs.start();
     const names = inputNames(st.channels);
-    el.querySelector('[data-r="st"]').innerHTML = `<b>${st.channels} entrée${st.channels > 1 ? 's' : ''}</b> · ${Math.round(st.rate / 100) / 10} kHz${st.float ? ' · 24 bits' : ' · 16 bits'}${st.device ? ` · ${esc(st.device)}` : ''}${!usb.length ? ' · <b>aucune carte son USB vue</b> : c’est le micro de la tablette' : ''}${usb.length && st.channels <= 2 ? ' · la R20 est sans doute en Stereo Mix : passe-la en Multitrack pour les 8 entrées' : ''}`;
+    el.querySelector('[data-r="st"]').innerHTML = `<b>${st.channels} entrée${st.channels > 1 ? 's' : ''}</b> · ${Math.round(st.rate / 100) / 10} kHz${st.float ? ' · 24 bits' : ' · 16 bits'}${st.device ? ` · ${esc(st.device)}` : ''}${!usb.length ? ' · <b>aucune carte son USB vue</b> : c’est le micro de la tablette' : ''}${usb.length && st.channels <= 2 ? ' · la R20 est sans doute en Stereo Mix : passe-la en Multitrack pour les 8 entrées' : ''}${st.silent ? '<br><b>La tablette ne reçoit que du silence de la carte son</b>, quel que soit le réglage essayé. Débranche le câble USB, éteins et rallume la R20, rebranche-la (déjà en Multitrack), puis rouvre cet écran.' : ''}`;
     el.querySelector('[data-r="grid"]').innerHTML = names.map((n, i) => `<div class="in-ch" data-c="${i}"><span class="in-n">${i + 1}</span><input class="in-name" value="${esc(n)}" aria-label="Nom de l’entrée ${i + 1}"><span class="in-m"><i class="rms"></i><i class="pk"></i></span><span class="in-db">−∞</span></div>`).join('');
     el.addEventListener('change', (e) => {
       if (!e.target.matches('.in-name')) return;
