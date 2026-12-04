@@ -8,7 +8,7 @@ const TILES = [
   { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', c: 'piano', big: true },
   { act: 'looper', icon: 'infinity', t: 'Looper', d: 'Joue, superpose tes couches : MusiMix cale le tempo et t’accompagne.', c: 'looper', big: true },
   { act: 'compo', icon: 'sparkle', t: 'Composer', d: 'Une grille d’accords, avec suggestions et écoute.', c: 'blue' },
-  { act: 'journal', icon: 'metro', t: 'Journal de pratique', d: 'Ton temps de jeu, tes progrès, les morceaux à revoir.', c: 'amber', admin: true },
+  { act: 'journal', icon: 'metro', t: 'Journal de pratique', d: 'Ton temps de jeu, tes progrès, les morceaux à revoir.', c: 'amber', admin: true, off: true }, // mis de côté (04/12/2026) : enlever « off: true » pour le remettre
   { act: 'setlists', icon: 'list', t: 'Setlists', d: 'Enchaîne tes morceaux pour un concert ou une répét.', c: 'pink' },
   { act: 'tuner', icon: 'tuner', t: 'Accordeur', d: 'Guitare, ukulélé ou tes propres accordages.', c: 'cyan' },
   { act: 'live', icon: 'wifi', t: 'En direct', d: 'Ton téléphone suit la tablette : même morceau, même endroit.', c: 'cyan' },
@@ -53,7 +53,7 @@ export class HomeView {
         </div>
         <div data-r="resume"></div>
         <nav class="home-grid" aria-label="Raccourcis">
-          ${ordered(TILES.filter((x) => (x.act !== 'piano' && !x.admin) || this.app.isAdmin)).map((x) => `
+          ${ordered(TILES.filter((x) => !x.off && ((x.act !== 'piano' && !x.admin) || this.app.isAdmin))).map((x) => `
             <button class="home-tile c-${x.c}${x.big ? ' big' : ''}" data-act="${x.act}">
               <span class="ht-ico">${icon(x.icon)}</span>
               <span class="ht-txt"><b>${x.t}</b><small>${x.d}</small>${x.act === 'library' ? '<em data-r="count"></em>' : ''}</span>

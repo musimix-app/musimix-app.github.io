@@ -3275,7 +3275,7 @@ export class PlayerView {
           this.learn && { icon: 'lyrics', label: this.learn.bandOn ? '✓ Mélodie du chant' : 'Mélodie du chant', action: () => this.learn.toggleBand() },
           this.learn && { icon: 'sparkle', label: 'Ma tonalité de voix…', action: () => this.learn.voiceDialog() },
           this.learn && { icon: 'impro', label: this.learn.quiz?.on ? '✓ Quiz d’oreille (arrêter)' : 'Quiz d’oreille : deviner l’accord suivant', action: () => this.learn.toggleQuiz() },
-          this.learn && { icon: 'metro', label: 'Journal de pratique', action: () => this.app.go('#/journal') },
+          // Journal de pratique mis de côté (04/12/2026) : page toujours là (#/journal), juste plus de bouton
           { icon: 'drum', label: 'Accompagnement auto (batterie, basse)…', action: () => this.accompDialog() },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
