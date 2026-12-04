@@ -876,6 +876,8 @@ export class LoopEngine extends EventTarget {
   }
 
   click(t, accent, countIn = false) {
+    // premier temps de la mesure marqué (son plus aigu) ou tous les temps pareils (réglage du Looper)
+    if (this.prefs.metroAccent === false) accent = false;
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
     o.frequency.value = accent ? 1760 : 1175;
     g.gain.setValueAtTime(countIn ? 0.6 : 0.45, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
