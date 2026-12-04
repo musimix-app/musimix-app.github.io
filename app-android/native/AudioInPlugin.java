@@ -208,6 +208,7 @@ public class AudioInPlugin extends Plugin {
                 for (int i = 0; i < fr; i++) {
                     float v = 0;
                     for (int c : sc) if (c >= 0 && c < ch) v += fb[i * ch + c];
+                    if (sc.length > 1) v /= sc.length; // moyenne (pas la somme : en Stereo Mix gauche ≈ droite → niveau doublé, écrêté)
                     int s = Math.round(Math.max(-1f, Math.min(1f, v)) * 32767f);
                     pcm[i * 2] = (byte) s; pcm[i * 2 + 1] = (byte) (s >> 8);
                 }

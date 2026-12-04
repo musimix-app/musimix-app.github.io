@@ -93,7 +93,8 @@ async function openNative(ctx, input, onChunk, onLevel) {
   const stopListen = await Inputs.listen(input.channels, (samples, rate, frame) => {
     if (base == null) return;
     const perf = base + (frame / rate) * 1000;
-    onChunk?.(input.channels.length > 1 ? samples.map((v) => v * 0.7) : samples, rate, heardFromPerf(ctx, perf));
+    // l'appli fait déjà la moyenne des voies (depuis la 1.0.10)
+    onChunk?.(samples, rate, heardFromPerf(ctx, perf));
   });
   await new Promise((r) => setTimeout(r, 300));
   let chain = Promise.resolve();
@@ -109,7 +110,7 @@ async function openNative(ctx, input, onChunk, onLevel) {
       await chain;
       if (!r?.files?.length || base == null) { for (const f of r?.files || []) Inputs.remove(f.path); return null; }
       let mix = null;
-      const g = r.files.length > 1 ? 0.7 : 1;
+      const g = 1 / r.files.length; // moyenne des voies (somme = niveau doublé, écrêté)
       for (const f of r.files) {
         const blob = await Inputs.fileBlob(f.path);
         Inputs.remove(f.path);
