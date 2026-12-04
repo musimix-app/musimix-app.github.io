@@ -151,7 +151,7 @@ export class LibraryView {
     box.innerHTML = n ? `<div class="callout" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${n} prise${n > 1 ? 's' : ''} à copier dans ton dossier « Mes enregistrements ».</span><button class="btn small primary" data-act="takes-allow">Copier</button></div>` : '';
   }
 
-  /** Une pastille par morceau : Prêt / En cours x % / En attente / À vérifier / À préparer. */
+  /** Pastille d'un morceau : En cours x % / En attente / À vérifier / À préparer (rien quand il est prêt). */
   pastille(s) {
     const j = [...this.app.jobs.values()].find((x) => x.songId === s.id);
     let c, t;
@@ -163,7 +163,8 @@ export class LibraryView {
       const noLyr = s.prepared && !st.lyrics && !s.prepared.instrumental;
       if (!st.ready || noLyr) { c = 'todo'; t = noLyr ? 'Paroles ?' : 'À préparer'; }
       else if (s.verify && !s.sharedFrom) { c = 'check'; t = 'À vérifier'; }
-      else { c = 'ok'; t = 'Prêt'; }
+      // prêt : pas de pastille (seuls les morceaux qui demandent quelque chose en ont une) ; repère invisible gardé pour les mises à jour
+      else return ` <span class="pst-none" data-pst="${s.id}" hidden></span>`;
     }
     return ` <button class="pst ${c}" data-prep="${s.id}" data-pst="${s.id}" title="Ouvrir la préparation">${t}</button>`;
   }
