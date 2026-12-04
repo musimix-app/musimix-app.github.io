@@ -61,7 +61,10 @@ export class LoopEngine extends EventTarget {
 
   async init() {
     if (this.ctx) return;
-    this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    // Android (tablette, carte son USB) : avec la plus petite marge (« interactive »), le son n'arrive pas à temps
+    // et grésille. Une marge plus grande ne gêne pas : le retard est mesuré et compensé (prises calées sur ce que tu entends).
+    const hint = this.prefs?.lowLatency || !/Android/i.test(navigator.userAgent) ? 'interactive' : 'playback';
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: hint });
     const c = this.ctx;
     Object.assign(this, mixBus(c));
     this.clickBus = c.createGain(); this.clickBus.gain.value = 0.5; this.clickBus.connect(c.destination);
