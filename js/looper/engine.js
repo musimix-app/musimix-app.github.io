@@ -63,9 +63,7 @@ export class LoopEngine extends EventTarget {
     if (this.ctx) return;
     this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     const c = this.ctx;
-    this.master = c.createGain(); this.master.gain.value = 0.9;
-    const lim = c.createDynamicsCompressor(); lim.threshold.value = -6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.15;
-    this.master.connect(lim).connect(c.destination);
+    Object.assign(this, mixBus(c));
     this.clickBus = c.createGain(); this.clickBus.gain.value = 0.5; this.clickBus.connect(c.destination);
   }
   resume() { if (this.ctx?.state === 'suspended') return this.ctx.resume(); }
@@ -553,7 +551,7 @@ export class LoopEngine extends EventTarget {
     const c = this.ctx;
     const g = c.createGain(), p = c.createStereoPanner();
     g.gain.value = 0;
-    g.connect(p).connect(this.master);
+    trackChain(c, t, g, p, this.master, this.acc);
     t.nodes = { g, p };
   }
 
@@ -705,7 +703,7 @@ export class LoopEngine extends EventTarget {
     const names = { drums: 'Batterie', bass: 'Basse', pad: 'Nappe' };
     const t = {
       id: uid(), kind, name: names[kind], color: { drums: '#8a8f98', bass: '#7c6cff', pad: '#3fbf6a' }[kind],
-      gain: kind === 'drums' ? 0.8 : kind === 'bass' ? 0.75 : 0.45, pan: 0, mute: false, solo: false,
+      gain: kind === 'drums' ? 0.7 : kind === 'bass' ? 0.7 : 0.32, pan: 0, mute: false, solo: false,
       style: kind === 'drums' ? this.suggest?.drums || 'pop' : kind === 'bass' ? this.suggest?.bass || 'roots' : undefined,
       kit: kind === 'drums' ? this.prefs.kit : undefined,
       sound: kind === 'bass' ? 'ebass' : kind === 'pad' ? 'strings' : undefined,
@@ -733,15 +731,13 @@ export class LoopEngine extends EventTarget {
     await this.loadBanks();
     const sr = this.ctx.sampleRate, n = Math.ceil((cycles * this.L + 1.5) * sr);
     const oc = new OfflineAudioContext(2, n, sr);
-    const master = oc.createGain(); master.gain.value = 0.9;
-    const lim = oc.createDynamicsCompressor(); lim.threshold.value = -6; lim.ratio.value = 12;
-    master.connect(lim).connect(oc.destination);
+    const { master, acc } = mixBus(oc);
     const anySolo = this.tracks.some((t) => t.solo);
     const outs = new Map();
     for (const t of this.tracks) {
       const g = oc.createGain(), p = oc.createStereoPanner();
       g.gain.value = !t.mute && (!anySolo || t.solo) ? t.gain : 0; p.pan.value = t.pan;
-      g.connect(p).connect(master);
+      trackChain(oc, t, g, p, master, acc);
       outs.set(t, g);
       if (t.kind === 'audio') {
         const b = oc.createBuffer(1, t.data.length, sr); b.copyToChannel(t.data, 0);
@@ -885,4 +881,31 @@ function onsetEnv(x, H, N) {
     out[f] = d > 0.15 && e[f] > mx - 3 ? d : 0; // ignore le souffle très faible
   }
   return out;
+}
+
+/**
+ * Mélange : les couches (ta guitare) vont droit au limiteur final ; l'accompagnement passe par son propre bus,
+ * un peu plus bas, pour ne pas faire « pomper » le limiteur et écraser la guitare.
+ */
+function mixBus(c) {
+  const master = c.createGain(); master.gain.value = 0.9;
+  // limiteur seulement pour les pointes (avant : il compressait tout dès que la batterie entrait)
+  const lim = c.createDynamicsCompressor();
+  lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
+  master.connect(lim).connect(c.destination);
+  const acc = c.createGain(); acc.gain.value = 0.8;
+  acc.connect(master);
+  return { master, acc };
+}
+
+/** Branche une piste. La nappe laisse de la place aux médiums de la guitare (creux vers 800 Hz, aigus adoucis). */
+function trackChain(c, t, g, p, master, acc) {
+  if (t.kind === 'audio') { g.connect(p).connect(master); return; }
+  if (t.kind === 'pad') {
+    const dip = c.createBiquadFilter(); dip.type = 'peaking'; dip.frequency.value = 800; dip.Q.value = 0.9; dip.gain.value = -4;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3500; lp.Q.value = 0.5;
+    g.connect(dip).connect(lp).connect(p).connect(acc);
+    return;
+  }
+  g.connect(p).connect(acc);
 }
