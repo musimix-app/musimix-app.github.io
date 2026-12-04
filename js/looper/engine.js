@@ -421,6 +421,63 @@ export class LoopEngine extends EventTarget {
     return sec;
   }
 
+  /**
+   * Remettre en rythme (découpe aux attaques, chaque morceau reposé près du temps) : pas d'étirement,
+   * donc ni la hauteur ni le timbre ne changent. grid = 4 (noires), 8 (croches) ou 16 ; force 0…1.
+   */
+  quantizeTrack(t, { grid = 8, force = 0.7 } = {}) {
+    if (t.kind !== 'audio') return null;
+    const src = t.orig || t.data, sr = this.ctx.sampleRate, n = src.length;
+    const step = this.period * (4 / grid);
+    // attaques (trames de 5 ms)
+    const H = Math.round(sr * 0.005), F = Math.floor(n / H), R = new Float32Array(F);
+    for (let f = 0; f < F; f++) { let q = 0; for (let i = f * H; i < (f + 1) * H; i++) q += src[i] * src[i]; R[f] = Math.sqrt(q / H); }
+    const sorted = [...R].sort((a, b) => a - b), floor = sorted[Math.floor(F * 0.2)] || 0, top = sorted[Math.floor(F * 0.97)] || 0;
+    const thr = Math.max(floor * 4, top * 0.12, 0.003);
+    const ons = [];
+    for (let f = 4; f < F; f++) {
+      const prev = (R[f - 1] + R[f - 2] + R[f - 3] + R[f - 4]) / 4;
+      if (R[f] > thr && R[f] > 1.8 * prev && (!ons.length || f - ons[ons.length - 1] > 14)) ons.push(f);
+    }
+    if (ons.length < 2) return null;
+    // position exacte de l'attaque : on recule jusqu'au pied de la montée (au plus 15 ms)
+    const pos = ons.map((f) => { let g = f; while (g > 0 && f - g < 3 && R[g - 1] < R[g] && R[g - 1] > floor * 1.5) g--; return g * H; });
+    const tgt = pos.map((p) => {
+      const tt = p / sr, k = Math.round(tt / step), d = k * step - tt;
+      return Math.abs(d) < step * 0.45 ? Math.round((tt + d * force) * sr) : p;
+    });
+    for (let i = 1; i < tgt.length; i++) if (tgt[i] <= tgt[i - 1] + sr * 0.02) tgt[i] = Math.max(pos[i], tgt[i - 1] + Math.round(sr * 0.02));
+    const out = new Float32Array(n);
+    const pre = Math.round(sr * 0.004), fade = Math.round(sr * 0.006);
+    // avant la 1re attaque : tel quel
+    for (let i = 0; i < Math.max(0, Math.min(pos[0], tgt[0]) - pre); i++) out[i] = src[i];
+    for (let k = 0; k < pos.length; k++) {
+      const s0 = pos[k] - pre, d0 = tgt[k] - pre;
+      const sEnd = (k + 1 < pos.length ? pos[k + 1] : n) - pre;                 // fin du morceau d'origine
+      const dEnd = (k + 1 < tgt.length ? tgt[k + 1] : n) - pre;                 // place dispo à l'arrivée
+      const len = Math.min(sEnd - s0, dEnd - d0);
+      for (let i = 0; i < len; i++) {
+        const si = s0 + i, di = d0 + i; if (si < 0 || di < 0 || di >= n) continue;
+        let g = 1; if (i < fade && k > 0) g = i / fade; const left = len - i; if (left < fade) g = Math.min(g, left / fade);
+        out[di] += src[(si + n) % n] * g;
+      }
+    }
+    const errs = (arr) => Math.round(arr.reduce((m, p) => { const tt = p / sr; return m + Math.abs(Math.round(tt / step) * step - tt); }, 0) / arr.length * 1000);
+    if (!t.orig) t.orig = src;
+    Object.assign(t, { data: out, peaks: peaks(out, 160), ver: Date.now(), qGrid: grid, qForce: Math.round(force * 100) });
+    if (this.playing) this.startSource(t);
+    this.changed();
+    return { total: pos.length, moved: tgt.filter((p, i) => p !== pos[i]).length, before: errs(pos), after: errs(tgt) };
+  }
+
+  unquantizeTrack(t) {
+    if (!t.orig) return;
+    Object.assign(t, { data: t.orig, peaks: peaks(t.orig, 160), ver: Date.now() });
+    delete t.orig; delete t.qGrid; delete t.qForce;
+    if (this.playing) this.startSource(t);
+    this.changed();
+  }
+
   /** Décale une couche (secondes, + = plus tard) : la boucle tourne, rien n'est perdu. */
   shiftTrack(t, sec, live = true) {
     if (t.kind !== 'audio' || !sec) return;
@@ -532,6 +589,7 @@ export class LoopEngine extends EventTarget {
     this.L = this.bars * this.barDur;
     const nt = this.cutFirst();
     Object.assign(t, { data: nt.data, peaks: nt.peaks, mult: 1, ver: Date.now() });
+    delete t.orig; delete t.qGrid; delete t.qForce; // tour recoupé : la remise en rythme est à refaire
     // les autres couches gardent leur durée en tours
     const { chords, key } = await chordsOfLoop(t.data, this.ctx.sampleRate, this.bpm, this.beatsPerBar, this.bars);
     this.chords = chords; this.key = key;

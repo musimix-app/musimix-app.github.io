@@ -291,6 +291,7 @@ export class LooperView {
       <div class="lp-row"><span>Mesures</span><span class="stepper"><button data-a="bars-">−</button><output>${e.bars}</output><button data-a="bars+">+</button></span></div>
       <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="bpm-">−</button><output>${e.bpm.toFixed(1).replace('.', ',')}</output><button data-a="bpm+">+</button></span></div>
       <div class="lp-row"><span>Début</span><span class="stepper"><button data-a="shift-" aria-label="10 ms plus tôt">‹</button><output>${Math.round((e.first.start - (e.first.base ?? e.first.a.start)) * 1000)} ms</output><button data-a="shift+" aria-label="10 ms plus tard">›</button></span></div>
+      <div class="lp-row"><span>Raccord<br><small class="note">fin du tour, à l’oreille</small></span><span class="stepper"><button data-a="len-" aria-label="Tour 10 ms plus court">‹</button><output>${(e.L).toFixed(2).replace('.', ',')} s</output><button data-a="len+" aria-label="Tour 10 ms plus long">›</button></span></div>
       <div class="lp-quick">
         <button class="btn small ghost" data-a="half">Tempo ÷ 2</button><button class="btn small ghost" data-a="double">Tempo × 2</button>${e.first?.cycle ? '<button class="btn small" data-a="whole">Garder toute la prise</button>' : ''}
         ${e.suggest?.twice && e.bars % 2 === 0 ? '<button class="btn small" data-a="once">Un seul tour (suite jouée deux fois)</button>' : ''}
@@ -455,6 +456,7 @@ export class LooperView {
       case 'bars-': case 'bars+': await e.adjustFirst({ bars: e.bars + (a === 'bars+' ? 1 : -1) }); break;
       case 'bpm-': case 'bpm+': await e.adjustFirst({ bpm: e.bpm + (a === 'bpm+' ? 0.5 : -0.5) }); break;
       case 'shift-': case 'shift+': await e.adjustFirst({ shift: a === 'shift+' ? 0.01 : -0.01 }); break;
+      case 'len-': case 'len+': { const nl = e.L + (a === 'len+' ? 0.01 : -0.01); if (nl > 0.3) await e.adjustFirst({ bpm: (60 * e.bars * e.beatsPerBar) / nl }); break; }
       case 'half': await e.adjustFirst({ bpm: e.bpm / 2, bars: Math.max(1, Math.round(e.bars / 2)) }); break;
       case 'double': await e.adjustFirst({ bpm: e.bpm * 2, bars: e.bars * 2 }); break;
       case 'whole': await e.keepWhole(); this.render(); toast('Toute la prise est gardée', 2000); break;
@@ -499,6 +501,7 @@ export class LooperView {
       openMenu(b, [
         { icon: 'edit', label: 'Renommer', action: () => this.act('rename', t) },
         ...(t.kind === 'audio' && !t.first ? [{ icon: 'metro', label: 'Caler sur le temps', action: () => this.alignDialog(t) }] : []),
+        ...(t.kind === 'audio' ? [{ icon: 'grid', label: t.orig ? 'Remettre en rythme (réglage)' : 'Remettre en rythme', action: () => this.quantizeDialog(t) }] : []),
         ...(t.kind === 'audio' ? [{ icon: 'download', label: 'Exporter cette couche (WAV)', action: async () => { const { encodeWav } = await import('../wav.js'); download(encodeWav([t.data], e.ctx.sampleRate, 24), `${t.name}.wav`); } }] : []),
         '-',
         { icon: 'trash', label: 'Supprimer', danger: true, action: () => e.removeTrack(t) },
@@ -685,6 +688,35 @@ export class LooperView {
       }
     });
     d.done.then(() => { this._learn = null; });
+  }
+
+  /** Remettre en rythme : chaque attaque rapprochée du temps le plus proche, sans toucher au son. */
+  quantizeDialog(t) {
+    const e = this.eng;
+    const st = { grid: t.qGrid || 8, force: t.qForce ?? 70 };
+    const d = dialog(`<div class="dlg lp-cal">
+      <h2>Remettre en rythme</h2>
+      <p class="note">Chaque attaque (« toum », coup de médiator, syllabe…) est rapprochée du temps le plus proche. Le son lui-même n’est pas modifié.</p>
+      <div class="opt-row"><span>Grille</span><span class="seg"><button data-g="4">Noires</button><button data-g="8">Croches</button><button data-g="16">Doubles</button></span></div>
+      <label class="lp-sl"><span>Force</span><input type="range" min="0" max="100" step="5" data-f value="${st.force}"><output data-r="fv">${st.force} %</output></label>
+      <p class="note" data-r="qi"></p>
+      <div class="actions"><button class="btn ghost" data-orig ${t.orig ? '' : 'disabled'}>Son d’origine</button><button class="btn primary" data-apply>${icon('check')} Appliquer</button><button class="btn ghost" data-close>Fermer</button></div>
+    </div>`, { cls: 'lp-dlg' });
+    const el = d.el;
+    const paint = () => el.querySelectorAll('[data-g]').forEach((b) => b.classList.toggle('on', +b.dataset.g === st.grid));
+    paint();
+    if (!e.playing && e.hasLoop) e.play();
+    el.addEventListener('input', (ev) => { if (ev.target.matches('[data-f]')) { st.force = +ev.target.value; el.querySelector('[data-r="fv"]').textContent = `${st.force} %`; } });
+    el.addEventListener('click', (ev) => {
+      const g = ev.target.closest('[data-g]'); if (g) { st.grid = +g.dataset.g; paint(); return; }
+      if (ev.target.closest('[data-apply]')) {
+        const r = e.quantizeTrack(t, { grid: st.grid, force: st.force / 100 });
+        el.querySelector('[data-r="qi"]').textContent = r ? `${r.moved} attaque${r.moved > 1 ? 's' : ''} recalée${r.moved > 1 ? 's' : ''} sur ${r.total} (écart moyen avant : ${r.before} ms, après : ${r.after} ms)` : 'Pas assez d’attaques nettes pour recaler.';
+        el.querySelector('[data-orig]').disabled = !t.orig;
+        return;
+      }
+      if (ev.target.closest('[data-orig]')) { e.unquantizeTrack(t); el.querySelector('[data-r="qi"]').textContent = 'Son d’origine remis.'; el.querySelector('[data-orig]').disabled = true; }
+    });
   }
 
   /** Décaler une couche à la main (ou la recaler toute seule). */
