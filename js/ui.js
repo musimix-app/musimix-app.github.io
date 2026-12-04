@@ -59,6 +59,7 @@ const PATHS = {
   bass: '<path d="M14 4l6 6"/><path d="M17 7l-8.5 8.5a3 3 0 1 1-2-2L15 5"/><circle cx="7.5" cy="16.5" r="1"/>',
   pad: '<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><path d="M3 19h18" opacity=".5"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  infinity: '<path d="M12 12c-2-3-3.5-4.5-5.5-4.5a4.5 4.5 0 0 0 0 9c2 0 3.5-1.5 5.5-4.5s3.5-4.5 5.5-4.5a4.5 4.5 0 0 1 0 9c-2 0-3.5-1.5-5.5-4.5z"/><circle cx="17.5" cy="12" r="1.6" fill="#F09595" stroke="none"/>',
   pedal: '<rect x="5" y="3" width="14" height="18" rx="3"/><circle cx="12" cy="15" r="3"/><path d="M9 7h6"/>',
 };
 
