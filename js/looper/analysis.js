@@ -305,9 +305,41 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   let lastOn = 0;
   for (let i = env.length - 1; i >= 0; i--) if (env[i] > mx * 0.3) { lastOn = i / fps; break; }
   let barDur = period * beatsPerBar;
-  let bars = opts.bars || Math.max(1, Math.ceil(lastOn / barDur + 0.06));
+  // jeu libre : la dernière attaque, juste avant ton appui, est-elle la reprise de la toute première (« toum… toum ») ?
+  // Alors c'est le départ du tour suivant : le tour s'arrête pile dessus (comme sur une pédale de boucle).
+  let endOnRepeat = null;
+  if (!opts.bpm && !opts.bars && act.rms) {
+    // attaques d'après l'énergie (trames de 10 ms) : nette montée au-dessus du seuil
+    const R = act.rms, hp = act.hop, att = [];
+    for (let i = 5; i < R.length; i++) {
+      const prev = (R[i - 1] + R[i - 2] + R[i - 3] + R[i - 4] + R[i - 5]) / 5;
+      if (R[i] > act.thr && R[i] > 2 * prev && (!att.length || i - att[att.length - 1] > 0.12 / hp)) att.push(i);
+    }
+    const t0 = act.start, tEnd = x.length / sr;
+    const last = att.length ? att[att.length - 1] * hp : 0;
+    // la reprise est juste avant ton appui (moins de 0,6 s de son après elle) et au moins 1,2 s après le début
+    if (att.length >= 3 && last - t0 > 1.2 && tEnd - last < 0.6) {
+      const prof = (t) => { const s0 = Math.max(0, Math.round((t - act.start) * ANALYSIS_SR)), N = 2048, out = [];
+        for (let k = 0; k < 28; k++) { const f = 70 * Math.pow(2, k / 4); const w = 2 * Math.PI * f / ANALYSIS_SR; let re = 0, im = 0;
+          for (let i = 0; i < N && s0 + i < seg.length; i++) { const v = seg[s0 + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); re += v * Math.cos(w * i); im -= v * Math.sin(w * i); }
+          out.push(Math.hypot(re, im)); }
+        return out; };
+      const pa = prof(t0), pb = prof(last);
+      let d = 0, na = 0, nb = 0; for (let k = 0; k < pa.length; k++) { d += pa[k] * pb[k]; na += pa[k] * pa[k]; nb += pb[k] * pb[k]; }
+      const sim = na && nb ? d / Math.sqrt(na * nb) : 0;
+      const lv = (t) => { const i = Math.round(t / hp); let m = 0; for (let k = i; k < Math.min(R.length, i + 10); k++) m = Math.max(m, R[k]); return m; };
+      if (sim > 0.95 && lv(last) > 0.6 * lv(t0)) endOnRepeat = last - t0;
+    }
+  }
+  if (endOnRepeat) {
+    const b2 = Math.max(1, Math.round(endOnRepeat / barDur));
+    const p2 = endOnRepeat / (b2 * beatsPerBar);
+    if (60 / p2 >= 40 && 60 / p2 <= 220) { period = p2; barDur = p2 * beatsPerBar; bpm = 60 / p2; lastOn = endOnRepeat - 0.07; }
+    else endOnRepeat = null;
+  }
+  let bars = opts.bars || (endOnRepeat ? Math.max(1, Math.round(endOnRepeat / barDur)) : Math.max(1, Math.ceil(lastOn / barDur + 0.06)));
   // longueur raisonnable : tours de 1, 2, 3, 4, 6, 8, 12 ou 16 mesures de préférence
-  if (!opts.bars) {
+  if (!opts.bars && !endOnRepeat) {
     const nice = [1, 2, 3, 4, 6, 8, 12, 16];
     const near = nice.reduce((b, v) => (Math.abs(v - bars) < Math.abs(b - bars) ? v : b), nice[0]);
     if (Math.abs(near - bars) <= 1 && near >= Math.ceil(lastOn / barDur) && near * barDur - (act.end - act.start) < 0.5 * barDur) bars = near;
@@ -389,7 +421,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   // densité de jeu (attaques par temps) : aide à choisir le style d'accompagnement
   let peaks = 0; for (let i = 1; i < env.length - 1; i++) if (env[i] > mx * 0.25 && env[i] >= env[i - 1] && env[i] > env[i + 1]) peaks++;
   const density = peaks / Math.max(1, (seg.length / ANALYSIS_SR) / period);
-  return { start: act.start, end: act.end, taps: act.taps, cycle, full: { bpm, bars, chords, start: act.start }, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
+  return { start: act.start, end: act.end, taps: act.taps, cycle, endOnRepeat, full: { bpm, bars, chords, start: act.start }, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
 }
 
 /** Accords et tonalité d'une boucle déjà calée (après réglage à la main). */

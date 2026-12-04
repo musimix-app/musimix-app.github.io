@@ -504,7 +504,8 @@ export class LoopEngine extends EventTarget {
     const buf = new Float32Array(n);
     for (let j = 0; j < n && s0 + j < x.length; j++) buf[j] = x[s0 + j];
     // tour pris au milieu : son début contient déjà la résonance du tour d'avant, pas besoin d'y ajouter la fin
-    let tail = this.first.cycle ? 0 : Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
+    // fin sur la reprise (« toum… toum ») : ce qui suit est le tour suivant, déjà au début de la boucle → rien à recoller
+    let tail = this.first.cycle || this.first.a?.endOnRepeat ? 0 : Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
     // seulement la résonance : on s'arrête à la prochaine attaque (tu rejouais / chantais encore), et si le son
     // ne décroît pas (voix tenue), on n'en garde qu'un tout petit bout, sinon on entend un morceau de phrase collé au début
     if (tail) {
