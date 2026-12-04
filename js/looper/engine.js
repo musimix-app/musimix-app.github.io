@@ -334,8 +334,12 @@ export class LoopEngine extends EventTarget {
     this.state = 'analyzing'; this.changed();
     // un peu après l'appui : la résonance de la dernière note se fond au début
     await new Promise((r) => setTimeout(r, 60));
-    const x = this.render(rec.chunks, rec.from, Math.max(to, this.heardNow()));
     const sr = this.ctx.sampleRate;
+    const end = Math.max(to, this.heardNow());
+    // Tempo connu : on mesure le retard réel du son (carte son, tablette…) d'après tes attaques,
+    // qui doivent tomber sur les temps. La boucle est recalée, et le retard retenu pour la suite.
+    const lag = this.measureLag(rec, end);
+    const x = this.render(rec.chunks, rec.from + lag, end + lag);
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar, bpm: this.prefs.fixedBpm, start: 0 });
     if (a.error) { this.hqTake(); this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
     this.checkBand(x, sr);
@@ -347,7 +351,34 @@ export class LoopEngine extends EventTarget {
     const t = this.cutFirst();
     this.startLoopFromRecording(t, { first: true });
     this.emit('analyzed', a);
-    this.upgrade(t, { from: rec.from }, Math.max(to, this.heardNow()), 'first');
+    this.upgrade(t, { from: rec.from + lag }, end + lag, 'first');
+  }
+
+  /**
+   * Retard (s) du son enregistré par rapport aux temps du métronome : + = le son arrive en retard.
+   * Cherché entre −0,25 et +0,4 s ; appris (Latence) quand le résultat est net.
+   */
+  measureLag(rec, end) {
+    const sr = this.ctx.sampleRate, pre = 0.3, per = 60 / this.prefs.fixedBpm;
+    const x = this.render(rec.chunks, rec.from - pre, end);
+    const H = Math.round(sr * 0.005), N = Math.floor(x.length / H);
+    if (N < 100) return 0;
+    const env = new Float32Array(N); let prevE = 0;
+    for (let f = 0; f < N; f++) { let q = 0; for (let i = f * H; i < (f + 1) * H; i++) q += x[i] * x[i]; const e = Math.log10(1e-7 + q / H); env[f] = f && e - prevE > 0.12 ? e - prevE : 0; prevE = e; }
+    const beats = Math.floor((x.length / sr - pre) / per);
+    if (beats < 4) return 0;
+    const score = (d) => { let s = 0; for (let k = 0; k < beats; k++) { const c = (pre + d + k * per) / 0.005; const i = Math.round(c); let m = 0; for (let j = i - 2; j <= i + 2; j++) if (j >= 0 && j < N) m = Math.max(m, env[j]); s += m * (k % this.beatsPerBar === 0 ? 1.5 : 1); } return s; };
+    const all = []; for (let d = -0.25; d <= 0.4001; d += 0.005) all.push([d, score(d)]);
+    const s0 = score(0);
+    let [best, bs] = all.reduce((b, v) => (v[1] > b[1] ? v : b), [0, s0]);
+    const second = all.filter(([d]) => Math.abs(d - best) > per * 0.25).reduce((m, v) => Math.max(m, v[1]), 0);
+    if (!(bs > s0 * 1.08) || Math.abs(best) < 0.008) best = 0;
+    if (best && bs > second * 1.15) {
+      // appris : les prochaines prises (et les couches) arriveront déjà à l'heure
+      this.prefs.latencyMs = Math.round(((+this.prefs.latencyMs || 0) + best * 1000 * 0.8));
+      this.emit('latency', { ms: this.prefs.latencyMs, by: Math.round(best * 1000) });
+    }
+    return best;
   }
 
   /** Enchaîne la lecture sans s'arrêter : l'origine reste le « Go » du décompte. */

@@ -96,6 +96,7 @@ export class LooperView {
     e.addEventListener('change', () => this.render());
     e.addEventListener('error', (ev) => toast(ev.detail, 4500));
     e.addEventListener('saved', () => { const s = this.$('saved'); s.hidden = false; clearTimeout(this._sv); this._sv = setTimeout(() => { s.hidden = true; }, 1600); });
+    e.addEventListener('latency', (ev) => { this.savePrefs(); this.renderInputs(); toast(`Retard du son mesuré et corrigé (${ev.detail.by > 0 ? '+' : ''}${ev.detail.by} ms) : il est retenu pour la suite`, 3500); });
     e.addEventListener('aligned', (ev) => {
       const { sec, sure } = ev.detail || {};
       if (sec) toast(`Couche recalée sur le temps (${sec > 0 ? '+' : '−'}${Math.round(Math.abs(sec) * 1000)} ms)`, 2500);
