@@ -490,7 +490,17 @@ export class LoopEngine extends EventTarget {
     const buf = new Float32Array(n);
     for (let j = 0; j < n && s0 + j < x.length; j++) buf[j] = x[s0 + j];
     // tour pris au milieu : son début contient déjà la résonance du tour d'avant, pas besoin d'y ajouter la fin
-    const tail = this.first.cycle ? 0 : Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
+    let tail = this.first.cycle ? 0 : Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
+    // seulement la résonance : on s'arrête à la prochaine attaque (tu rejouais / chantais encore), et si le son
+    // ne décroît pas (voix tenue), on n'en garde qu'un tout petit bout, sinon on entend un morceau de phrase collé au début
+    if (tail) {
+      const H = Math.round(0.01 * sr), e = [];
+      for (let k = 0; k + H <= tail; k += H) { let q = 0; for (let i = 0; i < H; i++) { const v = x[s0 + n + k + i]; q += v * v; } e.push(Math.sqrt(q / H)); }
+      let endBefore = 0; { let q = 0, c = 0; for (let i = Math.max(0, n - Math.round(0.05 * sr)); i < n && s0 + i < x.length; i++) { q += x[s0 + i] ** 2; c++; } endBefore = c ? Math.sqrt(q / c) : 0; }
+      for (let f = 3; f < e.length; f++) { const b = (e[f - 1] + e[f - 2] + e[f - 3]) / 3; if (e[f] > 1.8 * b && e[f] > 0.02) { tail = Math.min(tail, f * H); break; } }
+      const later = e.slice(30, 50); const avgLater = later.length ? later.reduce((p, q) => p + q, 0) / later.length : 0;
+      if (endBefore > 0 && avgLater > 0.5 * endBefore) tail = Math.min(tail, Math.round(0.4 * sr));
+    }
     for (let k = 0; k < tail; k++) buf[k % n] += x[s0 + n + k] * (1 - k / tail);
     const f = Math.min(Math.round(0.002 * sr), n); for (let j = 0; j < f; j++) buf[j] *= j / f;
     return this.makeTrack(buf, 1, { name: 'Couche 1' });

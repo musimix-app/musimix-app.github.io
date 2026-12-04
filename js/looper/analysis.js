@@ -127,7 +127,14 @@ export function activity(x, sr, { startTaps = true } = {}) {
     for (let tries = 0; tries < 4; tries++) {
       let j = a, last = a;
       while (j < rms.length && j - last < gapN) { if (rms[j] > thr) last = j; j++; }
-      if (j >= rms.length || last - a >= shortN) break; // pas de long silence après, ou vrai passage joué
+      if (j >= rms.length) break; // pas de long silence après
+      if (last - a >= shortN) {
+        // passage plus long (une phrase dite, un essai…) suivi d'un très long silence (≥ 2,5 s) avant de vraiment jouer :
+        // ce n'est pas le début de la boucle non plus
+        const longGap = Math.round(2.5 / hop);
+        let q = j; while (q < rms.length && rms[q] <= thr) q++;
+        if (q - (last + 1) < longGap || (last - a) * hop > 6) break;
+      }
       let k = j; while (k < rms.length && rms[k] <= thr) k++;
       if (k >= rms.length) break; // rien après : c'était bien le jeu
       taps.push([Math.max(0, a - 2) * hop, (last + 5) * hop]);
