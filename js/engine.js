@@ -183,6 +183,9 @@ export class Engine extends EventTarget {
   get currentTime() { return this._est; }
 
   get displayTime() {
+    // en pause, rien ne sort des haut-parleurs : pas de retard à compenser, on affiche la position exacte
+    // (sinon, après un toucher sur la grille, c'est la case d'à côté qui s'allumait)
+    if (!this.playing) return this._est;
     const lat = (this.ctx?.outputLatency || this.ctx?.baseLatency || 0) + (this.semitones ? PITCH_LATENCY : 0) + this.userLatency;
     return Math.max(0, this._est - lat * this.rate);
   }
