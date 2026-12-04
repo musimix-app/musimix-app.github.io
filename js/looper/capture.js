@@ -34,20 +34,23 @@ function builtinMic(devs) {
 /** Entrées proposées : [{ id, label, channels }] (appli : entrées de la R20 ; sinon : micro par défaut). */
 export async function listInputs({ fresh = false } = {}) {
   if (nativeAudio()) {
-    let n = 2;
+    let n = 2, usbSeen = false;
     try {
       const info = await Inputs.info();
       const usb = (info.devices || []).filter((d) => d.usb);
+      usbSeen = usb.length > 0;
       const want = Math.max(0, ...usb.flatMap((d) => d.channelCounts || []));
       // R20 passée de Stereo Mix à Multitrack (ou rebranchée) : le flux ouvert avant n'a que 2 voies, voire est mort → on le rouvre
       if (fresh || (Inputs.state && want && want !== Inputs.state.channels)) await Inputs.stop(); // dans les deux sens : 8 voies lues sur une R20 en 2 voies = son haché, saturé
       const st = await Inputs.start({});
       n = Math.max(1, st.channels || 2);
     } catch { /* */ }
-    const names = inputNames(n);
+    // R20 en Stereo Mix : la tablette reçoit le mélange gauche/droite, pas les entrées 1 et 2
+    const mix = n <= 2 && usbSeen;
+    const names = mix ? ['Mix gauche', 'Mix droite'].slice(0, n) : inputNames(n);
     const out = names.map((nm, i) => ({ id: `in${i}`, label: nm, short: String(i + 1), channels: [i] }));
     // paires stéréo pratiques (piano 3-4…)
-    for (let i = 0; i + 1 < n; i += 2) out.push({ id: `in${i}-${i + 1}`, label: `${names[i]} + ${names[i + 1]}`, short: `${i + 1}-${i + 2}`, channels: [i, i + 1], pair: true });
+    for (let i = 0; i + 1 < n; i += 2) out.push({ id: `in${i}-${i + 1}`, label: mix ? 'Mix stéréo de la R20' : `${names[i]} + ${names[i + 1]}`, short: mix ? 'Mix' : `${i + 1}-${i + 2}`, channels: [i, i + 1], pair: true });
     return out;
   }
   let devs = [];

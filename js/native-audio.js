@@ -273,3 +273,19 @@ export class NativeTake {
     Inputs.stopRecord().then((r) => { for (const f of r.files || []) Inputs.remove(f.path); }).catch(() => {}).finally(() => Inputs.stop());
   }
 }
+
+/** Appli Android : enregistre un fichier dans « Téléchargements/MusiMix » (rend l'endroit, ou null si impossible). */
+export async function saveNative(blob, name) {
+  const c = C();
+  if (!(c && c.isNativePlatform?.() && c.isPluginAvailable?.(P))) return null;
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const CH = 512 * 1024;
+  for (let o = 0; o < buf.length || o === 0; o += CH) {
+    const part = buf.subarray(o, o + CH);
+    let bin = ''; for (let i = 0; i < part.length; i += 0x8000) bin += String.fromCharCode.apply(null, part.subarray(i, i + 0x8000));
+    await call('saveChunk', { name, data: btoa(bin), first: o === 0 });
+    if (!buf.length) break;
+  }
+  const r = await call('saveDone', { name, mime: blob.type || 'application/octet-stream' });
+  return r?.where || 'Téléchargements';
+}

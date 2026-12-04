@@ -429,7 +429,19 @@ export async function exportPack(song) {
   return { blob: zip, name: `${song.artist ? safe(song.artist) + ' - ' : ''}${title}.zip` };
 }
 
-export function download(blob, name) {
+export async function download(blob, name) {
+  // appli Android : les téléchargements de la page ne font rien → enregistrement direct dans Téléchargements/MusiMix
+  if (window.Capacitor?.isNativePlatform?.()) {
+    try {
+      const { saveNative } = await import('./native-audio.js');
+      const where = await saveNative(blob, name);
+      if (where) { const { toast } = await import('./ui.js'); toast(`Enregistré dans ${where} : ${name}`, 5000); return; }
+    } catch (e) {
+      const { toast } = await import('./ui.js');
+      toast(/not implemented|saveChunk/i.test(e?.message || '') ? 'Mets l’appli à jour (Réglages → Mettre à jour l’appli) pour enregistrer des fichiers' : 'Enregistrement impossible : ' + (e?.message || e), 6000);
+      return;
+    }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;

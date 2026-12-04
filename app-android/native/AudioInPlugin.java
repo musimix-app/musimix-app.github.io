@@ -1,7 +1,12 @@
 package io.github.musimixapp;
 
 import android.Manifest;
+import android.content.ContentValues;
 import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -22,6 +27,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -328,4 +334,48 @@ public class AudioInPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() { running = false; if (rec != null) { try { rec.stop(); } catch (Exception ignored) {} rec.release(); rec = null; } }
+
+    // ---------- Enregistrer un fichier dans « Téléchargements/MusiMix » (les téléchargements de la page ne marchent pas dans l'appli) ----------
+    @PluginMethod
+    public void saveChunk(PluginCall call) {
+        String name = call.getString("name", "musimix.bin").replaceAll("[\\\\/:*?\"<>|]", "_");
+        boolean first = Boolean.TRUE.equals(call.getBoolean("first", false));
+        File f = new File(getContext().getCacheDir(), "export-" + name);
+        try (FileOutputStream o = new FileOutputStream(f, !first)) {
+            o.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT));
+            call.resolve();
+        } catch (Exception e) { call.reject("Écriture impossible : " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void saveDone(PluginCall call) {
+        String name = call.getString("name", "musimix.bin").replaceAll("[\\\\/:*?\"<>|]", "_");
+        String mime = call.getString("mime", "application/octet-stream");
+        File f = new File(getContext().getCacheDir(), "export-" + name);
+        try {
+            String where;
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                v.put(MediaStore.Downloads.MIME_TYPE, mime);
+                v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MusiMix");
+                Uri u = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u == null) throw new IOException("dossier Téléchargements indisponible");
+                try (FileInputStream in = new FileInputStream(f); OutputStream out = getContext().getContentResolver().openOutputStream(u)) {
+                    byte[] b = new byte[1 << 16]; int n; while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                }
+                where = "Téléchargements/MusiMix";
+            } else {
+                File dir = new File(getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "");
+                dir.mkdirs();
+                File dst = new File(dir, name);
+                try (FileInputStream in = new FileInputStream(f); FileOutputStream out = new FileOutputStream(dst)) {
+                    byte[] b = new byte[1 << 16]; int n; while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                }
+                where = dst.getAbsolutePath();
+            }
+            f.delete();
+            JSObject o = new JSObject(); o.put("where", where); call.resolve(o);
+        } catch (Exception e) { f.delete(); call.reject("Enregistrement impossible : " + e.getMessage()); }
+    }
 }
