@@ -624,13 +624,14 @@ export class PlayerView {
       if (!ch.length) inner = prev ? `<b class="cont" title="${esc(this.display(prev))} (continue)">${esc(this.display(prev))}</b>` : '<b class="cont">–</b>';
       else if (ch.length === 1 && ch[0].slot === 0) inner = `<b>${esc(this.display(ch[0].name))}</b>`;
       else if (ch.length === 1 && (!prev || sameName(prev, ch[0].name))) inner = `<b>${esc(this.display(ch[0].name))}</b>`;
-      else if (ch.length === 1) inner = `<span class="split" data-c1="${(bars[k] + off).toFixed(3)}" data-c2="${ch[0].t.toFixed(3)}"><b class="c1 cont">${esc(this.display(prev))}</b><b class="c2">${esc(this.display(ch[0].name))}</b></span>`;
-      else if (ch.length === 2) inner = `<span class="split" data-c1="${ch[0].t.toFixed(3)}" data-c2="${ch[1].t.toFixed(3)}"><b class="c1">${esc(this.display(ch[0].name))}</b><b class="c2">${esc(this.display(ch[1].name))}</b></span>`;
-      else inner = `<span class="many">${ch.map((x) => `<b data-ct="${x.t.toFixed(3)}">${esc(this.display(x.name))}</b>`).join('')}</span>`;
+      else if (ch.length === 1) inner = `<span class="split" data-c1="${bars[k].toFixed(3)}" data-c2="${(ch[0].t - off).toFixed(3)}"><b class="c1 cont">${esc(this.display(prev))}</b><b class="c2">${esc(this.display(ch[0].name))}</b></span>`;
+      else if (ch.length === 2) inner = `<span class="split" data-c1="${(ch[0].t - off).toFixed(3)}" data-c2="${(ch[1].t - off).toFixed(3)}"><b class="c1">${esc(this.display(ch[0].name))}</b><b class="c2">${esc(this.display(ch[1].name))}</b></span>`;
+      else inner = `<span class="many">${ch.map((x) => `<b data-ct="${(x.t - off).toFixed(3)}">${esc(this.display(x.name))}</b>`).join('')}</span>`;
       if (ch.length) prev = ch[ch.length - 1].name;
       const ly = c.ly.join(' ');
       this.bars.push({ a: bars[k] + off, z: end(k) + off, k });
-      row.push(`<div class="mbar${ch.length ? '' : ' nochg'}" data-t="${(bars[k] + off).toFixed(3)}" data-i="${this.bars.length - 1}">${lyrMode !== 'off' ? `<span class="ly">${esc(ly)}</span>` : ''}<span class="chs">${inner}</span><span class="n">${k + 1}</span></div>`);
+      // data-t, data-c1/c2/ct : temps de LECTURE (la grille affiche en temps décalé : + décalage du morceau)
+      row.push(`<div class="mbar${ch.length ? '' : ' nochg'}" data-t="${bars[k].toFixed(3)}" data-i="${this.bars.length - 1}">${lyrMode !== 'off' ? `<span class="ly">${esc(ly)}</span>` : ''}<span class="chs">${inner}</span><span class="n">${k + 1}</span></div>`);
     }
     flush(); if (secOpen) html += '</section>';
     G.innerHTML = `${tools}<div class="gridx ly-${lyrMode}">${html}</div>`;
@@ -2864,7 +2865,7 @@ export class PlayerView {
         t = Math.max(0, t + 0.02);
         this.engine.seek(t);
         // réponse immédiate à l'écran (case allumée + accord affiché), sans attendre la prochaine image
-        this.syncGrid(t);
+        this.syncGrid(t + (this.song.prefs.offset || 0) / 1000);
         this.lastChordIdx = -2; this.frame(true);
         this.userScrollAt = 0;
         return;
