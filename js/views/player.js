@@ -255,8 +255,8 @@ export class PlayerView {
           </div>
           <div class="t-views">
             <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
-            <button class="icon-btn only-m mix-btn" data-act="sheet-mix" aria-label="Mixage des pistes">${icon('mix')}<small>Pistes</small></button>
-            <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button>
+            <span class="t-views-r"><button class="icon-btn only-m mix-btn" data-act="sheet-mix" aria-label="Mixage des pistes">${icon('mix')}<small>Pistes</small></button>
+            <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button></span>
           </div>
         </div>
       </footer>
