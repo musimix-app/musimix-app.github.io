@@ -37,7 +37,7 @@ public class AudioInPlugin extends Plugin {
     private volatile boolean running = false;
     private Thread thread;
     private AudioRecord rec;
-    private int channels = 0, rate = 44100;
+    private int channels = 0, rate = 44100, source = 9;
     private boolean isFloat = true;
     private volatile int[] streamCh = new int[0];
     private volatile boolean recording = false;
@@ -97,7 +97,7 @@ public class AudioInPlugin extends Plugin {
 
     private int maxOf(int[] a) { int m = 0; if (a != null) for (int x : a) m = Math.max(m, x); return m; }
 
-    private AudioRecord build(AudioDeviceInfo dev, int ch, int sr, boolean flt) {
+    private AudioRecord build(AudioDeviceInfo dev, int ch, int sr, boolean flt, int src) {
         AudioFormat fmt = new AudioFormat.Builder()
             .setEncoding(flt ? AudioFormat.ENCODING_PCM_FLOAT : AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(sr)
@@ -106,7 +106,7 @@ public class AudioInPlugin extends Plugin {
         int min = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_STEREO, flt ? AudioFormat.ENCODING_PCM_FLOAT : AudioFormat.ENCODING_PCM_16BIT);
         int size = Math.max(min * ch, sr / 10 * ch * (flt ? 4 : 2));
         AudioRecord r = new AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
+            .setAudioSource(src)
             .setAudioFormat(fmt)
             .setBufferSizeInBytes(size)
             .build();
@@ -120,11 +120,15 @@ public class AudioInPlugin extends Plugin {
         AudioDeviceInfo dev = pickDevice(call.getInt("deviceId", -1));
         int want = call.getInt("channels", dev != null ? Math.max(2, maxOf(dev.getChannelCounts())) : 2);
         int sr = call.getInt("rate", 44100);
+        // « Son brut » (UNPROCESSED) : certaines tablettes (Samsung…) ne le gèrent pas avec une carte son USB
+        // et livrent du silence sans erreur. La page peut demander une autre source.
+        boolean rawOk = "true".equals(am().getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
+        int src = call.getInt("source", rawOk ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION);
         AudioRecord r = null;
         String err = "";
         for (int ch = want; ch >= 1 && r == null; ch = (ch > 2 ? 2 : ch - 1)) {
             for (int k = 0; k < 2 && r == null; k++) {
-                try { r = build(dev, ch, sr, k == 0); if (r != null) { channels = ch; isFloat = k == 0; } } catch (Exception e) { err = e.getMessage(); r = null; }
+                try { r = build(dev, ch, sr, k == 0, src); if (r != null) { channels = ch; isFloat = k == 0; source = src; } } catch (Exception e) { err = e.getMessage(); r = null; }
             }
         }
         if (r == null) { call.reject("Entrée audio impossible à ouvrir" + (err.isEmpty() ? "" : " : " + err)); return; }
@@ -141,6 +145,8 @@ public class AudioInPlugin extends Plugin {
         o.put("channels", channels);
         o.put("rate", rate);
         o.put("float", isFloat);
+        o.put("source", source);
+        o.put("rawOk", rawOk);
         AudioDeviceInfo routed = r.getRoutedDevice();
         o.put("device", routed != null ? String.valueOf(routed.getProductName()) : (dev != null ? String.valueOf(dev.getProductName()) : ""));
         call.resolve(o);

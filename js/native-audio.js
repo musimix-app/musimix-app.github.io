@@ -44,16 +44,19 @@ async function startSmart() {
   const rs = [...new Set([...(rates.length ? rates : [44100, 48000]).sort((a, b) => (a === 44100 ? -1 : b === 44100 ? 1 : a - b)), 44100, 48000])];
   const maxCh = Math.max(2, ...(usb.channelCounts || []));
   const tries = [];
-  if (saved && saved.dev === usb.name) tries.push({ rate: saved.rate, channels: saved.channels });
-  for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch });
+  if (saved && saved.dev === usb.name) tries.push({ rate: saved.rate, channels: saved.channels, ...(saved.source != null ? { source: saved.source } : {}) });
+  // sources Android : 9 = son brut, 6 = reconnaissance vocale (sans traitement non plus), 1 = micro, 5 = caméscope, 0 = par défaut
+  for (const src of [undefined, 9, 6, 1, 5, 0]) for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch, ...(src != null ? { source: src } : {}) });
   let first = null;
   for (const t of tries) {
+    // ancienne appli (sans choix de source) : inutile d'essayer les sources
+    if (t.source != null && first && first.st.source === undefined) continue;
     let st;
     try { st = await call('start', { deviceId: usb.id, ...t }); } catch { continue; }
     if (!first) first = { st, t };
-    const { mx, got } = await peekLevels(900);
+    const { mx, got } = await peekLevels(700);
     if (mx > 0 || !got) {
-      try { localStorage.setItem(CFG_KEY, JSON.stringify({ dev: usb.name, rate: t.rate, channels: t.channels })); } catch { /* */ }
+      try { localStorage.setItem(CFG_KEY, JSON.stringify({ dev: usb.name, rate: t.rate, channels: t.channels, source: st.source ?? t.source })); } catch { /* */ }
       return { ...st, tried: t };
     }
     await call('stop').catch(() => {});
@@ -137,7 +140,7 @@ export async function inputsDialog() {
     await Inputs.stop();
     const st = await Inputs.start();
     const names = inputNames(st.channels);
-    el.querySelector('[data-r="st"]').innerHTML = `<b>${st.channels} entrée${st.channels > 1 ? 's' : ''}</b> · ${Math.round(st.rate / 100) / 10} kHz${st.float ? ' · 24 bits' : ' · 16 bits'}${st.device ? ` · ${esc(st.device)}` : ''}${!usb.length ? ' · <b>aucune carte son USB vue</b> : c’est le micro de la tablette' : ''}${usb.length && st.channels <= 2 ? ' · la R20 est sans doute en Stereo Mix : passe-la en Multitrack pour les 8 entrées' : ''}${st.silent ? '<br><b>La tablette ne reçoit que du silence de la carte son</b>, quel que soit le réglage essayé. Débranche le câble USB, éteins et rallume la R20, rebranche-la (déjà en Multitrack), puis rouvre cet écran.' : ''}`;
+    el.querySelector('[data-r="st"]').innerHTML = `<b>${st.channels} entrée${st.channels > 1 ? 's' : ''}</b> · ${Math.round(st.rate / 100) / 10} kHz${st.float ? ' · 24 bits' : ' · 16 bits'}${st.device ? ` · ${esc(st.device)}` : ''}${!usb.length ? ' · <b>aucune carte son USB vue</b> : c’est le micro de la tablette' : ''}${usb.length && st.channels <= 2 ? ' · la R20 est sans doute en Stereo Mix : passe-la en Multitrack pour les 8 entrées' : ''}${st.source != null ? ` · source ${({ 9: 'son brut', 6: 'sans traitement', 1: 'micro', 5: 'caméscope', 0: 'par défaut' })[st.source] || st.source}` : ''}${st.silent ? '<span class="in-silent"><br><b>La tablette ne reçoit que du silence de la carte son</b>'+(st.source == null ? ' (mets l’appli à jour : nouveau MusiMix.apk, page Réglages)' : '')+', quel que soit le réglage essayé. Débranche le câble USB, éteins et rallume la R20, rebranche-la (déjà en Multitrack), puis rouvre cet écran.</span>' : ''}`;
     el.querySelector('[data-r="grid"]').innerHTML = names.map((n, i) => `<div class="in-ch" data-c="${i}"><span class="in-n">${i + 1}</span><input class="in-name" value="${esc(n)}" aria-label="Nom de l’entrée ${i + 1}"><span class="in-m"><i class="rms"></i><i class="pk"></i></span><span class="in-db">−∞</span></div>`).join('');
     el.addEventListener('change', (e) => {
       if (!e.target.matches('.in-name')) return;
@@ -146,6 +149,7 @@ export async function inputsDialog() {
     });
     const rows = [...el.querySelectorAll('.in-ch')];
     off = Inputs.onLevels((lv) => {
+      if ((lv.peak || []).some((v) => v > 0)) el.querySelector('.in-silent')?.remove();
       rows.forEach((r, i) => {
         const pk = lv.peak[i] || 0, rm = lv.rms[i] || 0;
         r.querySelector('.rms').style.width = meterPct(rm) + '%';
