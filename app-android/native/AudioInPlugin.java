@@ -78,6 +78,7 @@ public class AudioInPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("devices", arr);
         r.put("running", running);
+        r.put("ver", 11); // version du module audio (11 : moyenne des voies, sans volume automatique)
         if (running) { r.put("channels", channels); r.put("rate", rate); r.put("float", isFloat); }
         call.resolve(r);
     }

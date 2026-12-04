@@ -935,6 +935,7 @@ class App extends EventTarget {
           <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
           <p class="note" data-r="guests-sum"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="guests">${icon('users')} Gérer les invités</button></div></div>` : ''}
+        <div class="group"><h2>Version</h2><p class="note" data-r="ver">…</p></div>
         <div class="group"><h2>Appli Android</h2>
           <p class="note">${window.Capacitor?.isNativePlatform?.() ? 'Tu utilises l’appli Android. Pour la mettre à jour, télécharge la dernière version et installe-la par-dessus (tes morceaux et réglages sont gardés).' : 'Pour une tablette ou un téléphone Android : MIDI plus fiable et lecture écran verrouillé. Facultatif : la version web suffit pour tout le reste.'}</p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="${APK_URL}" target="_blank" rel="noopener">${icon('download')} ${window.Capacitor?.isNativePlatform?.() ? 'Mettre à jour l’appli' : 'Télécharger l’appli (.apk)'}</a><button class="btn ghost" data-act="apk-copy">Copier le lien</button></div></div>
@@ -953,6 +954,15 @@ class App extends EventTarget {
     this.mount(el);
     this.renderTakesDir(el);
     if (!this.isAdmin) this.renderMyInvites(el);
+    (async () => {
+      const b = el.querySelector('[data-r="ver"]'); if (!b) return;
+      let site = '?'; try { site = ((await caches.keys()).find((k) => /^musimix-\d/.test(k)) || '?').replace('musimix-', ''); } catch { /* */ }
+      let app = '';
+      if (window.Capacitor?.isNativePlatform?.()) {
+        try { const { Inputs } = await import('./native-audio.js'); const i = await Inputs.info(); app = i.ver ? ` · module audio de l’appli : ${i.ver}` : ' · <b>appli Android ancienne : mets-la à jour</b>'; } catch { app = ''; }
+      }
+      b.innerHTML = `Site : ${site}${app}`;
+    })();
     if (this.isAdmin) import('./access.js').then(async (A) => { const d = await A.guestsDoc(); const b = el.querySelector('[data-r="guests-sum"]'); if (b) b.textContent = d.guests.length ? `${d.guests.length} invité${d.guests.length > 1 ? 's' : ''} · ${d.guests.filter((g) => g.status === 'suspended').length} suspendu${d.guests.filter((g) => g.status === 'suspended').length > 1 ? 's' : ''}` : 'Aucun invité pour l’instant.'; });
     const sync = () => {
       el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || (g.dataset.g === 'theme' ? 'auto' : 'guitar')))));
