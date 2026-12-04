@@ -32,10 +32,18 @@ function builtinMic(devs) {
 }
 
 /** Entrées proposées : [{ id, label, channels }] (appli : entrées de la R20 ; sinon : micro par défaut). */
-export async function listInputs() {
+export async function listInputs({ fresh = false } = {}) {
   if (nativeAudio()) {
-    let n = 8;
-    try { const info = await Inputs.info(); const usb = (info.devices || []).find((d) => d.usb); n = usb ? Math.max(2, ...(usb.channelCounts || [2])) : 2; } catch { /* */ }
+    let n = 2;
+    try {
+      const info = await Inputs.info();
+      const usb = (info.devices || []).filter((d) => d.usb);
+      const want = Math.max(0, ...usb.flatMap((d) => d.channelCounts || []));
+      // R20 passée de Stereo Mix à Multitrack (ou rebranchée) : le flux ouvert avant n'a que 2 voies, voire est mort → on le rouvre
+      if (fresh || (Inputs.state && want > Inputs.state.channels)) await Inputs.stop();
+      const st = await Inputs.start({});
+      n = Math.max(1, st.channels || 2);
+    } catch { /* */ }
     const names = inputNames(n);
     const out = names.map((nm, i) => ({ id: `in${i}`, label: nm, short: String(i + 1), channels: [i] }));
     // paires stéréo pratiques (piano 3-4…)

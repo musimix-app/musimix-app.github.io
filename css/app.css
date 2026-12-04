@@ -2396,3 +2396,10 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .opt-row.opt-part { flex-wrap: wrap; gap: 8px; }
 .opt-part .seg { width: 100%; flex-wrap: nowrap; border-radius: 14px; }
 .opt-part .seg button { flex: 1; padding: 6px 4px; }
+/* pastille d'entrée qui s'allume avec le son reçu (appli + carte son) */
+.lp-chip[data-ch] { --lv: 0; position: relative; overflow: hidden; }
+.lp-chip[data-ch]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--lv) * 100%); background: var(--c-harmony); transition: width .08s linear; }
+.lp-chip[data-ch] b { box-shadow: 0 0 0 calc(var(--lv) * 4px) color-mix(in srgb, var(--c-harmony) 45%, transparent); }
+.lp-chip.hot::after { background: #e5484d; }
+.lp-in-h .icon-btn.small { margin-left: 6px; }
+.lp-in-h .icon-btn.small { width: 32px; height: 32px; }

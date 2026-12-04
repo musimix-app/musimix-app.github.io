@@ -3,6 +3,7 @@
 
 import { LoopEngine, DRUM_STYLES, BASS_STYLES, PAD_SOUNDS, KITS, measureLatency } from '../looper/engine.js';
 import { listInputs, hasNativeInputs } from '../looper/capture.js';
+import { Inputs } from '../native-audio.js';
 import { esc, icon, toast, dialog, openMenu, confirmBox } from '../ui.js';
 import { midi } from '../midi-input.js';
 import { db } from '../db.js';
@@ -72,7 +73,7 @@ export class LooperView {
             <button class="lp-btn danger" data-a="clear">${icon('trash')}<small>Tout effacer</small></button>
           </div>
           <div class="lp-card lp-input">
-            <div class="lp-in-h"><b>Entrée</b><span class="lp-meter"><i data-r="meter"></i></span><button class="linklike" data-a="calib">Latence : <span data-r="lat"></span></button></div>
+            <div class="lp-in-h"><b>Entrée</b><span class="lp-meter"><i data-r="meter"></i></span><button class="linklike" data-a="calib">Latence : <span data-r="lat"></span></button><button class="icon-btn small" data-a="rescan" title="Chercher à nouveau les entrées (après avoir branché ou changé le mode de la carte son)" aria-label="Chercher les entrées">${icon('sync')}</button></div>
             <div class="lp-chips" data-r="inputs"><span class="note">Recherche des entrées…</span></div>
             <label class="lp-sl lp-ig"><span>Volume micro</span><input type="range" min="0" max="24" step="1" data-ig value="0"><output data-r="igv">normal</output></label>
           </div>
@@ -134,6 +135,7 @@ export class LooperView {
   // ── entrées
   async loadInputs() {
     try { this.inputs = await listInputs(); } catch { this.inputs = []; }
+    this.watchChannels();
     this.eng.btSeen = this.inputs.some((i) => i.bt);
     const saved = localStorage.getItem(INPUT_KEY);
     const native = hasNativeInputs();
@@ -144,12 +146,40 @@ export class LooperView {
     if (pick && (native || saved)) this.chooseInput(pick.id, true);
   }
 
+  /** Appli + carte son : chaque pastille d'entrée s'allume quand elle reçoit du son (on voit où est branché le micro). */
+  watchChannels() {
+    if (!hasNativeInputs() || this._offCh) return;
+    let last = 0;
+    this._offCh = Inputs.onLevels((lv) => {
+      const now = performance.now(); if (now - last < 80) return; last = now;
+      this.el.querySelectorAll('.lp-chip[data-ch]').forEach((b) => {
+        let p = 0; for (const c of b.dataset.ch.split(',')) p = Math.max(p, lv.peak[+c] || 0);
+        const db = p > 0 ? 20 * Math.log10(p) : -90;
+        b.style.setProperty('--lv', Math.max(0, Math.min(1, (db + 50) / 50)).toFixed(2));
+        b.classList.toggle('hot', p >= 0.98);
+      });
+    });
+  }
+
+  async rescan() {
+    toast('Recherche des entrées…', 1200);
+    const keep = this.eng.input?.id;
+    await this.eng.closeInput?.();
+    try { this.inputs = await listInputs({ fresh: true }); } catch { this.inputs = []; }
+    this.eng.btSeen = this.inputs.some((i) => i.bt);
+    this.renderInputs();
+    const n = this.inputs.filter((i) => !i.pair).length;
+    toast(hasNativeInputs() ? `${n} entrée${n > 1 ? 's' : ''} trouvée${n > 1 ? 's' : ''}${n <= 2 ? ' : pour les 8 entrées de la R20, mets-la en Multitrack puis touche à nouveau ⟳' : ''}` : 'Entrées mises à jour', 4500);
+    const pick = this.inputs.find((i) => i.id === keep);
+    if (pick) this.chooseInput(pick.id, true);
+  }
+
   renderInputs() {
     const box = this.$('inputs');
     if (!this.inputs?.length) { box.innerHTML = '<span class="note">Aucune entrée trouvée.</span>'; return; }
     const cur = this.eng.input?.id;
     const singles = this.inputs.filter((i) => !i.pair), pairs = this.inputs.filter((i) => i.pair);
-    box.innerHTML = singles.map((i) => `<button class="lp-chip ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)}"><b>${esc(i.short)}</b><span>${esc(i.label)}</span></button>`).join('')
+    box.innerHTML = singles.map((i) => `<button class="lp-chip ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" ${i.channels ? `data-ch="${i.channels.join(',')}"` : ''} title="${esc(i.label)}"><b>${esc(i.short)}</b><span>${esc(i.label)}</span></button>`).join('')
       + (pairs.length ? `<span class="lp-chip-sep"></span>${pairs.map((i) => `<button class="lp-chip pair ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)} (stéréo)"><b>${esc(i.short)}</b></button>`).join('')}` : '')
       + (!hasNativeInputs() && !cur ? '<span class="note lp-in-hint">Touche une entrée pour autoriser le micro.</span>' : '');
     const ig = this.el.querySelector('[data-ig]');
@@ -432,6 +462,7 @@ export class LooperView {
       case 'sessions': this.sessionsDialog(); break;
       case 'export': this.exportDialog(); break;
       case 'calib': this.calibDialog(); break;
+      case 'rescan': this.rescan(); break;
       case 'mute': e.setProp(t, 'mute', !t.mute, true); this.syncTrackControls(); break;
       case 'solo': e.setProp(t, 'solo', !t.solo, true); this.syncTrackControls(); break;
       case 'rename': {
