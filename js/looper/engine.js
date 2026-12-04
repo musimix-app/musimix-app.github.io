@@ -430,6 +430,14 @@ export class LoopEngine extends EventTarget {
 
   makeTrack(data, mult, opts = {}) {
     const n = this.tracks.filter((t) => t.kind === 'audio').length;
+    // volume confortable d'office : une prise arrivée très fort (carte son au maximum) ne doit pas défoncer les oreilles
+    if (opts.gain == null && !opts.restored) {
+      let q = 0, hot = 0; const st = Math.max(1, Math.floor(data.length / 200000));
+      let m = 0; for (let i = 0; i < data.length; i += st) { const v = data[i]; q += v * v; m++; if (Math.abs(v) >= 0.98) hot++; }
+      const rms = Math.sqrt(q / Math.max(1, m));
+      opts.gain = rms > 0.12 ? Math.max(0.25, Math.min(0.9, 0.9 * 0.12 / rms)) : 0.9;
+      if (hot / Math.max(1, m) > 0.001) this.emit('error', 'Le son arrive saturé de la carte son : baisse son volume de sortie vers la tablette (R20 : « Output level ») ou le gain de l’entrée');
+    }
     return {
       id: uid(), kind: 'audio', data, mult, name: opts.name || `Couche ${n + 1}`, input: opts.input ?? this.input?.label ?? '',
       color: opts.color || COLORS[(n) % COLORS.length], gain: opts.gain ?? 0.9, pan: opts.pan ?? 0, mute: !!opts.mute, solo: !!opts.solo,

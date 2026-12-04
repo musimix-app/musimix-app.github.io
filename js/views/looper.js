@@ -75,7 +75,7 @@ export class LooperView {
           <div class="lp-card lp-input">
             <div class="lp-in-h"><b>Entrée</b><span class="lp-meter"><i data-r="meter"></i></span><button class="linklike" data-a="calib">Latence : <span data-r="lat"></span></button><button class="icon-btn small" data-a="rescan" title="Chercher à nouveau les entrées (après avoir branché ou changé le mode de la carte son)" aria-label="Chercher les entrées">${icon('sync')}</button></div>
             <div class="lp-chips" data-r="inputs"><span class="note">Recherche des entrées…</span></div>
-            <label class="lp-sl lp-ig"><span>Volume micro</span><input type="range" min="0" max="24" step="1" data-ig value="0"><output data-r="igv">normal</output></label>
+            <label class="lp-sl lp-ig"><span>Volume micro</span><input type="range" min="-24" max="24" step="1" data-ig value="0"><output data-r="igv">normal</output></label>
           </div>
           <div class="lp-card lp-setup" data-r="setup"></div>
         </section>
@@ -183,7 +183,7 @@ export class LooperView {
       + (pairs.length ? `<span class="lp-chip-sep"></span>${pairs.map((i) => `<button class="lp-chip pair ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)} (stéréo)"><b>${esc(i.short)}</b></button>`).join('')}` : '')
       + (!hasNativeInputs() && !cur ? '<span class="note lp-in-hint">Touche une entrée pour autoriser le micro.</span>' : '');
     const ig = this.el.querySelector('[data-ig]');
-    if (ig && document.activeElement !== ig) { const db = Math.round(20 * Math.log10(+this.eng.prefs.inputGain || 1)); ig.value = db; this.$('igv').textContent = db ? `+${db} dB` : 'normal'; }
+    if (ig && document.activeElement !== ig) { const db = Math.round(20 * Math.log10(+this.eng.prefs.inputGain || 1)); ig.value = db; this.$('igv').textContent = db ? `${db > 0 ? '+' : ''}${db} dB` : 'normal'; }
     this.$('lat').textContent = `${this.eng.prefs.latencyMs > 0 ? '+' : ''}${this.eng.prefs.latencyMs} ms`;
   }
 
@@ -512,7 +512,7 @@ export class LooperView {
     if (ev.target.matches('[data-ig]')) {
       const db = +ev.target.value;
       this.eng.prefs.inputGain = 10 ** (db / 20);
-      this.$('igv').textContent = db ? `+${db} dB` : 'normal';
+      this.$('igv').textContent = db ? `${db > 0 ? '+' : ''}${db} dB` : 'normal';
       this.savePrefs();
       return;
     }
