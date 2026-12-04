@@ -73,10 +73,27 @@ export function newSong(fields = {}) {
   };
 }
 
-async function addStem(song, blob, name, kind) {
+async function addStem(song, blob, name, kind, { multi = false } = {}) {
   const blobId = await db.putBlob(blob);
-  const k = kind || stemKind(name) || 'mix';
-  song.stems.push({ id: uid(), kind: k, label: STEM_KINDS[k]?.label || k, blobId, name, mime: blob.type || mimeOf(name), size: blob.size });
+  let k = kind || stemKind(name), label = STEM_KINDS[k]?.label;
+  // plusieurs pistes d'un même enregistrement (TRACK01.WAV…) : chacune garde le nom de son fichier
+  if (!k) { if (multi) { k = 'other'; label = labelFromName(name); } else k = 'mix'; }
+  song.stems.push({ id: uid(), kind: k, label: label || STEM_KINDS[k]?.label || k, blobId, name, mime: blob.type || mimeOf(name), size: blob.size });
+}
+
+/** Deux pistes du même type (deux guitares…) : chacune prend le nom de son fichier pour qu'on s'y retrouve. */
+function nameTwins(song) {
+  const n = {};
+  for (const st of song.stems) n[st.kind] = (n[st.kind] || 0) + 1;
+  for (const st of song.stems) if (n[st.kind] > 1 && st.name && !st.sep) st.label = labelFromName(st.name);
+}
+
+/** « 03_Guitare lead.WAV » → « 03 Guitare lead » ; « Titre (TRACK01).wav » → « TRACK01 » (export MusiMix). */
+function labelFromName(name) {
+  let n = String(name).split('/').pop().replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
+  const par = /\(([^()]+)\)\s*$/.exec(n);
+  if (par) n = par[1];
+  return n.slice(0, 40) || 'Piste';
 }
 
 function mimeOf(name) {
@@ -148,8 +165,14 @@ export async function importFiles(fileList, onProgress) {
   const audio = rest.filter((f) => AUDIO_EXT.test(f.name));
   const stems = audio.filter((f) => stemKind(f.name));
   const plain = audio.filter((f) => !stemKind(f.name));
-  // un seul fichier audio « normal » → à préparer (séparation) : on le renvoie
-  if (plain.length && !stems.length && !rest.some((f) => /song\.json$/i.test(f.name))) {
+  // plusieurs fichiers de même durée : les pistes d'un même enregistrement (export multipiste) → un seul morceau
+  let sameRec = false;
+  if (plain.length >= 2 && !stems.length) {
+    const durs = await Promise.all(plain.map((f) => audioDuration(f)));
+    sameRec = durs.every((d) => d > 0) && Math.max(...durs) - Math.min(...durs) <= 1;
+  }
+  // un seul fichier audio « normal » (ou plusieurs morceaux différents) → à préparer (séparation) : on le renvoie
+  if (plain.length && !stems.length && !sameRec && !rest.some((f) => /song\.json$/i.test(f.name))) {
     return { songs, audioOnly: plain, extras: rest.filter((f) => !AUDIO_EXT.test(f.name)) };
   }
   const song = await songFromLooseFiles(rest);
@@ -170,8 +193,10 @@ async function songFromLooseFiles(files) {
   if (json) applySongJson(song, JSON.parse(await json.text()), choText);
   else if (choText) applySheetText(song, choText);
   if (lrc && !json) applyLRC(song, lrcText);
-  for (const f of files.filter((x) => AUDIO_EXT.test(x.name))) await addStem(song, f, f.name);
+  const audio = files.filter((x) => AUDIO_EXT.test(x.name));
+  for (const f of audio) await addStem(song, f, f.name, null, { multi: audio.length > 1 });
   if (!song.stems.length && !song.doc.lines.length) return null;
+  nameTwins(song);
   const first = files.find((f) => AUDIO_EXT.test(f.name)) || cho || lrc;
   if (!song.title && first) Object.assign(song, guessTitleArtist(first.name));
   if (!song.duration && song.stems.length) song.duration = await audioDuration(await db.getBlob(song.stems[0].blobId));
@@ -194,11 +219,13 @@ export async function importPack(zipFile) {
   } else if (choText) applySheetText(song, choText);
   if (lrc && (!json || !song.doc.lines.some((l) => l.s != null))) applyLRC(song, await lrc.text());
   const stemMap = meta?.stems || {};
-  for (const e of entries.filter((x) => AUDIO_EXT.test(x.name))) {
+  const audio = entries.filter((x) => AUDIO_EXT.test(x.name) && !/(^|\/)(__MACOSX\/|\._)/.test(x.name));
+  for (const e of audio) {
     const declared = Object.entries(stemMap).find(([, f]) => f === e.base || f === e.name)?.[0];
     const blob = await e.blob(mimeOf(e.name));
-    await addStem(song, blob, e.base, declared || stemKind(e.base));
+    await addStem(song, blob, e.base, declared || stemKind(e.base), { multi: audio.length > 1 });
   }
+  nameTwins(song);
   if (!song.title) Object.assign(song, guessTitleArtist(zipFile.name));
   if (!song.duration && song.stems.length) song.duration = await audioDuration(await db.getBlob(song.stems[0].blobId));
   finalize(song);
