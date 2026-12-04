@@ -82,20 +82,67 @@ function rmsFrames(x, sr, hopS = 0.01) {
 
 const pct = (arr, p) => { const a = Float32Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(p * a.length))] || 0; };
 
-/** Début et fin du jeu dans l'enregistrement (secondes). */
-export function activity(x, sr) {
+/**
+ * Bruit bref (doigt qui tape l'écran, déclic) dont l'attaque est à la trame i ?
+ * Une note ou un accord sonne encore 80 à 200 ms après l'attaque ; un tapotement est déjà retombé.
+ */
+function isTap(rms, i) {
+  let p = i; for (let k = i; k < Math.min(rms.length, i + 4); k++) if (rms[k] > rms[p]) p = k;
+  let before = 0, nb = 0; for (let k = Math.max(0, i - 10); k < i; k++) { before += rms[k]; nb++; }
+  before = nb ? before / nb : 0;
+  let after = 0, na = 0; for (let k = p + 8; k <= Math.min(rms.length - 1, p + 20); k++) { after += rms[k]; na++; }
+  if (!na) return true; // tout au bout de l'enregistrement : rien ne sonne après
+  after /= na;
+  // et il est très court : moins de 40 ms au-dessus du tiers de son pic
+  let k = p; const lim = before + 0.33 * (rms[p] - before);
+  while (k < rms.length && rms[k] > lim) k++;
+  return k - p <= 4 && after - before < 0.2 * (rms[p] - before);
+}
+
+/** Début et fin du jeu dans l'enregistrement (secondes), sans les tapotements sur l'écran. */
+export function activity(x, sr, { startTaps = true } = {}) {
   const { rms, hop } = rmsFrames(x, sr);
   const noise = Math.max(1e-5, pct(rms, 0.1));
   const loud = pct(rms, 0.95);
   const thr = Math.max(noise * 4, loud * 0.08, 0.0025);
+  const taps = [];
+  // au début : le doigt qui appuie sur « Enregistrer » (le micro du téléphone l'entend fort)
   let a = rms.findIndex((v) => v > thr);
+  if (a < 0) return null;
+  for (let tries = 0; startTaps && tries < 3 && a >= 0 && a * hop < 0.8 && isTap(rms, a); tries++) {
+    taps.push([Math.max(0, a - 2) * hop, (a + 12) * hop]);
+    let j = a + 12;
+    while (j < rms.length && rms[j] > thr) j++;
+    while (j < rms.length && rms[j] <= thr) j++;
+    a = j < rms.length ? j : -1;
+  }
   if (a < 0) return null;
   // remonte jusqu'au tout début de l'attaque (au plus 40 ms)
   let s = a;
   while (s > 0 && a - s < 4 && rms[s - 1] > noise * 1.6) s--;
-  let e = rms.length - 1;
+  // à la fin : l'appui sur « Terminer » (sinon il compte comme une note et ajoute une mesure)
+  let cut = rms.length;
+  const from = Math.max(a + 20, rms.length - Math.round(0.8 / hop));
+  for (let i = from; i < rms.length; i++) {
+    let b = 0; for (let k = i - 6; k < i; k++) b += rms[k]; b /= 6;
+    if (rms[i] > thr && rms[i] > 2.2 * b && rms[i - 1] <= 2.2 * b && isTap(rms, i)) { cut = Math.max(a + 1, i - 2); taps.push([cut * hop, Math.min(rms.length, i + 12) * hop]); break; }
+  }
+  let e = cut - 1;
   while (e > a && rms[e] < thr) e--;
-  return { start: s * hop, end: (e + 1) * hop, noise, thr, rms, hop };
+  return { start: s * hop, end: (e + 1) * hop, noise, thr, rms, hop, taps };
+}
+
+/** Efface les tapotements repérés (fondu de 5 ms) pour qu'on ne les entende pas dans la boucle. */
+export function muteTaps(x, sr, taps = []) {
+  const f = Math.round(0.005 * sr);
+  for (const [t0, t1] of taps) {
+    const a = Math.max(0, Math.round(t0 * sr)), b = Math.min(x.length, Math.round(t1 * sr));
+    for (let i = a; i < b; i++) {
+      const g = Math.max(0, Math.min(1, Math.min(i - a, b - 1 - i) / f));
+      x[i] *= 1 - g;
+    }
+  }
+  return x;
 }
 
 /** Accords par mesure à partir du chroma. */
@@ -154,8 +201,9 @@ const cos = (a, b) => { let d = 0, n1 = 0, n2 = 0; for (let i = 0; i < 12; i++) 
  * opts.bpm / opts.bars / opts.beatsPerBar forcent une valeur (réglage à la main après coup).
  */
 export async function analyzeFirstLoop(x, sr, opts = {}) {
-  const act = activity(x, sr);
+  const act = activity(x, sr, { startTaps: opts.start == null });
   if (!act || act.end - act.start < 0.6) return { error: 'Je n’ai presque rien entendu : vérifie l’entrée choisie et son volume.' };
+  muteTaps(x, sr, act.taps);
   // début imposé (enregistrement au métronome : le « Go » est le premier temps)
   if (opts.start != null) act.start = opts.start;
   const beatsPerBar = opts.beatsPerBar || 4;
@@ -213,7 +261,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   // densité de jeu (attaques par temps) : aide à choisir le style d'accompagnement
   let peaks = 0; for (let i = 1; i < env.length - 1; i++) if (env[i] > mx * 0.25 && env[i] >= env[i - 1] && env[i] > env[i + 1]) peaks++;
   const density = peaks / Math.max(1, (seg.length / ANALYSIS_SR) / period);
-  return { start: act.start, end: act.end, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
+  return { start: act.start, end: act.end, taps: act.taps, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
 }
 
 /** Accords et tonalité d'une boucle déjà calée (après réglage à la main). */

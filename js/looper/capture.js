@@ -21,6 +21,16 @@ registerProcessor('mmx-cap', MmxCap);`;
 
 export const hasNativeInputs = () => nativeAudio();
 
+// Micro d'écouteurs Bluetooth : le téléphone passe alors en mode « appel » (son étouffé, 8 à 16 kHz)
+// et le son dans les écouteurs se dégrade aussi. On enregistre avec le micro du téléphone à la place.
+const BT = /bluetooth|\bbt\b|hands.?free|mains libres|airpods|buds|\bsco\b|(?<!wired )headset(?! earpiece)/i;
+export const isBluetooth = (label) => BT.test(label || '');
+const BUILTIN = /speakerphone|built.?in|intégré|interne|phone|téléphone|tablette|bottom|internal/i;
+function builtinMic(devs) {
+  const ok = devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && !isBluetooth(d.label));
+  return ok.find((d) => BUILTIN.test(d.label)) || ok[0] || null;
+}
+
 /** Entrées proposées : [{ id, label, channels }] (appli : entrées de la R20 ; sinon : micro par défaut). */
 export async function listInputs() {
   if (nativeAudio()) {
@@ -34,8 +44,8 @@ export async function listInputs() {
   }
   let devs = [];
   try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch { /* */ }
-  const list = [{ id: 'default', label: 'Micro / carte son', short: 'Mic', deviceId: null }];
-  devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').forEach((d, i) => list.push({ id: d.deviceId, label: d.label || `Entrée ${i + 1}`, short: String(i + 1), deviceId: d.deviceId }));
+  const list = [{ id: 'default', label: devs.some((d) => isBluetooth(d.label)) ? 'Micro du téléphone' : 'Micro / carte son', short: 'Mic', deviceId: null }];
+  devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').forEach((d, i) => list.push({ id: d.deviceId, label: isBluetooth(d.label) ? `${d.label} (mauvaise qualité)` : d.label || `Entrée ${i + 1}`, short: String(i + 1), deviceId: d.deviceId, bt: isBluetooth(d.label) }));
   return list;
 }
 
@@ -107,7 +117,20 @@ async function openNative(ctx, input, onChunk, onLevel) {
 let workletReady = null;
 async function openWeb(ctx, input, onChunk, onLevel) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Ce navigateur ne donne pas accès au micro');
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: input.deviceId ? { exact: input.deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
+  const ask = (deviceId) => navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
+  let stream = await ask(input.deviceId);
+  let note = null;
+  // « Micro » par défaut avec des écouteurs Bluetooth : on prend le micro du téléphone
+  if (!input.deviceId && isBluetooth(stream.getAudioTracks()[0]?.label)) {
+    let devs = [];
+    try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch { /* */ }
+    const mic = builtinMic(devs);
+    if (mic) {
+      stream.getTracks().forEach((t) => t.stop());
+      try { stream = await ask(mic.deviceId); note = 'Écouteurs Bluetooth : j’enregistre avec le micro du téléphone (bien meilleur son)'; }
+      catch { stream = await ask(null); note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil'; }
+    } else note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil';
+  } else if (input.bt) note = 'Micro Bluetooth : son médiocre (qualité téléphone). Choisis plutôt « Micro du téléphone »';
   if (!workletReady) workletReady = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
   await workletReady;
   const src = ctx.createMediaStreamSource(stream);
@@ -125,7 +148,7 @@ async function openWeb(ctx, input, onChunk, onLevel) {
     onChunk?.(data, ctx.sampleRate, frame / ctx.sampleRate - inLat - outLat);
   };
   return {
-    kind: 'web', rate: ctx.sampleRate, label: tr?.label,
+    kind: 'web', rate: ctx.sampleRate, label: tr?.label, note, bt: isBluetooth(tr?.label),
     async close() { node.port.onmessage = null; try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* */ } stream.getTracks().forEach((t) => t.stop()); },
   };
 }

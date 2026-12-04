@@ -2,7 +2,7 @@
 // (batterie, basse, nappe d'après les accords repérés), métronome, annuler / rétablir, sessions, export.
 
 import { openInput } from './capture.js';
-import { analyzeFirstLoop, chordsOfLoop } from './analysis.js';
+import { analyzeFirstLoop, chordsOfLoop, muteTaps } from './analysis.js';
 import { sharedBank } from '../keys/sounds.js';
 import { parseChord } from '../theory.js';
 import { db, uid } from '../db.js';
@@ -237,7 +237,7 @@ export class LoopEngine extends EventTarget {
     if (!this.hasSound(x)) return;
     if (kind === 'first') {
       if (!this.first) return;
-      this.first.x = x;
+      this.first.x = muteTaps(x, this.first.sr, this.first.a?.taps);
       this.swapData(t, this.cutFirst().data);
     } else this.swapData(t, this.placeLayer(x, rec.from, mult).data);
     t.hq = true;
@@ -341,8 +341,10 @@ export class LoopEngine extends EventTarget {
     this.L = a.loopLen;
     this.suggest = { ...suggestStyle({ bpm: a.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
     const t = this.cutFirst();
-    this.state = 'playing';
-    this.addTrack(t, true, { first: true });
+    // la boucle repart tout de suite, sans silence : son tour 1 a commencé à ta première note,
+    // donc le tour 2 commence là où tu as fini (on ne perd que le temps du calcul)
+    this.origin = rec.from + a.start;
+    this.startLoopFromRecording(t, { first: true });
     this.emit('analyzed', a);
     this.upgrade(t, rec, to, 'first');
   }

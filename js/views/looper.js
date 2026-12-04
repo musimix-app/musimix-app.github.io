@@ -150,7 +150,9 @@ export class LooperView {
     try {
       await this.eng.setInput(inp);
       localStorage.setItem(INPUT_KEY, id);
-      if (!silent) toast(`Entrée : ${inp.label}`, 1500);
+      const note = this.eng.inputHandle?.note;
+      if (note) toast(note, 7000);
+      else if (!silent) toast(`Entrée : ${inp.label}`, 1500);
       // les noms réels des micros n'apparaissent qu'après l'autorisation
       if (!hasNativeInputs() && !this._relisted) { this._relisted = true; this.inputs = await listInputs(); }
     } catch (err) { toast('Entrée impossible à ouvrir : ' + (err.message || err), 6000); }
