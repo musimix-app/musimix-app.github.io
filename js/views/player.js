@@ -2850,7 +2850,7 @@ export class PlayerView {
       if (gb) { const [k, v] = gb.dataset.g.split(':'); this.gridAction(k, v); return; }
       const bar = e.target.closest('.mbar[data-t]');
       if (bar) {
-        // mesure coupée en diagonale : moitié du haut-gauche = 1er accord, du bas-droit = 2e
+        // mesure coupée en deux : moitié gauche = 1er accord, moitié droite = 2e (plus simple au doigt que la diagonale)
         let t = +bar.dataset.t;
         const sp = bar.querySelector('.split');
         const ct = e.target.closest('[data-ct]');
@@ -2858,11 +2858,14 @@ export class PlayerView {
         else if (sp) {
           const r = bar.getBoundingClientRect();
           const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-          t = +(fx + fy > 1 ? sp.dataset.c2 : sp.dataset.c1);
+          t = +(fx + fy * 0.25 > 0.62 ? sp.dataset.c2 : sp.dataset.c1);
         }
-        this.engine.seek(Math.max(0, t - 0.03));
-        // réponse immédiate à l'écran, sans attendre la prochaine image
+        // un poil APRÈS le début de l'accord : sinon c'est encore l'accord d'avant qui s'affiche (surtout en pause)
+        t = Math.max(0, t + 0.02);
+        this.engine.seek(t);
+        // réponse immédiate à l'écran (case allumée + accord affiché), sans attendre la prochaine image
         this.syncGrid(t);
+        this.lastChordIdx = -2; this.frame(true);
         this.userScrollAt = 0;
         return;
       }
