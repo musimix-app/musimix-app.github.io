@@ -370,12 +370,19 @@ export class LoopEngine extends EventTarget {
     const score = (d) => { let s = 0; for (let k = 0; k < beats; k++) { const c = (pre + d + k * per) / 0.005; const i = Math.round(c); let m = 0; for (let j = i - 2; j <= i + 2; j++) if (j >= 0 && j < N) m = Math.max(m, env[j]); s += m * (k % this.beatsPerBar === 0 ? 1.5 : 1); } return s; };
     const all = []; for (let d = -0.25; d <= 0.4001; d += 0.005) all.push([d, score(d)]);
     const s0 = score(0);
-    let [best, bs] = all.reduce((b, v) => (v[1] > b[1] ? v : b), [0, s0]);
-    const second = all.filter(([d]) => Math.abs(d - best) > per * 0.25).reduce((m, v) => Math.max(m, v[1]), 0);
-    if (!(bs > s0 * 1.08) || Math.abs(best) < 0.008) best = 0;
-    if (best && bs > second * 1.15) {
+    const bs = all.reduce((m, v) => Math.max(m, v[1]), 0);
+    // Tu joues sur le « Go » : ta première attaque donne le vrai retard. Parmi les décalages qui posent aussi bien
+    // tes attaques sur les temps (un temps d'écart se ressemble quand on joue sur chaque temps), on prend celui-là.
+    let first = null;
+    { const thr = Math.max(...env) * 0.25; for (let f = Math.round((pre - 0.25) / 0.005); f < N; f++) if (env[f] > thr) { first = f * 0.005 - pre; break; } }
+    const good = all.filter((v) => v[1] >= bs * 0.9);
+    let best = good.length ? good.reduce((m, v) => (first != null ? (Math.abs(v[0] - first) < Math.abs(m[0] - first) ? v : m) : (Math.abs(v[0]) < Math.abs(m[0]) ? v : m)), good[0])[0] : 0;
+    const bsc = score(best);
+    const sure = first != null && Math.abs(best - first) < 0.06 && bsc > s0 * 1.08;
+    if (!(bsc > s0 * 1.08) || Math.abs(best) < 0.008) best = 0;
+    if (best && sure) {
       // appris : les prochaines prises (et les couches) arriveront déjà à l'heure
-      this.prefs.latencyMs = Math.round(((+this.prefs.latencyMs || 0) + best * 1000 * 0.8));
+      this.prefs.latencyMs = Math.round((+this.prefs.latencyMs || 0) + best * 1000);
       this.emit('latency', { ms: this.prefs.latencyMs, by: Math.round(best * 1000) });
     }
     return best;

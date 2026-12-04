@@ -219,6 +219,46 @@ function recognize(c, bass = null) {
 
 const cos = (a, b) => { let d = 0, n1 = 0, n2 = 0; for (let i = 0; i < 12; i++) { d += a[i] * b[i]; n1 += a[i] * a[i]; n2 += b[i] * b[i]; } return n1 && n2 ? d / Math.sqrt(n1 * n2) : 0; };
 
+/** Attaques nettes (s) d'après l'énergie de `activity` (trames de 10 ms). */
+function attacks(act) {
+  const R = act.rms, hp = act.hop, att = [];
+  for (let i = 5; i < R.length; i++) {
+    const prev = (R[i - 1] + R[i - 2] + R[i - 3] + R[i - 4] + R[i - 5]) / 5;
+    if (R[i] > act.thr && R[i] > 2 * prev && (!att.length || i - att[att.length - 1] > 0.1 / hp)) att.push(i);
+  }
+  return att.map((i) => i * hp).filter((t) => t >= act.start - 0.05 && t <= act.end + 0.05);
+}
+
+/**
+ * Le temps qui explique le mieux tes attaques : pour chaque durée de temps possible (1 ms près), part des attaques
+ * qui tombent sur la grille partant de ta première note. On garde la plus lente qui les explique (presque) toutes,
+ * puis on l'affine par moindres carrés. null si le jeu n'a pas de pulsation nette.
+ */
+function fitBeat(act, dur) {
+  const on = attacks(act);
+  if (on.length < 5) return null;
+  const t0 = on[0], rel = on.map((t) => t - t0);
+  const score = (P) => { let s = 0; for (const r of rel) { const d = r - Math.round(r / P) * P; s += Math.exp(-((d / 0.022) ** 2)); } return s / rel.length; };
+  let best = 0;
+  const cand = [];
+  for (let P = 0.25; P <= 1.6; P += 0.001) { const sc = score(P); cand.push([P, sc]); if (sc > best) best = sc; }
+  if (best < 0.6) return null;
+  // la plus lente qui explique presque autant d'attaques que la meilleure
+  let P = cand.filter(([, sc]) => sc >= best * 0.92).reduce((m, v) => (v[0] > m ? v[0] : m), 0);
+  // tempo raisonnable
+  while (60 / P > 200) P *= 2;
+  while (60 / P < 55 && P / 2 >= 0.25) P /= 2;
+  // affinage : droite des moindres carrés sur les attaques proches de la grille
+  const pts = rel.map((r) => [Math.round(r / P), r]).filter(([k, r]) => Math.abs(r - k * P) < P * 0.2);
+  if (pts.length >= 4) {
+    const n = pts.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const [k, r] of pts) { sx += k; sy += r; sxx += k * k; sxy += k * r; }
+    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    if (slope > 0 && Math.abs(slope - P) / P < 0.03) P = slope;
+  }
+  return { period: P, score: best };
+}
+
 /**
  * Suite jouée plusieurs fois (jeu libre) : la durée d'un tour se mesure directement sur la répétition
  * (accords qui reviennent, puis attaques au centième près), bien plus juste qu'un tempo estimé
@@ -300,6 +340,12 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
     }
   }
   bpm = 60 / period;
+  // Jeu libre : grille de temps calée sur tes attaques, au millième près (l'estimation globale peut se tromper
+  // de quelques % : sur 4 mesures, ça fait un raccord qui tombe à côté).
+  if (!opts.bpm && act.rms) {
+    const fit = fitBeat(act, x.length / sr);
+    if (fit) { period = fit.period; bpm = 60 / period; }
+  }
   // dernière attaque nette : la dernière mesure va jusqu'à la barre qui suit
   let mx = 0; for (const v of env) mx = Math.max(mx, v);
   let lastOn = 0;
@@ -379,7 +425,9 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
       let me = 0; for (const v of env) me += v; me = me / env.length || 1;
       const comb = (per) => { const p = per * fps; let sm = 0, k = 0; for (let x = 0; x < env.length - 1; x += p, k++) { const i = Math.round(x); sm += Math.max(env[i - 1] || 0, env[i], env[i + 1] || 0); } return k ? sm / k / me : 0; };
       let c = null;
-      for (const v of [1, 2, 3, 4, 6, 8, 12, 16]) {
+      // la grille calée sur tes attaques dit déjà combien de mesures fait le tour
+      { const vf = T / (period * beatsPerBar), vr = [1, 2, 3, 4, 6, 8, 12, 16].find((v) => Math.abs(vf - v) / v < 0.12); if (vr) c = { v: vr, b: (60 * vr * beatsPerBar) / T, sc: Infinity }; }
+      if (!c) for (const v of [1, 2, 3, 4, 6, 8, 12, 16]) {
         const b = (60 * v * beatsPerBar) / T;
         if (b < 55 || b > 190) continue;
         const prior = Math.exp(-0.5 * (Math.log2(b / 100) / 0.6) ** 2) * (v === 4 ? 1.12 : v === 2 || v === 8 ? 1.04 : 1);
@@ -403,7 +451,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   // suite jouée plusieurs fois ? Le 1er tour sert à se lancer : on garde un tour du milieu
   // (ou le dernier s'il n'y en a que deux), qui démarre avec la résonance du tour d'avant.
   let cycle = null;
-  if (bars >= 2) {
+  if (bars >= 2 && !opts.bpm) {
     const sims = {};
     for (const c of [1, 2, 3, 4, 6, 8, 12, 16]) {
       if (c >= bars || Math.floor(bars / c) < 2) continue;
