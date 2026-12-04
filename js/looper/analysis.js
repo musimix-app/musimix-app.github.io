@@ -340,11 +340,12 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
     }
   }
   bpm = 60 / period;
+  let fitted = false;
   // Jeu libre : grille de temps calée sur tes attaques, au millième près (l'estimation globale peut se tromper
   // de quelques % : sur 4 mesures, ça fait un raccord qui tombe à côté).
   if (!opts.bpm && act.rms) {
     const fit = fitBeat(act, x.length / sr);
-    if (fit) { period = fit.period; bpm = 60 / period; }
+    if (fit) { period = fit.period; bpm = 60 / period; fitted = true; }
   }
   // dernière attaque nette : la dernière mesure va jusqu'à la barre qui suit
   let mx = 0; for (const v of env) mx = Math.max(mx, v);
@@ -426,7 +427,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
       const comb = (per) => { const p = per * fps; let sm = 0, k = 0; for (let x = 0; x < env.length - 1; x += p, k++) { const i = Math.round(x); sm += Math.max(env[i - 1] || 0, env[i], env[i + 1] || 0); } return k ? sm / k / me : 0; };
       let c = null;
       // la grille calée sur tes attaques dit déjà combien de mesures fait le tour
-      { const vf = T / (period * beatsPerBar), vr = [1, 2, 3, 4, 6, 8, 12, 16].find((v) => Math.abs(vf - v) / v < 0.12); if (vr) c = { v: vr, b: (60 * vr * beatsPerBar) / T, sc: Infinity }; }
+      if (fitted) { const vf = T / (period * beatsPerBar), vr = [1, 2, 3, 4, 6, 8, 12, 16].find((v) => Math.abs(vf - v) / v < 0.12); if (vr) c = { v: vr, b: (60 * vr * beatsPerBar) / T, sc: Infinity }; }
       if (!c) for (const v of [1, 2, 3, 4, 6, 8, 12, 16]) {
         const b = (60 * v * beatsPerBar) / T;
         if (b < 55 || b > 190) continue;
