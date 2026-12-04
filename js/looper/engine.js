@@ -80,7 +80,7 @@ export class LoopEngine extends EventTarget {
     if (!input) return;
     this.inputHandle = await openInput(this.ctx, input, {
       onChunk: (data, rate, heardAt) => {
-        const ch = { data: boost(data, this.prefs.inputGain), rate, t: heardAt - this.prefs.latencyMs / 1000 };
+        const ch = { data: boost(this.prefs.lowCut === false ? data : lowCut(data, rate, this._lc ||= {}), this.prefs.inputGain), rate, t: heardAt - this.prefs.latencyMs / 1000 };
         this.chunks.push(ch);
         while (this.chunks.length && this.chunks[0].t < heardAt - 3) this.chunks.shift();
         if (this.recording) this.recording.chunks.push(ch);
@@ -244,7 +244,7 @@ export class LoopEngine extends EventTarget {
   async hqTake() {
     if (!this._hq || !this.inputHandle?.hq) return null;
     this._hq = false;
-    try { const h = await this.inputHandle.hqStop(); if (h) { h.t -= this.prefs.latencyMs / 1000; h.data = boost(h.data, this.prefs.inputGain); } return h; } catch (e) { console.warn('[looper] 24 bits', e); return null; }
+    try { const h = await this.inputHandle.hqStop(); if (h) { h.t -= this.prefs.latencyMs / 1000; h.data = boost(this.prefs.lowCut === false ? h.data : lowCut(h.data, h.rate, {}), this.prefs.inputGain); } return h; } catch (e) { console.warn('[looper] 24 bits', e); return null; }
   }
   /** Remplace les données d'une couche au début de son prochain tour (sans coupure). */
   swapData(t, data) {
@@ -1030,4 +1030,19 @@ export function isNarrowband(x, sr) {
   ratios.sort((a, b) => a - b);
   // micro Bluetooth : ~1/10 000 au-dessus de 8,7 kHz ; une vraie guitare, même douce : bien plus que 1/1 000
   return ratios[ratios.length >> 1] < 1 / 1000;
+}
+
+/**
+ * Coupe-bas (70 Hz, 12 dB/octave) sur ce que tu enregistres : enlève les « pops » (souffle, « p » dans le micro),
+ * les chocs et le grondement, qui montent au maximum et saturent. L'enregistreur de la tablette et la R20 le font aussi.
+ * `st` garde l'état du filtre d'un morceau de son au suivant.
+ */
+function lowCut(x, sr, st) {
+  if (st.sr !== sr) { const w = (2 * Math.PI * 70) / sr, q = Math.SQRT1_2, al = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + al;
+    Object.assign(st, { sr, b0: (1 + c) / 2 / a0, b1: -(1 + c) / a0, b2: (1 + c) / 2 / a0, a1: (-2 * c) / a0, a2: (1 - al) / a0, x1: 0, x2: 0, y1: 0, y2: 0 }); }
+  const out = new Float32Array(x.length);
+  let { x1, x2, y1, y2 } = st; const { b0, b1, b2, a1, a2 } = st;
+  for (let i = 0; i < x.length; i++) { const v = x[i]; const y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; out[i] = y; }
+  Object.assign(st, { x1, x2, y1, y2 });
+  return out;
 }

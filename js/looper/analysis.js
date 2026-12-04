@@ -313,10 +313,12 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
     if (Math.abs(near - bars) <= 1 && near >= Math.ceil(lastOn / barDur) && near * barDur - (act.end - act.start) < 0.5 * barDur) bars = near;
     // jeu libre sans pulsation nette (voix, phrase chantée…) : la fin tombait loin après ta dernière note,
     // d'où 2-3 s de blanc à chaque tour. On fait finir le tour juste après le son (tempo ajusté en conséquence).
-    const soundLen = act.end - act.start;
+    const avail = x.length / sr - act.start; // ce qui a vraiment été enregistré après ta première note
+    const soundLen = Math.min(act.end - act.start, avail);
     const trailing = bars * barDur - soundLen;
-    if (!opts.bpm && trailing > Math.max(1.0, 0.5 * barDur)) {
-      const target = soundLen + 0.2;
+    // trop de blanc à la fin, ou un tour plus long que ce qui a été enregistré (fin muette)
+    if (!opts.bpm && (trailing > Math.max(0.8, 0.4 * barDur) || bars * barDur > avail + 0.05)) {
+      const target = Math.min(soundLen + 0.2, avail);
       const b2 = Math.max(1, Math.round(target / barDur));
       period = target / (b2 * beatsPerBar);
       if (60 / period >= 40 && 60 / period <= 220) { bars = b2; barDur = period * beatsPerBar; bpm = 60 / period; }
