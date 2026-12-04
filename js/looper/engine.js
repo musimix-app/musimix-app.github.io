@@ -1,7 +1,7 @@
 // MusiMix Looper — moteur : couches audio calées sur un même tour, accompagnement intelligent
 // (batterie, basse, nappe d'après les accords repérés), métronome, annuler / rétablir, sessions, export.
 
-import { openInput } from './capture.js';
+import { openInput, hasNativeInputs } from './capture.js';
 import { analyzeFirstLoop, chordsOfLoop, muteTaps } from './analysis.js';
 import { sharedBank } from '../keys/sounds.js';
 import { parseChord } from '../theory.js';
@@ -127,13 +127,35 @@ export class LoopEngine extends EventTarget {
     if (this.state === 'analyzing') return;
     if (this.state === 'countin') { this.cancelRecording(); return; }
     if (this.recording) return this.stopRecording();
+    if (this._opening) return;
+    // micro libéré entre les prises (écouteurs Bluetooth) : on le rouvre d'abord
+    let reopened = false;
+    if (!this.inputHandle && this.input) {
+      this._opening = true; this.state = 'opening'; this.changed();
+      try { await this.setInput(this.input); await new Promise((r) => setTimeout(r, 250)); reopened = true; }
+      catch (err) { this.emit('error', 'Micro impossible à rouvrir : touche « Mic »'); }
+      finally { this._opening = false; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
+      if (!reopened) return;
+    }
     if (!this.hasLoop) { this.stopTicker(); this.previewing = false; return this.prefs.mode === 'metro' ? this.startFixed() : this.startFirst(); }
     if (!this.playing) this.play();
-    return this.startLayer();
+    return this.startLayer({ reopened });
+  }
+
+  /** Écouteurs Bluetooth : micro ouvert = écouteurs en mode « appel » (son étouffé). On le ferme quand tu ne fais qu'écouter. */
+  get releaseMic() {
+    const m = this.prefs.micRelease || 'auto';
+    return m === 'on' || (m === 'auto' && !!this.btSeen && !hasNativeInputs());
+  }
+  idleMic(delay = 300) {
+    clearTimeout(this._relT);
+    if (!this.releaseMic) return;
+    this._relT = setTimeout(() => { if (!this.recording && !this._opening && this.state !== 'countin' && this.releaseMic) this.closeInput(); }, delay);
   }
 
   startFirst() {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    clearTimeout(this._relT);
     this.recording = { kind: 'first', from: this.heardNow(), chunks: [] };
     this.hqStart();
     this.state = 'recFirst';
@@ -165,6 +187,7 @@ export class LoopEngine extends EventTarget {
   /** Mode métronome : décompte (3, 2, 1, Go), puis enregistrement calé sur le tempo choisi. */
   async startFixed() {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    clearTimeout(this._relT);
     this.previewing = false;
     this.bpm = this.prefs.fixedBpm;
     const fixedBars = +this.prefs.fixedBars || 0;
@@ -191,9 +214,12 @@ export class LoopEngine extends EventTarget {
     this._cntT = setTimeout(() => { if (this.state === 'countin') { this.state = 'recording'; this.changed(); } }, (this.origin - this.ctx.currentTime) * 1000 + 60);
   }
 
-  startLayer() {
+  startLayer({ reopened = false } = {}) {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
+    clearTimeout(this._relT);
     let from = this.heardNow() - 0.03;
+    // micro tout juste rouvert : rien n'a été entendu avant, la couche part à la mesure suivante
+    if (reopened && this.prefs.layerStart === 'now') from = this.origin + Math.ceil((from + 0.05 - this.origin) / this.barDur) * this.barDur;
     if (this.prefs.layerStart === 'cycle') from = this.origin + Math.ceil((from - this.origin) / this.L) * this.L;
     else if (this.prefs.layerStart === 'bar') from = this.origin + Math.ceil((from - this.origin) / this.barDur) * this.barDur;
     // reprend ce qui est déjà dans le tampon (un appui un peu tardif ne coupe pas l'attaque)
@@ -243,7 +269,7 @@ export class LoopEngine extends EventTarget {
     this.changed();
   }
 
-  cancelRecording() { if (this._hq) this.hqTake(); clearTimeout(this._autoStop); clearTimeout(this._cntT); this.countIn = null; if ((this.recording?.kind === 'fixed' || this.recording?.kind === 'metro') && !this.tracks.length) { this.stopTicker(); this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
+  cancelRecording() { this.idleMic(400); if (this._hq) this.hqTake(); clearTimeout(this._autoStop); clearTimeout(this._cntT); this.countIn = null; if ((this.recording?.kind === 'fixed' || this.recording?.kind === 'metro') && !this.tracks.length) { this.stopTicker(); this.stop(); this.L = 0; } this.recording = null; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
 
   async stopRecording(endAt) {
     const rec = this.recording;
@@ -253,6 +279,7 @@ export class LoopEngine extends EventTarget {
     // attend que les derniers morceaux arrivent
     await new Promise((r) => setTimeout(r, rec.kind === 'first' ? 120 : 90));
     this.recording = null;
+    this.idleMic(400);
     if (rec.kind === 'first') return this.finishFirst(rec, to);
     if (rec.kind === 'metro') return this.finishMetro(rec, to);
     const x = this.render(rec.chunks, rec.from, to);

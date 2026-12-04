@@ -134,10 +134,13 @@ export class LooperView {
   // ── entrées
   async loadInputs() {
     try { this.inputs = await listInputs(); } catch { this.inputs = []; }
+    this.eng.btSeen = this.inputs.some((i) => i.bt);
     const saved = localStorage.getItem(INPUT_KEY);
     const native = hasNativeInputs();
     this.renderInputs();
     const pick = this.inputs.find((i) => i.id === saved) || (native ? this.inputs.find((i) => i.id === 'in2-3') || this.inputs[0] : null);
+    // écouteurs Bluetooth : on retient l'entrée sans ouvrir le micro (il s'ouvrira à l'enregistrement)
+    if (pick && saved && this.eng.releaseMic) { this.eng.input = pick; this.renderInputs(); return; }
     if (pick && (native || saved)) this.chooseInput(pick.id, true);
   }
 
@@ -165,6 +168,8 @@ export class LooperView {
       else if (!silent) toast(`Entrée : ${inp.label}`, 1500);
       // les noms réels des micros n'apparaissent qu'après l'autorisation
       if (!hasNativeInputs() && !this._relisted) { this._relisted = true; this.inputs = await listInputs(); }
+      this.eng.btSeen = this.inputs.some((i) => i.bt) || !!this.eng.inputHandle?.bt || !!this.eng.inputHandle?.note;
+      if (this.eng.releaseMic && !this.eng.recording) { this.eng.idleMic(1500); if (!silent) setTimeout(() => toast('Écouteurs Bluetooth : le micro ne s’ouvre que pendant l’enregistrement, pour garder un bon son', 5000), 1600); }
     } catch (err) { console.warn('[looper] entrée', err); toast(/permission|NotAllowed/i.test(err?.name + err?.message) ? 'Le micro n’est pas autorisé : autorise-le dans les réglages du navigateur' : 'Entrée impossible à ouvrir : touche-la à nouveau', 5000); }
     this.renderInputs();
   }
@@ -202,6 +207,7 @@ export class LooperView {
     // bouton principal
     let ic = 'rec', label = 'Enregistrer', sub = e.prefs.mode === 'metro' ? `décompte à ${e.prefs.fixedBpm} BPM${+e.prefs.fixedBars ? ` · ${e.prefs.fixedBars} mesures` : ''}` : 'appuie, joue, rappuie';
     if (e.state === 'analyzing') { ic = 'sparkle'; label = 'Calage…'; sub = 'tempo, mesures, accords'; }
+    else if (e.state === 'opening') { ic = 'rec'; label = 'Micro…'; sub = 'ouverture'; }
     else if (e.state === 'countin') { ic = 'metro'; label = 'Décompte'; sub = 'appuie pour annuler'; }
     else if (rec?.kind === 'first') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini'; }
     else if (rec?.kind === 'fixed') { ic = 'rec'; label = 'Enregistre'; sub = 's’arrête au bout du tour'; }
@@ -602,6 +608,7 @@ export class LooperView {
       <h4 class="opt-h">Couches</h4>
       <div class="opt-row"><span>Départ d’une couche</span><select data-p="layerStart" class="sel-sm"><option value="now" ${p.layerStart === 'now' ? 'selected' : ''}>Tout de suite</option><option value="bar" ${p.layerStart === 'bar' ? 'selected' : ''}>À la mesure suivante</option><option value="cycle" ${p.layerStart === 'cycle' ? 'selected' : ''}>Au début du tour</option></select></div>
       <div class="opt-row"><span>Fin d’une couche</span><select data-p="layerEnd" class="sel-sm"><option value="press" ${p.layerEnd === 'press' ? 'selected' : ''}>À mon appui</option><option value="cycle" ${p.layerEnd === 'cycle' ? 'selected' : ''}>Après un tour</option></select></div>
+      <div class="opt-row"><span>Micro ouvert seulement pendant l’enregistrement<br><small class="note">avec des écouteurs Bluetooth, garde un son clair à l’écoute</small></span><select data-p="micRelease" class="sel-sm"><option value="auto" ${(p.micRelease || 'auto') === 'auto' ? 'selected' : ''}>Avec le Bluetooth</option><option value="on" ${p.micRelease === 'on' ? 'selected' : ''}>Toujours</option><option value="off" ${p.micRelease === 'off' ? 'selected' : ''}>Jamais</option></select></div>
       <div class="opt-row"><span>Caler les couches sur le temps<br><small class="note">corrige tout seul le retard des écouteurs, de la carte son…</small></span><label class="switch"><input type="checkbox" data-p="autoAlign" ${p.autoAlign !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Suite jouée plusieurs fois au départ<br><small class="note">garder un tour joué « en route » : le raccord s’entend moins</small></span><label class="switch"><input type="checkbox" data-p="keepLater" ${p.keepLater !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Métronome pendant l’enregistrement<br><small class="note">tant qu’il n’y a pas de batterie</small></span><label class="switch"><input type="checkbox" data-p="metroRec" ${p.metroRec ? 'checked' : ''}><i></i></label></div>
