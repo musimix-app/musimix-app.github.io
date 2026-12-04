@@ -107,7 +107,10 @@ export function activity(x, sr, { startTaps = true } = {}) {
   const thr = Math.max(noise * 4, loud * 0.08, 0.0025);
   const taps = [];
   // au début : le doigt qui appuie sur « Enregistrer » (le micro du téléphone l'entend fort)
-  let a = rms.findIndex((v) => v > thr);
+  // début : une vraie attaque qui tient (pas un petit bruit de fond qui dépasse un instant)
+  const sustained = (i) => { let m = 0, n = 0; for (let k = i; k < Math.min(rms.length, i + Math.round(0.2 / hop)); k++) { m += rms[k]; n++; } return n && m / n > thr; };
+  const firstFrom = (i0) => { for (let i = i0; i < rms.length; i++) if (rms[i] > thr && (rms[i] > loud * 0.12 || sustained(i))) return i; return -1; };
+  let a = firstFrom(0);
   if (a < 0) return null;
   for (let tries = 0; startTaps && tries < 3 && a >= 0 && a * hop < 0.8 && isTap(rms, a); tries++) {
     taps.push([Math.max(0, a - 2) * hop, (a + 12) * hop]);

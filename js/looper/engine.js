@@ -278,9 +278,13 @@ export class LoopEngine extends EventTarget {
     const rec = this.recording;
     if (!rec) return;
     clearTimeout(this._autoStop);
-    const to = endAt || rec.to || this.heardNow();
-    // attend que les derniers morceaux arrivent
+    let to = endAt || rec.to || this.heardNow();
+    // attend que les derniers morceaux arrivent (avec la carte son de l'appli, ils peuvent avoir plus d'1 s de retard)
+    const cover = () => rec.chunks.reduce((m, ch) => Math.max(m, ch.t + ch.data.length / ch.rate), -Infinity);
     await new Promise((r) => setTimeout(r, rec.kind === 'first' ? 120 : 90));
+    for (let w = 0; w < 25 && cover() < to - 0.01; w++) await new Promise((r) => setTimeout(r, 80));
+    // toujours en retard : on s'arrête à ce qui est arrivé (plutôt qu'une fin de boucle muette)
+    if (rec.chunks.length && cover() < to - 0.01) to = Math.max(rec.from + 0.5, cover());
     this.recording = null;
     this.idleMic(400);
     if (rec.kind === 'first') return this.finishFirst(rec, to);
