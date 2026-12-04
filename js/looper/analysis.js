@@ -297,13 +297,24 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
   let mx = 0; for (const v of env) mx = Math.max(mx, v);
   let lastOn = 0;
   for (let i = env.length - 1; i >= 0; i--) if (env[i] > mx * 0.3) { lastOn = i / fps; break; }
-  const barDur = period * beatsPerBar;
+  let barDur = period * beatsPerBar;
   let bars = opts.bars || Math.max(1, Math.ceil(lastOn / barDur + 0.06));
   // longueur raisonnable : tours de 1, 2, 3, 4, 6, 8, 12 ou 16 mesures de préférence
   if (!opts.bars) {
     const nice = [1, 2, 3, 4, 6, 8, 12, 16];
     const near = nice.reduce((b, v) => (Math.abs(v - bars) < Math.abs(b - bars) ? v : b), nice[0]);
-    if (Math.abs(near - bars) <= 1 && near >= Math.ceil(lastOn / barDur)) bars = near;
+    if (Math.abs(near - bars) <= 1 && near >= Math.ceil(lastOn / barDur) && near * barDur - (act.end - act.start) < 0.5 * barDur) bars = near;
+    // jeu libre sans pulsation nette (voix, phrase chantée…) : la fin tombait loin après ta dernière note,
+    // d'où 2-3 s de blanc à chaque tour. On fait finir le tour juste après le son (tempo ajusté en conséquence).
+    const soundLen = act.end - act.start;
+    const trailing = bars * barDur - soundLen;
+    if (!opts.bpm && trailing > Math.max(1.0, 0.5 * barDur)) {
+      const target = soundLen + 0.2;
+      const b2 = Math.max(1, Math.round(target / barDur));
+      period = target / (b2 * beatsPerBar);
+      if (60 / period >= 40 && 60 / period <= 220) { bars = b2; barDur = period * beatsPerBar; bpm = 60 / period; }
+      else period = barDur / beatsPerBar;
+    }
   }
   const loopLen = bars * barDur;
   const grid = Array.from({ length: bars * beatsPerBar + 1 }, (_, i) => i * period);
