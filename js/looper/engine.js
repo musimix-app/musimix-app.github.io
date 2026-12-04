@@ -100,9 +100,12 @@ export class LoopEngine extends EventTarget {
     const out = new Float32Array(n);
     for (const ch of chunks) {
       const len = ch.data.length, r = ch.rate;
-      const ja = Math.max(0, Math.ceil((ch.t - from) * sr)), jb = Math.min(n, Math.floor((ch.t + len / r - from) * sr));
+      // ceil des deux côtés : chaque échantillon appartient à un seul morceau (avant : un trou d'un échantillon
+      // à chaque raccord, soit un clic toutes les 43 ms)
+      const ja = Math.max(0, Math.ceil((ch.t - from) * sr)), jb = Math.min(n, Math.ceil((ch.t + len / r - from) * sr));
       for (let j = ja; j < jb; j++) {
         const p = (from + j / sr - ch.t) * r, i = Math.floor(p), f = p - i;
+        if (i >= len) continue;
         const a = ch.data[i] || 0, b = i + 1 < len ? ch.data[i + 1] : a;
         out[j] = a + (b - a) * f;
       }
@@ -311,6 +314,7 @@ export class LoopEngine extends EventTarget {
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar, bpm: this.prefs.fixedBpm, start: 0 });
     if (a.error) { this.hqTake(); this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    this.checkBand(x, sr);
     this.first = { x, sr, a, start: 0, base: 0, fixedOrigin: true };
     this.bpm = this.prefs.fixedBpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
     this.suggest = { ...suggestStyle({ bpm: this.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
@@ -331,6 +335,11 @@ export class LoopEngine extends EventTarget {
     this.startScheduler();
     this.midiClock?.start(this.origin);
     this.changed();
+  }
+
+  /** Prise en « qualité téléphone » (micro Bluetooth) ? Le son s'arrête net vers 8 kHz. */
+  checkBand(x, sr) {
+    try { if (isNarrowband(x, sr)) this.emit('error', 'Son en qualité téléphone : c’est le micro des écouteurs Bluetooth qui a enregistré. Touche « Micro du téléphone » en haut, ou enlève les écouteurs'); } catch { /* */ }
   }
 
   hasSound(x) { let p = 0; for (let i = 0; i < x.length; i += 8) p = Math.max(p, Math.abs(x[i])); return p > 0.004; }
@@ -427,6 +436,7 @@ export class LoopEngine extends EventTarget {
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar });
     if (a.error) { this.hqTake(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
+    this.checkBand(x, sr);
     this.first = { x, sr, a, start: a.start, base: a.start };
     this.bpm = a.bpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
     this.suggest = { ...suggestStyle({ bpm: a.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
@@ -935,4 +945,49 @@ function trackChain(c, t, g, p, master, acc) {
     return;
   }
   g.connect(p).connect(acc);
+}
+
+/** FFT radix 2 en place (re, im). */
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+
+/** Le son a-t-il une « falaise » vers 8 kHz (micro Bluetooth en mode appel, 16 kHz) ? */
+export function isNarrowband(x, sr) {
+  if (sr < 32000) return true;
+  const N = 4096, hop = N, frames = [];
+  for (let o = 0; o + N <= x.length; o += hop) { let e = 0; for (let i = o; i < o + N; i += 4) e += x[i] * x[i]; frames.push([e, o]); }
+  frames.sort((a, b) => b[0] - a[0]);
+  const top = frames.slice(0, 12).filter((f) => f[0] > 1e-4);
+  if (top.length < 3) return false;
+  const bin = sr / N, band = (lo, hi) => [Math.round(lo / bin), Math.round(hi / bin)];
+  const [a0, a1] = band(5500, 7300), [b0, b1] = band(8700, 11000);
+  // rapport par trame, puis la médiane (un clic isolé ne fausse pas tout)
+  const ratios = [];
+  for (const [, o] of top) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < N; i++) re[i] = x[o + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+    fft(re, im);
+    let below = 0, above = 0;
+    for (let k = a0; k < a1; k++) below += re[k] * re[k] + im[k] * im[k];
+    for (let k = b0; k < b1; k++) above += re[k] * re[k] + im[k] * im[k];
+    below /= (a1 - a0); above /= (b1 - b0);
+    if (below > 0) ratios.push(above / below);
+  }
+  if (ratios.length < 3) return false;
+  ratios.sort((a, b) => a - b);
+  // micro Bluetooth : ~1/10 000 au-dessus de 8,7 kHz ; une vraie guitare, même douce : bien plus que 1/1 000
+  return ratios[ratios.length >> 1] < 1 / 1000;
 }

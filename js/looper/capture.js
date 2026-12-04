@@ -25,7 +25,7 @@ export const hasNativeInputs = () => nativeAudio();
 // et le son dans les écouteurs se dégrade aussi. On enregistre avec le micro du téléphone à la place.
 const BT = /bluetooth|\bbt\b|hands.?free|mains libres|airpods|buds|\bsco\b|(?<!wired )headset(?! earpiece)/i;
 export const isBluetooth = (label) => BT.test(label || '');
-const BUILTIN = /speakerphone|built.?in|intégré|interne|phone|téléphone|tablette|bottom|internal/i;
+const BUILTIN = /speakerphone|built.?in|intégré|interne|\bphone\b|téléphone|tablette|bottom|internal/i;
 function builtinMic(devs) {
   const ok = devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && !isBluetooth(d.label));
   return ok.find((d) => BUILTIN.test(d.label)) || ok[0] || null;
@@ -121,16 +121,21 @@ async function openWeb(ctx, input, onChunk, onLevel) {
   const ask = (deviceId) => navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
   let stream = await ask(input.deviceId);
   let note = null;
-  // « Micro » par défaut avec des écouteurs Bluetooth : on prend le micro du téléphone
-  if (!input.deviceId && isBluetooth(stream.getAudioTracks()[0]?.label)) {
+  // « Micro » par défaut : sur Android il prend les écouteurs Bluetooth s'il y en a (même quand leur nom ne le dit pas) :
+  // on choisit nous-mêmes le micro du téléphone
+  const android = /Android/i.test(navigator.userAgent);
+  if (!input.deviceId && (android || isBluetooth(stream.getAudioTracks()[0]?.label))) {
     let devs = [];
     try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch { /* */ }
+    const cur = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
     const mic = builtinMic(devs);
-    if (mic) {
+    if (mic && mic.deviceId === cur) { /* c'est déjà lui */ }
+    // carte son USB branchée (la R20…) : c'est elle qu'on veut, on n'y touche pas
+    else if (mic && !devs.some((d) => /usb/i.test(d.label)) && (android ? BUILTIN.test(mic.label) : true)) {
       stream.getTracks().forEach((t) => t.stop());
-      try { stream = await ask(mic.deviceId); note = 'Écouteurs Bluetooth : j’enregistre avec le micro du téléphone (bien meilleur son)'; }
-      catch { stream = await ask(null); note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil'; }
-    } else note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil';
+      try { stream = await ask(mic.deviceId); if (devs.some((d) => isBluetooth(d.label))) note = 'Écouteurs Bluetooth : j’enregistre avec le micro du téléphone (bien meilleur son)'; }
+      catch { stream = await ask(null); note = 'Attention : c’est peut-être le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil'; }
+    } else if (isBluetooth(stream.getAudioTracks()[0]?.label)) note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil';
   } else if (input.bt) note = 'Micro Bluetooth : son médiocre (qualité téléphone). Choisis plutôt « Micro du téléphone »';
   if (!workletReady.has(ctx)) workletReady.set(ctx, ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))).catch((e) => { workletReady.delete(ctx); throw e; }));
   await workletReady.get(ctx);
