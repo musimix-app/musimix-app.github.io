@@ -132,6 +132,7 @@ export class LoopEngine extends EventTarget {
     await this.init(); await this.resume();
     if (this.state === 'analyzing') return;
     if (this.state === 'countin') { this.cancelRecording(); return; }
+    if (this.recording?.kind === 'first' && this.heardNow() < this.recording.from) { this.cancelRecording(); return; } // appui pendant « 3, 2, 1 » : on annule
     if (this.recording) return this.stopRecording();
     if (this._opening) return;
     // micro libéré entre les prises (écouteurs Bluetooth) : on le rouvre d'abord
@@ -162,7 +163,17 @@ export class LoopEngine extends EventTarget {
   startFirst() {
     if (!this.inputHandle) { this.emit('error', 'Choisis d’abord une entrée'); return; }
     clearTimeout(this._relT);
-    this.recording = { kind: 'first', from: this.heardNow(), chunks: [] };
+    // jeu libre : « 3, 2, 1, Go » (sans tempo imposé) pour partir proprement ; l'enregistrement commence au Go
+    let from = this.heardNow();
+    if (this.prefs.freeCount !== false) {
+      const per = 0.75, t0 = Math.max(this.ctx.currentTime, from) + 0.08;
+      for (let k = 0; k < 3; k++) this.click(t0 + k * per, false, true);
+      this.click(t0 + 3 * per, true, true);
+      from = t0 + 3 * per;
+      this.countIn = { t0, origin: from, beats: 3, period: per, free: true };
+      clearTimeout(this._cntT); this._cntT = setTimeout(() => { if (this.countIn?.free) { this.countIn = null; this.changed(); } }, (from - this.ctx.currentTime + 0.8) * 1000);
+    }
+    this.recording = { kind: 'first', from, chunks: [] };
     this.hqStart();
     this.state = 'recFirst';
     this.changed();

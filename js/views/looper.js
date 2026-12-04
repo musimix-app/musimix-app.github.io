@@ -239,6 +239,7 @@ export class LooperView {
     if (e.state === 'analyzing') { ic = 'sparkle'; label = 'Calage…'; sub = 'tempo, mesures, accords'; }
     else if (e.state === 'opening') { ic = 'rec'; label = 'Micro…'; sub = 'ouverture'; }
     else if (e.state === 'countin') { ic = 'metro'; label = 'Décompte'; sub = 'appuie pour annuler'; }
+    else if (rec?.kind === 'first' && e.countIn?.free && e.heardNow() < rec.from) { ic = 'close'; label = 'Prépare-toi'; sub = 'touche pour annuler'; }
     else if (rec?.kind === 'first') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini'; }
     else if (rec?.kind === 'fixed') { ic = 'rec'; label = 'Enregistre'; sub = 's’arrête au bout du tour'; }
     else if (rec?.kind === 'metro') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini : la fin se cale sur la mesure'; }
@@ -401,7 +402,8 @@ export class LooperView {
         // juste le temps écoulé et l'anneau qui « respire »
         const d = e.heardNow() - e.recording.from;
         frac = 0;
-        this.$('ms').textContent = `${fmtSec(d)} · rappuie quand tu as fini`;
+        this.$('ms').textContent = d < 0 ? 'joue au « Go »' : `${fmtSec(d)} · rappuie quand tu as fini`;
+        if (d >= 0 && d < 0.1) this.render?.();
       } else if (e.hasLoop && e.playing) {
         const p = e.position();
         frac = p.frac; beat = p.bar * e.beatsPerBar + p.beat;
@@ -648,6 +650,7 @@ export class LooperView {
       <div class="opt-row"><span>Fin d’une couche</span><select data-p="layerEnd" class="sel-sm"><option value="press" ${p.layerEnd === 'press' ? 'selected' : ''}>À mon appui</option><option value="cycle" ${p.layerEnd === 'cycle' ? 'selected' : ''}>Après un tour</option></select></div>
       <div class="opt-row"><span>Micro ouvert seulement pendant l’enregistrement<br><small class="note">avec des écouteurs Bluetooth, garde un son clair à l’écoute</small></span><select data-p="micRelease" class="sel-sm"><option value="auto" ${(p.micRelease || 'auto') === 'auto' ? 'selected' : ''}>Automatique</option><option value="on" ${p.micRelease === 'on' ? 'selected' : ''}>Toujours</option><option value="off" ${p.micRelease === 'off' ? 'selected' : ''}>Jamais</option></select></div>
       <div class="opt-row"><span>Couper les graves parasites (sous 70 Hz)<br><small class="note">enlève les « pops » du micro et les chocs qui saturent ; à couper pour une basse</small></span><label class="switch"><input type="checkbox" data-p="lowCut" ${p.lowCut !== false ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>« 3, 2, 1, Go » en jeu libre<br><small class="note">compte à rebours avant la première boucle (sans tempo imposé)</small></span><label class="switch"><input type="checkbox" data-p="freeCount" ${p.freeCount !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Caler les couches sur le temps<br><small class="note">corrige tout seul le retard des écouteurs, de la carte son…</small></span><label class="switch"><input type="checkbox" data-p="autoAlign" ${p.autoAlign !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Suite jouée plusieurs fois au départ<br><small class="note">garder un tour joué « en route » : le raccord s’entend moins</small></span><label class="switch"><input type="checkbox" data-p="keepLater" ${p.keepLater !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Métronome pendant l’enregistrement<br><small class="note">tant qu’il n’y a pas de batterie</small></span><label class="switch"><input type="checkbox" data-p="metroRec" ${p.metroRec ? 'checked' : ''}><i></i></label></div>
