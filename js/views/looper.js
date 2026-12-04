@@ -74,6 +74,7 @@ export class LooperView {
           <div class="lp-card lp-input">
             <div class="lp-in-h"><b>Entrée</b><span class="lp-meter"><i data-r="meter"></i></span><button class="linklike" data-a="calib">Latence : <span data-r="lat"></span></button></div>
             <div class="lp-chips" data-r="inputs"><span class="note">Recherche des entrées…</span></div>
+            <label class="lp-sl lp-ig"><span>Volume micro</span><input type="range" min="0" max="24" step="1" data-ig value="0"><output data-r="igv">normal</output></label>
           </div>
           <div class="lp-card lp-setup" data-r="setup"></div>
         </section>
@@ -94,9 +95,16 @@ export class LooperView {
     e.addEventListener('change', () => this.render());
     e.addEventListener('error', (ev) => toast(ev.detail, 4500));
     e.addEventListener('saved', () => { const s = this.$('saved'); s.hidden = false; clearTimeout(this._sv); this._sv = setTimeout(() => { s.hidden = true; }, 1600); });
+    e.addEventListener('aligned', (ev) => {
+      const { sec, sure } = ev.detail || {};
+      if (sec) toast(`Couche recalée sur le temps (${sec > 0 ? '+' : '−'}${Math.round(Math.abs(sec) * 1000)} ms)`, 2500);
+      else if (sure === false) toast('Couche gardée telle quelle : si elle est décalée, menu ⋯ de la couche → Caler', 4000);
+    });
     e.addEventListener('analyzed', (ev) => {
       const a = ev.detail;
-      toast(`Boucle calée : ${a.bars} mesure${a.bars > 1 ? 's' : ''} à ${Math.round(a.bpm)} BPM${a.key ? ` · ${keyFr(a.key)}` : ''}`, 3500);
+      const cy = e.first?.cycle && a.cycle;
+      const nb = cy ? a.cycle.bars : a.bars;
+      toast(`Boucle calée : ${nb} mesure${nb > 1 ? 's' : ''} à ${Math.round(e.bpm)} BPM${a.key ? ` · ${keyFr(a.key)}` : ''}${cy ? ` · tour ${a.cycle.index + 1} sur ${a.cycle.count} gardé` : ''}`, 4000);
     });
     await e.init();
     // reprend la dernière session si elle existe
@@ -141,6 +149,8 @@ export class LooperView {
     box.innerHTML = singles.map((i) => `<button class="lp-chip ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)}"><b>${esc(i.short)}</b><span>${esc(i.label)}</span></button>`).join('')
       + (pairs.length ? `<span class="lp-chip-sep"></span>${pairs.map((i) => `<button class="lp-chip pair ${i.id === cur ? 'on' : ''}" data-in="${esc(i.id)}" title="${esc(i.label)} (stéréo)"><b>${esc(i.short)}</b></button>`).join('')}` : '')
       + (!hasNativeInputs() && !cur ? '<span class="note lp-in-hint">Touche une entrée pour autoriser le micro.</span>' : '');
+    const ig = this.el.querySelector('[data-ig]');
+    if (ig && document.activeElement !== ig) { const db = Math.round(20 * Math.log10(+this.eng.prefs.inputGain || 1)); ig.value = db; this.$('igv').textContent = db ? `+${db} dB` : 'normal'; }
     this.$('lat').textContent = `${this.eng.prefs.latencyMs > 0 ? '+' : ''}${this.eng.prefs.latencyMs} ms`;
   }
 
@@ -244,7 +254,7 @@ export class LooperView {
       <div class="lp-row"><b>Réglage du tour</b><span class="note">si la boucle ne tombe pas juste</span></div>
       <div class="lp-row"><span>Mesures</span><span class="stepper"><button data-a="bars-">−</button><output>${e.bars}</output><button data-a="bars+">+</button></span></div>
       <div class="lp-row"><span>Tempo</span><span class="stepper"><button data-a="bpm-">−</button><output>${e.bpm.toFixed(1).replace('.', ',')}</output><button data-a="bpm+">+</button></span></div>
-      <div class="lp-row"><span>Début</span><span class="stepper"><button data-a="shift-" aria-label="10 ms plus tôt">‹</button><output>${Math.round((e.first.start - e.first.a.start) * 1000)} ms</output><button data-a="shift+" aria-label="10 ms plus tard">›</button></span></div>
+      <div class="lp-row"><span>Début</span><span class="stepper"><button data-a="shift-" aria-label="10 ms plus tôt">‹</button><output>${Math.round((e.first.start - (e.first.base ?? e.first.a.start)) * 1000)} ms</output><button data-a="shift+" aria-label="10 ms plus tard">›</button></span></div>
       <div class="lp-quick">
         <button class="btn small ghost" data-a="half">Tempo ÷ 2</button><button class="btn small ghost" data-a="double">Tempo × 2</button>
         ${e.suggest?.twice && e.bars % 2 === 0 ? '<button class="btn small" data-a="once">Un seul tour (suite jouée deux fois)</button>' : ''}
@@ -276,7 +286,7 @@ export class LooperView {
         </div>
         ${t.kind === 'audio' ? `<div class="lp-wave"><canvas data-w="${t.id}"></canvas><i class="lp-ph"></i></div>` : `<div class="lp-tk-opts">${t.kind === 'drums' ? sel('style', DRUM_STYLES, t.style) + sel('kit', KITS, t.kit || 'drums') : t.kind === 'bass' ? sel('style', BASS_STYLES, t.style) : sel('sound', PAD_SOUNDS, t.sound)}</div>`}
         <div class="lp-tk-c">
-          <label class="lp-sl"><span>Vol.</span><input type="range" min="0" max="1.2" step="0.01" value="${t.gain}" data-k="gain"><output>${Math.round(t.gain * 100)}</output></label>
+          <label class="lp-sl"><span>Vol.</span><input type="range" min="0" max="${t.kind === 'audio' ? 2 : 1.2}" step="0.01" value="${t.gain}" data-k="gain"><output>${Math.round(t.gain * 100)}</output></label>
           <label class="lp-sl pan"><span>Pan</span><input type="range" min="-1" max="1" step="0.05" value="${t.pan}" data-k="pan"><output>${panLabel(t.pan)}</output></label>
         </div>
       </article>`).join('');
@@ -445,6 +455,7 @@ export class LooperView {
     if (b.dataset.a === 'tmenu' && t) {
       openMenu(b, [
         { icon: 'edit', label: 'Renommer', action: () => this.act('rename', t) },
+        ...(t.kind === 'audio' && !t.first ? [{ icon: 'metro', label: 'Caler sur le temps', action: () => this.alignDialog(t) }] : []),
         ...(t.kind === 'audio' ? [{ icon: 'download', label: 'Exporter cette couche (WAV)', action: async () => { const { encodeWav } = await import('../wav.js'); download(encodeWav([t.data], e.ctx.sampleRate, 24), `${t.name}.wav`); } }] : []),
         '-',
         { icon: 'trash', label: 'Supprimer', danger: true, action: () => e.removeTrack(t) },
@@ -455,6 +466,13 @@ export class LooperView {
   }
 
   onInput(ev) {
+    if (ev.target.matches('[data-ig]')) {
+      const db = +ev.target.value;
+      this.eng.prefs.inputGain = 10 ** (db / 20);
+      this.$('igv').textContent = db ? `+${db} dB` : 'normal';
+      this.savePrefs();
+      return;
+    }
     const k = ev.target.dataset.k; if (!k || (k !== 'gain' && k !== 'pan')) return;
     const t = this.eng.tracks.find((x) => x.id === ev.target.closest('[data-t]')?.dataset.t); if (!t) return;
     const v = +ev.target.value;
@@ -582,6 +600,8 @@ export class LooperView {
       <h4 class="opt-h">Couches</h4>
       <div class="opt-row"><span>Départ d’une couche</span><select data-p="layerStart" class="sel-sm"><option value="now" ${p.layerStart === 'now' ? 'selected' : ''}>Tout de suite</option><option value="bar" ${p.layerStart === 'bar' ? 'selected' : ''}>À la mesure suivante</option><option value="cycle" ${p.layerStart === 'cycle' ? 'selected' : ''}>Au début du tour</option></select></div>
       <div class="opt-row"><span>Fin d’une couche</span><select data-p="layerEnd" class="sel-sm"><option value="press" ${p.layerEnd === 'press' ? 'selected' : ''}>À mon appui</option><option value="cycle" ${p.layerEnd === 'cycle' ? 'selected' : ''}>Après un tour</option></select></div>
+      <div class="opt-row"><span>Caler les couches sur le temps<br><small class="note">corrige tout seul le retard des écouteurs, de la carte son…</small></span><label class="switch"><input type="checkbox" data-p="autoAlign" ${p.autoAlign !== false ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Suite jouée plusieurs fois au départ<br><small class="note">garder un tour joué « en route » : le raccord s’entend moins</small></span><label class="switch"><input type="checkbox" data-p="keepLater" ${p.keepLater !== false ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Métronome pendant l’enregistrement<br><small class="note">tant qu’il n’y a pas de batterie</small></span><label class="switch"><input type="checkbox" data-p="metroRec" ${p.metroRec ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Relances de batterie<br><small class="note">à la dernière mesure du tour</small></span><label class="switch"><input type="checkbox" data-p="fills" ${p.fills ? 'checked' : ''}><i></i></label></div>
       <h4 class="opt-h">Pédale, contrôleur MIDI, clavier</h4>
@@ -620,6 +640,34 @@ export class LooperView {
       }
     });
     d.done.then(() => { this._learn = null; });
+  }
+
+  /** Décaler une couche à la main (ou la recaler toute seule). */
+  alignDialog(t) {
+    const e = this.eng;
+    const d = dialog(`<div class="dlg lp-cal">
+      <h2>Caler « ${esc(t.name)} »</h2>
+      <p class="note">Écoute en boucle et déplace la couche jusqu’à ce qu’elle tombe pile avec le reste.</p>
+      <div class="opt-row"><span>Décalage</span><output data-r="sv"></output></div>
+      <div class="lp-quick"><button class="btn small ghost" data-s="-0.05">−50 ms</button><button class="btn small ghost" data-s="-0.01">−10 ms</button><button class="btn small ghost" data-s="0.01">+10 ms</button><button class="btn small ghost" data-s="0.05">+50 ms</button></div>
+      <p class="note">− : plus tôt (la couche traînait) · + : plus tard.</p>
+      <div class="actions"><button class="btn" data-auto>${icon('sparkle')} Automatique</button><button class="btn ghost" data-zero>Comme enregistrée</button><button class="btn primary" data-close>OK</button></div>
+    </div>`, { cls: 'lp-dlg' });
+    const out = d.el.querySelector('[data-r="sv"]');
+    const show = () => { const ms = Math.round((t.shift || 0) * 1000); out.textContent = ms ? `${ms > 0 ? '+' : '−'}${Math.abs(ms)} ms` : '0 ms'; };
+    show();
+    if (!e.playing && e.hasLoop) e.play();
+    d.el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-s]'); if (b) { e.shiftTrack(t, +b.dataset.s); show(); return; }
+      if (ev.target.closest('[data-zero]')) { e.shiftTrack(t, -(t.shift || 0)); show(); return; }
+      if (ev.target.closest('[data-auto]')) {
+        // repart de la prise d'origine, puis cherche
+        e.shiftTrack(t, -(t.shift || 0));
+        const sec = e.autoAlign(t, { apply: false });
+        if (sec) { e.shiftTrack(t, sec); toast('Couche recalée', 1500); } else toast(e.lastAlign?.sure === false ? 'Pas sûr de moi ici : règle à l’oreille avec les boutons' : 'Elle semble déjà calée', 3000);
+        show(); return;
+      }
+    });
   }
 
   async calibDialog() {

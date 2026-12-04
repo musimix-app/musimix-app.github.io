@@ -258,10 +258,28 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
     for (let b = 0; b < h; b++) s += cos(barInfo[b].chroma, barInfo[b + h].chroma);
     twice = s / h > 0.9;
   }
+  // suite jouée plusieurs fois ? Le 1er tour sert à se lancer : on garde un tour du milieu
+  // (ou le dernier s'il n'y en a que deux), qui démarre avec la résonance du tour d'avant.
+  let cycle = null;
+  if (bars >= 2) {
+    const sims = {};
+    for (const c of [1, 2, 3, 4, 6, 8, 12, 16]) {
+      if (c >= bars || Math.floor(bars / c) < 2) continue;
+      let sm = 0, n = 0;
+      for (let b = 0; b + c < bars; b++) { sm += cos(barInfo[b].chroma, barInfo[b + c].chroma); n++; }
+      sims[c] = n ? sm / n : 0;
+    }
+    const mx = Math.max(0, ...Object.values(sims));
+    const c = [4, 8, 2, 6, 3, 1, 12, 16].find((v) => sims[v] != null && sims[v] >= 0.88 && sims[v] >= mx - 0.03);
+    if (c) {
+      const count = Math.floor(bars / c), index = count >= 3 ? count - 2 : count - 1;
+      cycle = { bars: c, count, index, start: act.start + index * c * barDur, chords: chords.slice(index * c, (index + 1) * c) };
+    }
+  }
   // densité de jeu (attaques par temps) : aide à choisir le style d'accompagnement
   let peaks = 0; for (let i = 1; i < env.length - 1; i++) if (env[i] > mx * 0.25 && env[i] >= env[i - 1] && env[i] > env[i + 1]) peaks++;
   const density = peaks / Math.max(1, (seg.length / ANALYSIS_SR) / period);
-  return { start: act.start, end: act.end, taps: act.taps, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
+  return { start: act.start, end: act.end, taps: act.taps, cycle, bpm, period, beatsPerBar, bars, loopLen, chords, key, twice, density };
 }
 
 /** Accords et tonalité d'une boucle déjà calée (après réglage à la main). */

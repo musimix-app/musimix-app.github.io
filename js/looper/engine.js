@@ -74,16 +74,17 @@ export class LoopEngine extends EventTarget {
   async setInput(input) {
     await this.init();
     if (this.inputHandle) { const h = this.inputHandle; this.inputHandle = null; await h.close().catch(() => {}); }
+    if (this.input?.id !== input?.id) this.prefs.layerLag = null; // autre entrée : autre retard
     this.input = input;
     if (!input) return;
     this.inputHandle = await openInput(this.ctx, input, {
       onChunk: (data, rate, heardAt) => {
-        const ch = { data, rate, t: heardAt - this.prefs.latencyMs / 1000 };
+        const ch = { data: boost(data, this.prefs.inputGain), rate, t: heardAt - this.prefs.latencyMs / 1000 };
         this.chunks.push(ch);
         while (this.chunks.length && this.chunks[0].t < heardAt - 3) this.chunks.shift();
         if (this.recording) this.recording.chunks.push(ch);
       },
-      onLevel: (v) => { this.level = v; },
+      onLevel: (v) => { this.level = Math.min(1, v * (+this.prefs.inputGain || 1)); },
     });
   }
   async closeInput() { if (this.inputHandle) { const h = this.inputHandle; this.inputHandle = null; await h.close().catch(() => {}); } }
@@ -213,7 +214,7 @@ export class LoopEngine extends EventTarget {
   async hqTake() {
     if (!this._hq || !this.inputHandle?.hq) return null;
     this._hq = false;
-    try { const h = await this.inputHandle.hqStop(); if (h) h.t -= this.prefs.latencyMs / 1000; return h; } catch (e) { console.warn('[looper] 24 bits', e); return null; }
+    try { const h = await this.inputHandle.hqStop(); if (h) { h.t -= this.prefs.latencyMs / 1000; h.data = boost(h.data, this.prefs.inputGain); } return h; } catch (e) { console.warn('[looper] 24 bits', e); return null; }
   }
   /** Remplace les données d'une couche au début de son prochain tour (sans coupure). */
   swapData(t, data) {
@@ -239,7 +240,7 @@ export class LoopEngine extends EventTarget {
       if (!this.first) return;
       this.first.x = muteTaps(x, this.first.sr, this.first.a?.taps);
       this.swapData(t, this.cutFirst().data);
-    } else this.swapData(t, this.placeLayer(x, rec.from, mult).data);
+    } else this.swapData(t, rotate(this.placeLayer(x, rec.from, mult).data, Math.round((t.shift || 0) * this.ctx.sampleRate)));
     t.hq = true;
     this.changed();
   }
@@ -270,6 +271,7 @@ export class LoopEngine extends EventTarget {
     const d = to - rec.from;
     const mult = d <= this.L * 1.5 ? 1 : Math.min(8, Math.round(d / this.L));
     const nt = this.placeLayer(x, rec.from, mult);
+    if (this.prefs.autoAlign !== false) { const sec = this.autoAlign(nt, { learn: true }); this.emit('aligned', { sec, sure: this.lastAlign?.sure }); }
     this.addTrack(nt, true);
     this.upgrade(nt, rec, to, 'layer', mult);
   }
@@ -284,10 +286,11 @@ export class LoopEngine extends EventTarget {
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar, bpm: this.prefs.fixedBpm, start: 0 });
     if (a.error) { this.hqTake(); this.stopTicker(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
-    this.first = { x, sr, a, start: 0, fixedOrigin: true };
+    this.first = { x, sr, a, start: 0, base: 0, fixedOrigin: true };
     this.bpm = this.prefs.fixedBpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
-    this.L = this.bars * this.barDur;
     this.suggest = { ...suggestStyle({ bpm: this.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
+    this.useCycle(a);
+    this.L = this.bars * this.barDur;
     const t = this.cutFirst();
     this.startLoopFromRecording(t, { first: true });
     this.emit('analyzed', a);
@@ -321,6 +324,69 @@ export class LoopEngine extends EventTarget {
     return this.makeTrack(buf, mult);
   }
 
+  /**
+   * Cale une couche sur le temps : cherche le petit décalage (retard du Bluetooth, de la carte son…)
+   * qui fait tomber ses attaques sur celles des autres couches et sur les temps.
+   * Rend le décalage appliqué (secondes, + = plus tard).
+   */
+  autoAlign(t, { learn = false, apply = true } = {}) {
+    const sr = this.ctx.sampleRate, hop = 0.005, H = Math.round(sr * hop);
+    const N = Math.floor(t.data.length / H);
+    if (N < 50) return 0;
+    const le = onsetEnv(t.data, H, N);
+    const ref = new Float32Array(N);
+    let nOthers = 0;
+    for (const o of this.tracks) {
+      if (o === t || o.kind !== 'audio' || o.mute) continue;
+      const M = Math.floor(o.data.length / H); if (M < 10) continue;
+      const oe = onsetEnv(o.data, H, M);
+      let mx = 0; for (const v of oe) mx = Math.max(mx, v);
+      if (!mx) continue;
+      for (let i = 0; i < N; i++) ref[i] += oe[i % M] / mx;
+      nOthers++;
+    }
+    // les temps comptent aussi (surtout s'il y a la batterie)
+    const beatW = this.tracks.some((x) => x.kind === 'drums') ? 0.6 : 0.3;
+    const per = this.period / hop;
+    for (let k = 0; k * per < N; k++) {
+      const c = k * per + 1; // l’énergie monte dans la trame qui suit l’attaque
+      for (let d = -6; d <= 6; d++) { const i = Math.round(c) + d; if (i >= 0 && i < N) ref[i] += beatW * Math.exp(-0.5 * ((i - c) / 2.4) ** 2) * (k % this.beatsPerBar === 0 ? 1.3 : 1); }
+    }
+    if (!nOthers && beatW < 0.5) return 0;
+    const lag = this.prefs.layerLag;
+    const lo = lag != null ? Math.max(-0.5, lag - 0.08) : -0.45, hi = lag != null ? Math.min(0.15, lag + 0.08) : 0.08;
+    const center = lag ?? 0;
+    const score = (L) => { let sc = 0; for (let j = 0; j < N; j++) if (le[j]) sc += le[j] * ref[(((j + L) % N) + N) % N]; return sc; };
+    const prior = (sec) => 1 - 0.35 * Math.abs(sec - center) / 0.45;
+    const all = [];
+    for (let L = Math.round(lo / hop); L <= Math.round(hi / hop); L++) all.push([L, score(L) * prior(L * hop)]);
+    const s0 = score(0) * prior(0);
+    let [best, bestSc] = all.reduce((b, v) => (v[1] > b[1] ? v : b), [0, s0]);
+    // sûr de lui ? (aucun autre décalage, à plus de 40 ms, presque aussi bon)
+    const second = all.filter(([L]) => Math.abs(L - best) > 8).reduce((m, v) => Math.max(m, v[1]), 0);
+    const sure = bestSc > second * 1.15;
+    const sec = best * hop;
+    // pas sûr (jeu très régulier : un décalage d'une croche colle aussi bien) : on ne touche à rien
+    if (!best || Math.abs(sec) < 0.01 || bestSc < s0 * 1.08 || !sure) { this.lastAlign = { sec: 0, sure }; return 0; }
+    this.lastAlign = { sec, sure };
+    if (apply) this.shiftTrack(t, sec, false);
+    if (learn && sure) this.prefs.layerLag = lag == null ? sec : (lag + sec) / 2;
+    return sec;
+  }
+
+  /** Décale une couche (secondes, + = plus tard) : la boucle tourne, rien n'est perdu. */
+  shiftTrack(t, sec, live = true) {
+    if (t.kind !== 'audio' || !sec) return;
+    const n = Math.round(sec * this.ctx.sampleRate);
+    t.shift = (t.shift || 0) + n / this.ctx.sampleRate;
+    const data = rotate(t.data, n);
+    if (live && this.tracks.includes(t)) {
+      Object.assign(t, { data, peaks: peaks(data, 160), ver: Date.now() });
+      if (this.playing) this.startSource(t);
+      this.changed();
+    } else Object.assign(t, { data, peaks: peaks(data, 160), ver: Date.now() });
+  }
+
   makeTrack(data, mult, opts = {}) {
     const n = this.tracks.filter((t) => t.kind === 'audio').length;
     return {
@@ -336,10 +402,11 @@ export class LoopEngine extends EventTarget {
     const sr = this.ctx.sampleRate;
     const a = await analyzeFirstLoop(x, sr, { beatsPerBar: this.beatsPerBar });
     if (a.error) { this.hqTake(); this.state = 'idle'; this.emit('error', a.error); this.changed(); return; }
-    this.first = { x, sr, a, start: a.start };
+    this.first = { x, sr, a, start: a.start, base: a.start };
     this.bpm = a.bpm; this.bars = a.bars; this.chords = a.chords; this.key = a.key;
-    this.L = a.loopLen;
     this.suggest = { ...suggestStyle({ bpm: a.bpm, beatsPerBar: this.beatsPerBar, density: a.density }), twice: a.twice };
+    this.useCycle(a);
+    this.L = this.bars * this.barDur;
     const t = this.cutFirst();
     // la boucle repart tout de suite, sans silence : son tour 1 a commencé à ta première note,
     // donc le tour 2 commence là où tu as fini (on ne perd que le temps du calcul)
@@ -349,13 +416,24 @@ export class LoopEngine extends EventTarget {
     this.upgrade(t, rec, to, 'first');
   }
 
+  /** Suite jouée plusieurs fois : on garde un tour joué « en route » (transition naturelle au raccord). */
+  useCycle(a) {
+    const c = a.cycle;
+    if (!c || this.prefs.keepLater === false) return;
+    this.bars = c.bars; this.chords = c.chords;
+    this.first.start = this.first.base = c.start;
+    this.first.cycle = true;
+    this.suggest.twice = false;
+  }
+
   /** Découpe la première boucle : début à ta première note, fin sur la barre de mesure, résonance fondue au début. */
   cutFirst() {
     const { x, sr, start } = this.first;
     const n = Math.round(this.L * sr), s0 = Math.max(0, Math.round(start * sr));
     const buf = new Float32Array(n);
     for (let j = 0; j < n && s0 + j < x.length; j++) buf[j] = x[s0 + j];
-    const tail = Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
+    // tour pris au milieu : son début contient déjà la résonance du tour d'avant, pas besoin d'y ajouter la fin
+    const tail = this.first.cycle ? 0 : Math.min(Math.round(1.5 * sr), Math.max(0, x.length - (s0 + n)));
     for (let k = 0; k < tail; k++) buf[k % n] += x[s0 + n + k] * (1 - k / tail);
     const f = Math.min(Math.round(0.002 * sr), n); for (let j = 0; j < f; j++) buf[j] *= j / f;
     return this.makeTrack(buf, 1, { name: 'Couche 1' });
@@ -565,7 +643,7 @@ export class LoopEngine extends EventTarget {
         if (bar === 0 && pos === 0 && beatAbs >= beatsInLoop) this.drum(c, out, 'open', t, tr.kit, 0.5); // petite cymbale au retour du tour
       } else if (tr.kind === 'bass' && chord) {
         const ch = parseChord(chord); if (!ch) continue;
-        const root = 28 + mod((ch.bass ?? ch.root) - 4, 12) + 4; // de Mi1 à Ré#2
+        const root = 28 + mod((ch.bass ?? ch.root) - 4, 12); // de Mi1 (28) à Ré#2 (39)
         const fifth = root + 7, third = root + (ch.intervals.includes(3) ? 3 : 4);
         const st = tr.style || 'roots';
         let note = null, dur = this.period * 0.9;
@@ -585,7 +663,7 @@ export class LoopEngine extends EventTarget {
   }
 
   lastChord(bar) { for (let b = bar; b >= 0; b--) { const x = this.chords[b]; if (x) { const v = x[x.length - 1]; if (v) return v; } } return null; }
-  nextRoot(bar) { const nx = this.chords[(bar + 1) % this.bars]?.[0]; const ch = nx && parseChord(nx); return ch ? 28 + mod((ch.bass ?? ch.root) - 4, 12) + 4 : null; }
+  nextRoot(bar) { const nx = this.chords[(bar + 1) % this.bars]?.[0]; const ch = nx && parseChord(nx); return ch ? 28 + mod((ch.bass ?? ch.root) - 4, 12) : null; }
 
   drum(c, out, kind, t, kit = 'drums', vel) {
     const k = sharedBank().get(kit) || sharedBank().get('drums');
@@ -684,7 +762,7 @@ export class LoopEngine extends EventTarget {
     const old = list.find((s) => s.id === this.session.id);
     const tracks = [];
     for (const t of this.tracks) {
-      const o = { hq: !!t.hq, id: t.id, kind: t.kind, name: t.name, color: t.color, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, style: t.style, sound: t.sound, kit: t.kit, mult: t.mult, input: t.input, first: !!t.first };
+      const o = { hq: !!t.hq, id: t.id, kind: t.kind, name: t.name, color: t.color, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, shift: t.shift || 0, style: t.style, sound: t.sound, kit: t.kit, mult: t.mult, input: t.input, first: !!t.first };
       if (t.kind === 'audio') {
         const prev = old?.tracks.find((x) => x.id === t.id && x.blobId && x.len === t.data.length && x.ver === t.ver);
         o.blobId = prev ? prev.blobId : await db.putBlob(new Blob([t.data.buffer.slice(0)]));
@@ -774,4 +852,37 @@ export async function measureLatency(engine, { clicks = 8, bpm = 90 } = {}) {
   if (diffs.length < clicks / 2) return null;
   diffs.sort((a, b) => a - b);
   return Math.round(diffs[diffs.length >> 1] * 1000);
+}
+
+/** Volume du micro : multiplie, avec une saturation douce au lieu d'un écrêtage dur. */
+function boost(x, g) {
+  g = +g || 1;
+  if (g === 1) return x;
+  const out = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) {
+    const v = x[i] * g, a = Math.abs(v);
+    out[i] = a < 0.8 ? v : Math.sign(v) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2));
+  }
+  return out;
+}
+
+/** Fait tourner un tampon de boucle de n échantillons (+ = plus tard). */
+function rotate(x, n) {
+  const len = x.length; if (!len) return x;
+  n = ((n % len) + len) % len; if (!n) return x;
+  const out = new Float32Array(len);
+  out.set(x.subarray(len - n), 0); out.set(x.subarray(0, len - n), n);
+  return out;
+}
+
+/** Attaques d'un signal : montée d'énergie (log) par trames de `H` échantillons. */
+function onsetEnv(x, H, N) {
+  const e = new Float32Array(N), out = new Float32Array(N);
+  for (let f = 0; f < N; f++) { let s = 0; const a = f * H; for (let i = a; i < a + H; i++) s += x[i] * x[i]; e[f] = Math.log10(1e-7 + s / H); }
+  let mx = -99; for (const v of e) mx = Math.max(mx, v);
+  for (let f = 0; f < N; f++) {
+    const p = e[(f - 1 + N) % N], d = e[f] - p;
+    out[f] = d > 0.15 && e[f] > mx - 3 ? d : 0; // ignore le souffle très faible
+  }
+  return out;
 }
