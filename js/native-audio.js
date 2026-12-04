@@ -97,19 +97,14 @@ export const Inputs = {
   async stopRecord() { return call('stopRecord'); },
   /** Fichier WAV enregistré → Blob (lu par morceaux de 1 Mo). */
   async fileBlob(path, onProgress) {
-    const parts = [];
-    let off = 0, size = Infinity;
-    while (off < size) {
-      const r = await call('read', { path, offset: off, length: 1 << 20 });
-      size = r.size;
-      const bin = atob(r.data), b = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-      parts.push(b);
-      off += b.length;
-      onProgress?.(Math.min(1, off / size));
-      if (!b.length) break;
-    }
-    return new Blob(parts, { type: 'audio/wav' });
+    // Lecture en UNE fois : l'appli Android ignorait la position demandée au-delà du 1er Mo (elle relisait
+    // le début du fichier) → tout ce qui dépassait ~8 s de prise devenait du bruit numérique, saturé.
+    const toBytes = (b64) => { const bin = atob(b64), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
+    let r = await call('read', { path, offset: 0, length: 1 << 20 });
+    if (r.size > (1 << 20)) r = await call('read', { path, offset: 0, length: r.size });
+    const b = toBytes(r.data);
+    onProgress?.(1);
+    return new Blob([b], { type: 'audio/wav' });
   },
   async remove(path) { return call('remove', { path }).catch(() => {}); },
 };

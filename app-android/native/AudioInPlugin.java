@@ -312,7 +312,7 @@ public class AudioInPlugin extends Plugin {
     @PluginMethod
     public void read(PluginCall call) {
         String p = call.getString("path");
-        long off = call.getLong("offset", 0L);
+        long off = call.getData().optLong("offset", 0L); // getLong rend 0 quand le nombre arrive comme entier
         int len = call.getInt("length", 1 << 20);
         File f = p == null ? null : new File(p);
         if (f == null || !f.exists() || !f.getAbsolutePath().startsWith(getContext().getCacheDir().getAbsolutePath())) { call.reject("Fichier introuvable"); return; }
