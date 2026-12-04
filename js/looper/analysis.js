@@ -117,6 +117,20 @@ export function activity(x, sr, { startTaps = true } = {}) {
     a = j < rms.length ? j : -1;
   }
   if (a < 0) return null;
+  // bruit isolé avant le jeu (doigt sur la tablette, choc sur le pied de micro…) : moins d'1 s de son
+  // puis plus d'1,2 s de silence avant de vraiment jouer → ce n'est pas la première note
+  if (startTaps) {
+    const gapN = Math.round(1.2 / hop), shortN = Math.round(1.0 / hop);
+    for (let tries = 0; tries < 4; tries++) {
+      let j = a, last = a;
+      while (j < rms.length && j - last < gapN) { if (rms[j] > thr) last = j; j++; }
+      if (j >= rms.length || last - a >= shortN) break; // pas de long silence après, ou vrai passage joué
+      let k = j; while (k < rms.length && rms[k] <= thr) k++;
+      if (k >= rms.length) break; // rien après : c'était bien le jeu
+      taps.push([Math.max(0, a - 2) * hop, (last + 5) * hop]);
+      a = k;
+    }
+  }
   // remonte jusqu'au tout début de l'attaque (au plus 40 ms)
   let s = a;
   while (s > 0 && a - s < 4 && rms[s - 1] > noise * 1.6) s--;
