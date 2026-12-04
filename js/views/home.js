@@ -138,7 +138,7 @@ export class HomeView {
         if (!dx && !dy) continue;
         t.style.transition = 'none';
         t.style.transform = `translate(${dx}px, ${dy}px)`;
-        requestAnimationFrame(() => requestAnimationFrame(() => { t.style.transition = 'transform .32s cubic-bezier(.2,.8,.2,1)'; t.style.transform = ''; }));
+        requestAnimationFrame(() => requestAnimationFrame(() => { t.style.transition = 'transform .3s cubic-bezier(.2,0,0,1), scale .3s cubic-bezier(.2,0,0,1)'; t.style.transform = ''; }));
       }
     };
     this._flip = flip;
@@ -151,7 +151,7 @@ export class HomeView {
     });
     const startDrag = (e) => {
       const t = press.t;
-      t.style.transition = 'none';
+      t.style.transition = 'scale .22s cubic-bezier(.2,0,0,1), box-shadow .22s';
       const p = (t.offsetParent || document.body).getBoundingClientRect();
       drag = { t, ox: press.x, oy: press.y, rx: p.left + t.offsetLeft, ry: p.top + t.offsetTop };
       t.classList.add('dragging');
@@ -166,16 +166,36 @@ export class HomeView {
       const place = () => { const p = (t.offsetParent || document.body).getBoundingClientRect(); return { x: p.left + t.offsetLeft, y: p.top + t.offsetTop }; };
       // la tuile suit le doigt
       let base = place();
-      t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px) scale(1.04)`;
-      // au-dessus d'une autre tuile : on échange de place
-      const over = tiles().find((o) => { if (o === t) return false; const r = o.getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; });
-      if (over) {
-        const list = tiles(), from = list.indexOf(t), to = list.indexOf(over);
-        flip(() => { if (from < to) over.after(t); else over.before(t); }, t);
-        this.saveOrder();
-        base = place();
-        t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px) scale(1.04)`;
+      t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px)`;
+      // où est le doigt ? On regarde les places « au repos » des tuiles (sans leur animation en cours) :
+      // avant, on regardait leur position animée, et deux tuiles s'échangeaient sans arrêt (scintillement)
+      const P = (t.offsetParent || document.body).getBoundingClientRect();
+      const box = (o) => ({ l: P.left + o.offsetLeft, t: P.top + o.offsetTop, r: P.left + o.offsetLeft + o.offsetWidth, b: P.top + o.offsetTop + o.offsetHeight });
+      const x = e.clientX, y = e.clientY;
+      const others = tiles().filter((o) => o !== t);
+      // tant que le doigt reste sur la tuile qu'on vient d'échanger, on ne refait rien
+      if (drag.lock) { const k = box(drag.lock); if (x > k.l && x < k.r && y > k.t && y < k.b) return; drag.lock = null; }
+      if (Date.now() - (drag.at || 0) < 180) return;
+      const mine = box(t);
+      if (x > mine.l && x < mine.r && y > mine.t && y < mine.b) return;
+      let over = others.find((o) => { const k = box(o); return x > k.l && x < k.r && y > k.t && y < k.b; });
+      let after = null;
+      if (!over) {
+        // case vide à côté d'une petite tuile seule sur sa ligne : on se met juste après elle
+        const row = others.filter((o) => { const k = box(o); return y > k.t && y < k.b && k.r <= x; });
+        if (row.length) after = row.reduce((a, o) => (box(o).r > box(a).r ? o : a));
+        if (!after) return;
       }
+      const list = tiles(), from = list.indexOf(t);
+      flip(() => {
+        if (after) after.after(t);
+        else if (from < list.indexOf(over)) over.after(t); else over.before(t);
+      }, t);
+      drag.lock = over || null; drag.at = Date.now();
+      navigator.vibrate?.(6); // petit « tic » comme sur Android
+      this.saveOrder();
+      base = place();
+      t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px)`;
     };
     this._move = onMove;
     window.addEventListener('pointermove', onMove, { passive: false });
@@ -185,8 +205,11 @@ export class HomeView {
       if (!drag) return;
       const t = drag.t; drag = null;
       t.classList.remove('dragging');
-      t.style.transition = 'transform .3s cubic-bezier(.2,.8,.2,1)';
+      t.classList.add('settling');
+      // la tuile lâchée se pose en douceur dans sa case
+      t.style.transition = 'transform .28s cubic-bezier(.2,0,0,1), scale .28s cubic-bezier(.2,0,0,1), box-shadow .28s';
       t.style.transform = '';
+      setTimeout(() => { t.classList.remove('settling'); t.style.transition = ''; }, 320);
       this.saveOrder();
       this._justDragged = Date.now();
     };
