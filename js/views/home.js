@@ -39,7 +39,7 @@ export class HomeView {
     el.className = 'view home-view';
     el.innerHTML = `
       <header class="topbar">
-        <a class="brand" href="#/" aria-label="MusiMix, accueil"><img src="assets/icons/icon-192.png" alt=""><b>MusiMix</b></a>
+        <a class="brand" href="#/" aria-label="MusiMix, accueil"><svg class="brand-logo" viewBox="0 0 192 192" aria-hidden="true"><rect width="192" height="192" rx="44" fill="#f7f2ea"/><g stroke="#121216" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M32 180V66M96 180V96M160 180V66" stroke-width="15"/><path d="M32 70V50Q32 22 56 42L96 94L136 42Q160 22 160 50V70M96 92V100" stroke-width="26"/><line x1="32" y1="66" x2="32" y2="128" stroke-width="26"><animate attributeName="y2" values="128;112;146;128" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="7s" begin="-1s" repeatCount="indefinite"/></line><line x1="96" y1="96" x2="96" y2="142" stroke-width="26"><animate attributeName="y2" values="142;158;122;142" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="6.2s" begin="-3s" repeatCount="indefinite"/></line><line x1="160" y1="66" x2="160" y2="126" stroke-width="26"><animate attributeName="y2" values="126;146;110;126" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="7.6s" begin="-5s" repeatCount="indefinite"/></line></g><circle cx="32" cy="128" r="17" fill="#ff3d8b" stroke="#121216" stroke-width="6"><animate attributeName="cy" values="128;112;146;128" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="7s" begin="-1s" repeatCount="indefinite"/></circle><circle cx="96" cy="142" r="17" fill="#ffaf1b" stroke="#121216" stroke-width="6"><animate attributeName="cy" values="142;158;122;142" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="6.2s" begin="-3s" repeatCount="indefinite"/></circle><circle cx="160" cy="126" r="17" fill="#18c3cf" stroke="#121216" stroke-width="6"><animate attributeName="cy" values="126;146;110;126" keyTimes="0;0.333;0.667;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="7.6s" begin="-5s" repeatCount="indefinite"/></circle></svg><b>MusiMix</b></a>
         <div class="spacer"></div>
         <button class="icon-btn" data-act="refresh" aria-label="Actualiser" title="Actualiser (synchro et mise à jour)">${icon('sync')}</button>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
@@ -66,6 +66,8 @@ export class HomeView {
     this.app.mount(el);
     el.addEventListener('click', (e) => this.onClick(e), true);
     this.setupReorder();
+    // logo : petits boutons qui bougent, sauf si l'appareil demande moins d'animations
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) el.querySelector('.brand-logo')?.pauseAnimations?.();
     this.renderStudio();
     this._st = () => this.renderStudio();
     this.app.studio.addEventListener('change', this._st);
