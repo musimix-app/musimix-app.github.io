@@ -26,6 +26,9 @@ import { surface, MCU } from '../surface.js';
 import { midi, nameChord, matchesChord, noteName } from '../midi-input.js';
 import { transposeChord } from '../theory.js';
 import { SOUNDS, setSounds, playChord } from '../compose.js';
+import { Learn } from '../learn.js';
+import { PARTS, PART_STEMS, getPart, setPart, getPartMute, setPartMute, bassOf, bassSvg } from '../parts.js';
+import { Concert } from '../concert.js';
 
 const INSTS = ['guitar', 'ukulele', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
@@ -91,7 +94,13 @@ export class PlayerView {
     this.instrument = INSTS.includes(song.prefs.instrument) ? song.prefs.instrument : INSTS.includes(prefs.instrument) ? prefs.instrument : 'guitar';
     await loadChordDb();
     setSongShapes(song.doc?.meta?.shapes, song.doc?.meta?.piano);
+    this.part = getPart();
+    this.partMute = getPartMute();
     this.build();
+    this.learn = this.app.isAdmin ? new Learn(this) : null;
+    this.learn?.afterLyrics();
+    this.concert = ctx.concert && ctx.setlist ? new Concert(this) : null;
+    this.applyPartView(false);
     this.applyRail(); this.el.classList.toggle('hud-off', !this.hudOn());
     await this.loadAudio();
     song.playCount = (song.playCount || 0) + 1;
@@ -104,6 +113,8 @@ export class PlayerView {
   }
 
   close() {
+    this.learn?.destroy(); this.learn = null;
+    this.concert?.destroy(); this.concert = null;
     this.cancelDelay?.();
     if (this.take) { this.take.rec.cancel(); this.endTakeUi(); this.take = null; }
     this.midiStop(false);
@@ -148,6 +159,7 @@ export class PlayerView {
             <button data-mode="grid" title="Grille d’accords par mesure">Grille</button>
             <button data-mode="score" title="Partition / tablature (Guitar Pro, MusicXML)"${this.song.score ? '' : ' hidden'}>Partition</button>
           </div>
+          ${this.app.isAdmin ? `<button class="icon-btn mel-btn" data-act="melody" aria-label="Mélodie du chant" title="Mélodie du chant : courbe de la voix, chanter avec le micro">♪</button>` : ''}
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
           <button class="icon-btn" data-act="menu" aria-label="Plus d’actions">${icon('more')}</button>
@@ -272,7 +284,12 @@ export class PlayerView {
   }
 
   get display() {
-    return this._display || (this._display = chordDisplay(this.song, this.song.prefs.transpose, this.song.prefs.capo));
+    if (!this._display) {
+      const d = chordDisplay(this.song, this.song.prefs.transpose, this.song.prefs.capo);
+      // partie Basse : on montre la note de basse de chaque accord
+      this._display = this.part === 'bass' ? Object.assign((n) => bassOf(d(n)), d) : d;
+    }
+    return this._display;
   }
 
   refreshChords() {
@@ -409,6 +426,7 @@ export class PlayerView {
       this._barRO = new ResizeObserver(() => { const nw = this.$lyrics.clientWidth; if (nw !== w) { w = nw; clearTimeout(this._barT); this._barT = setTimeout(() => this.renderBarMarks(), 120); } });
       this._barRO.observe(this.$lyrics);
     }
+    this.learn?.afterLyrics();
   }
 
   /** Débuts de mesure (temps audio, secondes). */
@@ -691,6 +709,8 @@ export class PlayerView {
       <div class="opt-row"><span>Décompte avant lecture</span><label class="switch"><input type="checkbox" data-act="countin" ${p.countIn ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Départ différé<br><small class="note">le temps de lancer REC sur la Zoom (tous les morceaux)</small></span><select data-act="start-delay" class="sel-sm">${[0, 3, 5, 10, 15, 20].map((v) => `<option value="${v}" ${+(this.prefsCache?.startDelay || 0) === v ? 'selected' : ''}>${v ? `${v} s` : 'Non'}</option>`).join('')}</select></div>
       ${hd('Affichage')}
+      <div class="opt-row opt-part"><span>Ma partie<br><small class="note">ce que tu vois sur cet appareil (pratique en direct)</small></span><span class="seg">${PARTS.map(([k, l]) => `<button data-act="part" data-v="${k}" class="${this.part === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+      <div class="opt-row"${this.part === 'all' ? ' hidden' : ''} data-r="part-mute-row"><span>Couper ma partie<br><small class="note">dans ce que tu entends : tu joues à la place</small></span><label class="switch"><input type="checkbox" data-act="part-mute" ${this.partMute ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Afficher les accords</span><label class="switch"><input type="checkbox" data-act="show-chords" ${this.showChords ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Afficher les mesures<br><small class="note">petits traits au début de chaque mesure</small></span><label class="switch"><input type="checkbox" data-act="show-bars" ${this.showBars ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Accord en cours en Partition et Scène</span><label class="switch"><input type="checkbox" data-act="hud-switch" ${this.hudOn() ? 'checked' : ''}><i></i></label></div>
@@ -864,6 +884,7 @@ export class PlayerView {
     m[field] = !m[field];
     this.song.mix[id] = m;
     this.engine.setTrack(id, { [field]: m[field] });
+    if (this.partMute) this.applyPartMute();
     this.ownMixHint();
     this.updateStrips();
     if (this.r20On) this.r20Leds();
@@ -880,6 +901,7 @@ export class PlayerView {
       if (k.startsWith('no-') && st.kind === k.slice(3)) m.mute = true;
       this.engine.setTrack(st.id, { vol: m.vol, mute: m.mute, solo: m.solo });
     }
+    this.applyPartMute();
     this.updateStrips();
     this.saveSong();
   }
@@ -914,6 +936,7 @@ export class PlayerView {
     this.engine.addEventListener('blocked', this._engineH.blocked);
     this.el.querySelector('[data-r="dur"]').textContent = fmtTime(s.duration || this.engine.duration);
     this.updateOptionOutputs();
+    this.applyPartMute();
     this.frame(true);
     this.startMeters();
   }
@@ -938,6 +961,8 @@ export class PlayerView {
 
   onEnded() {
     if (this.take) return;
+    this.learn?.onEnded();
+    if (this.concert) { this.concert.ended(); return; }
     if (this.ctx.setlist && this.ctx.index < this.ctx.setlist.songs.length - 1) {
       toast('Morceau suivant dans 3 secondes…');
       this.autoNext = setTimeout(() => this.app.playFromSetlist(this.ctx.setlist, this.ctx.index + 1), 3000);
@@ -1066,6 +1091,7 @@ export class PlayerView {
     this.syncLines(t, force);
     this.syncChords(t, force);
     if (this.mode === 'grid') this.syncGrid(t, force);
+    this.learn?.frame(t);
   }
 
   syncLines(t, force) {
@@ -1235,7 +1261,7 @@ export class PlayerView {
       const hk = shown + '|' + nextShown + '|' + this.instrument + '|' + (this.voicingIdx[shown] || 0);
       if (hk !== this._hudKey) {
         this._hudKey = hk;
-        const dg = shown ? diagramSVG(shown, this.instrument, { index: this.voicingIdx[shown] || 0 }) : '';
+        const dg = shown ? (this.part === 'bass' ? bassSvg(shown) : diagramSVG(shown, this.instrument, { index: this.voicingIdx[shown] || 0 })) : '';
         this.el.querySelectorAll('[data-r="hud"]').forEach((e) => { e.innerHTML = shown ? `<div class="hud-txt"><b>${esc(shown)}</b>${nextShown ? `<small>ensuite <i>${esc(nextShown)}</i></small>` : ''}</div><div class="hud-dg">${dg}</div>` : ''; });
         if (this.mode === 'score') this.layoutHud();
         if (this.mode === 'stage') this.layoutStageHud();
@@ -1249,6 +1275,13 @@ export class PlayerView {
     const mini = this.el.querySelector('[data-r="mini"]');
     const fsd = this.el.querySelector('[data-r="fs-dg"]');
     if (!shown) { dg.innerHTML = ''; fm.textContent = ''; mini.innerHTML = ''; if (fsd) fsd.innerHTML = ''; return; }
+    if (this.part === 'bass') {
+      const b = bassSvg(shown);
+      dg.innerHTML = `<div>${b}<div class="alt">Note de basse · quinte en pâle</div></div>`;
+      fm.textContent = nextShown ? `ensuite ${nextShown}` : '';
+      mini.innerHTML = b; if (fsd) fsd.innerHTML = b;
+      return;
+    }
     const idx = this.voicingIdx[shown] || 0;
     const nv = this.instrument === 'piano' ? 0 : voicings(shown, this.instrument).length;
     const main = diagramSVG(shown, this.instrument, { index: idx });
@@ -2278,6 +2311,7 @@ export class PlayerView {
   }
 
   onMidiNotes(notes) {
+    if (this.learn?.onMidi(notes)) return;
     let chip = this.el.querySelector('.midi-chip');
     if (!notes.length) { chip?.classList.add('fade'); return; }
     if (!chip) { chip = document.createElement('div'); chip.className = 'midi-chip'; this.el.appendChild(chip); }
@@ -2855,6 +2889,7 @@ export class PlayerView {
       if (a === 'hud-switch') { (this.prefsCache ||= {}).hud = e.target.checked; this.app.setPref('hud', e.target.checked); this.applyHud(); this.renderScoreLyrics(true); this.updateScoreBar?.(); }
       if (a === 'chord-sound') { this.setChordSound(e.target.value); this.hearChord(this.el.querySelector('[data-r="now"]')?.textContent.trim() || 'C'); }
       if (a === 'start-delay') { this.app.setPref('startDelay', +e.target.value); (this.prefsCache ||= {}).startDelay = +e.target.value; this.el.querySelectorAll('[data-act="start-delay"]').forEach((x) => { x.value = e.target.value; }); toast(+e.target.value ? `Play attendra ${e.target.value} s avant de démarrer` : 'Départ immédiat'); }
+      if (a === 'part-mute') { this.partMute = e.target.checked; setPartMute(this.partMute); this.el.querySelectorAll('[data-act="part-mute"]').forEach((x) => { x.checked = this.partMute; }); this.applyPartMute(true); }
       if (a === 'countin') { this.song.prefs.countIn = e.target.checked; this.updateOptionOutputs(); this.saveSong(); }
       if (a === 'show-bars') {
         this.showBars = e.target.checked;
@@ -2967,6 +3002,8 @@ export class PlayerView {
         if (midi.advanceNote != null && b.dataset.clear) { midi.advanceNote = null; this.app.setPref('midiKey', null); this.updateMidiUi(); break; }
         midi.learn(); b.textContent = 'Appuie sur une touche…'; toast('Appuie sur la touche du clavier qui servira à avancer', 5000); break;
       case 'impro': this.toggleImpro(); break;
+      case 'melody': this.learn?.toggleBand(); break;
+      case 'part': this.setPartView(b.dataset.v); break;
       case 'diag': import('../diag.js').then((m) => m.diagDialog(this.app)); break;
       case 'rec': if (this.take) this.stopTake(); else this.takeDialog(); break;
       case 'capo+': p.capo = Math.min(11, (p.capo || 0) + 1); this.updateOptionOutputs(); this.refreshChords(); this.saveSong(); break;
@@ -3009,6 +3046,8 @@ export class PlayerView {
           { label: p.audioPitch ? 'Ne transposer que les accords' : 'Transposer aussi l’audio', icon: 'sync', action: () => { p.audioPitch = !p.audioPitch; this.engine.setSemitones(p.audioPitch ? p.transpose : 0); this.updateOptionOutputs(); this.saveSong(); toast(p.audioPitch ? 'L’audio suit la transposition' : 'Seuls les accords sont transposés'); } },
           '-',
           { label: 'Tonalité d’origine', icon: 'undo', action: () => this.setTranspose(0) },
+          this.learn && '-',
+          this.learn && { label: 'Ma tonalité de voix…', icon: 'sparkle', action: () => this.learn.voiceDialog() },
         ]);
         break;
       case 'text': {
@@ -3028,6 +3067,11 @@ export class PlayerView {
           { head: 'Jouer et apprendre' },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
+          this.learn && { icon: 'lyrics', label: this.learn.bandOn ? '✓ Mélodie du chant' : 'Mélodie du chant', action: () => this.learn.toggleBand() },
+          this.learn && { icon: 'sparkle', label: 'Ma tonalité de voix…', action: () => this.learn.voiceDialog() },
+          this.learn && { icon: 'impro', label: this.learn.quiz?.on ? '✓ Quiz d’oreille (arrêter)' : 'Quiz d’oreille : deviner l’accord suivant', action: () => this.learn.toggleQuiz() },
+          this.learn && { icon: 'metro', label: 'Journal de pratique', action: () => this.app.go('#/journal') },
+          { icon: 'drum', label: 'Accompagnement auto (batterie, basse)…', action: () => this.accompDialog() },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
@@ -3070,6 +3114,97 @@ export class PlayerView {
       case 'next-song': if (this.ctx.index < this.ctx.setlist.songs.length - 1) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index + 1); break;
       default: break;
     }
+  }
+
+  // ---------- Ma partie (vue par musicien) ----------
+  setPartView(part) {
+    this.part = part;
+    setPart(part);
+    this.el.querySelectorAll('[data-act="part"]').forEach((b) => b.classList.toggle('on', b.dataset.v === part));
+    this.el.querySelectorAll('[data-r="part-mute-row"]').forEach((r) => { r.hidden = part === 'all'; });
+    this.applyPartView(true);
+    this.applyPartMute(true);
+    const lbl = PARTS.find((x) => x[0] === part)?.[1];
+    toast(part === 'all' ? 'Vue complète' : `Ma partie : ${lbl}`);
+  }
+
+  applyPartView(user = false) {
+    const part = this.part || 'all';
+    this.el.dataset.part = part;
+    this.$lyrics.classList.toggle('part-voice', part === 'voice');
+    if (part === 'guitar' && this.instrument !== 'guitar' && this.instrument !== 'ukulele') this.setInstrument('guitar', false);
+    if (part === 'piano' && this.instrument !== 'piano') this.setInstrument('piano', false);
+    this._display = null; this._diagKey = null; this._hudKey = null;
+    if (user || part === 'bass') { this.renderLyrics(); this.lastChordIdx = -2; this.frame(true); }
+    if (part === 'voice' && user && this.learn && this.song.melody && !this.learn.bandOn) this.learn.toggleBand(true);
+  }
+
+  /** « Couper ma partie » : seulement dans ce qu'on entend (le mixage enregistré ne change pas). */
+  applyPartMute(user = false) {
+    const kinds = this.partMute ? PART_STEMS[this.part] || [] : [];
+    let n = 0;
+    for (const st of this.song.stems || []) {
+      const m = this.song.mix[st.id] || {};
+      const off = kinds.includes(st.kind);
+      if (off) n++;
+      this.engine.setTrack(st.id, { mute: !!m.mute || off });
+    }
+    if (user && this.partMute && this.part !== 'all') toast(n ? 'Ta partie est coupée : à toi de jouer !' : 'Pas de piste séparée pour ta partie dans ce morceau (Préparation → Pistes)', 4000);
+  }
+
+  // ---------- Accompagnement auto ----------
+  async accompDialog() {
+    const s = this.song;
+    const { ACC_STYLES, ACC_KEYS, timeGrid, addAccompaniment, styleBeats } = await import('../accomp.js');
+    const timed = this.hasTimedChords && this.masterClock().bars.length > 1;
+    const hasChords = (this.timeline || []).length > 0;
+    if (!hasChords) { toast('Ajoute d’abord une grille d’accords (Éditer)', 5000); return; }
+    const a = s.accomp || {};
+    const d = dialog(`<form method="dialog" class="acc-dlg"><h2>Accompagnement auto</h2>
+      <p>MusiMix joue la batterie et la basse${s.stems?.some((x) => !x.auto) ? '' : ', et si tu veux les accords,'} d’après ta grille. Elles s’ajoutent au mixage comme des pistes.</p>
+      <label class="field">Style<select name="style">${ACC_STYLES.map(([k, l]) => `<option value="${k}" ${(a.style || 'pop') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="acc-parts"><label class="check"><input type="checkbox" name="drums" ${a.drums !== false ? 'checked' : ''}> Batterie</label>
+        <label class="check"><input type="checkbox" name="bass" ${a.bass !== false ? 'checked' : ''}> Basse</label>
+        <label class="check"><input type="checkbox" name="keys" ${a.keys ?? !s.stems?.some((x) => !x.auto) ? 'checked' : ''}> Accords</label>
+        <select name="kp" class="sel-sm">${ACC_KEYS.map(([k, l, pr]) => `<option value="${pr}" ${(a.keysProgram ?? 0) === pr ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      ${timed ? `<p class="note">Calé sur le tempo et les mesures du morceau${s.bpm ? ` (${Math.round(s.bpm)} BPM)` : ''}.</p>` : `
+        <p class="note">Ce morceau n’a pas encore de minutage : MusiMix pose la grille sur un tempo (et cale les paroles ligne par ligne).</p>
+        <div class="acc-time"><label class="field">Tempo (BPM)<input type="number" name="bpm" min="40" max="220" value="${Math.round(s.bpm || 90)}"></label>
+        <label class="field">Un accord dure<select name="bpc"><option value="2">2 temps</option><option value="4" selected>1 mesure</option><option value="8">2 mesures</option></select></label></div>`}
+      ${s.stems?.some((x) => x.auto) ? '<p class="note">L’accompagnement précédent sera remplacé.</p>' : ''}
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="go">Créer l’accompagnement</button></div></form>`);
+    const form = d.el.querySelector('form');
+    if ((await d.done) !== 'go') return;
+    const fd = new FormData(form);
+    const style = fd.get('style') || 'pop';
+    const opts = { style, drums: !!fd.get('drums'), bass: !!fd.get('bass'), keys: !!fd.get('keys'), keysProgram: +fd.get('kp') || 0 };
+    if (!opts.drums && !opts.bass && !opts.keys) { toast('Coche au moins un instrument'); return; }
+    const t0 = toast('Accompagnement : préparation…', 60000);
+    try {
+      if (!timed) {
+        const bpb = styleBeats(style);
+        const bpc = +fd.get('bpc') || 4;
+        timeGrid(s, { bpm: Math.max(40, Math.min(220, +fd.get('bpm') || 90)), beatsPerChord: bpc === 4 ? bpb : bpc === 8 ? bpb * 2 : 2, bpb });
+        await db.putSong(s);
+        this.renderLyrics();
+      }
+      const off = (s.prefs.offset || 0) / 1000;
+      const tl = this.timeline.filter((c) => c.t != null);
+      const chords = tl.map((c, i) => ({ name: c.name, s: c.t - off, e: (tl[i + 1]?.t ?? c.e ?? c.t + 2) - off }));
+      const ck = this.masterClock();
+      const dur = s.duration || this.engine.duration || (chords[chords.length - 1]?.e ?? 0) + 2;
+      if (chords.length) chords[chords.length - 1].e = Math.min(dur, Math.max(chords[chords.length - 1].e, chords[chords.length - 1].s + ck.gap));
+      const n = await addAccompaniment(s, { ...opts, chords, bars: ck.bars, bpb: ck.bpb || 4, duration: dur, onStep: (l) => toast(`Accompagnement : ${l}…`, 60000) });
+      const pos = this.engine.currentTime;
+      await this.loadAudio();
+      this.engine.seek(pos);
+      this.renderMixer();
+      toast(`${n} piste${n > 1 ? 's' : ''} d’accompagnement ajoutée${n > 1 ? 's' : ''} au mixage`, 5000);
+    } catch (err) {
+      console.error(err);
+      toast(`Accompagnement impossible : ${err.message || err}`, 6000);
+    }
+    void t0;
   }
 
   setFont(px) {
@@ -3129,7 +3264,7 @@ export class PlayerView {
     this.prog.lap++;
     const target = 1, step = p.progStep ?? 0.05;
     const r = Math.min(target, Math.round(((p.rate || 1) + step) * 100) / 100);
-    if (r !== p.rate) { this.setRateLive(r); toast(r >= target ? `Tour ${this.prog.lap} · 100 % : à toi de jouer !` : `Tour ${this.prog.lap} · ${Math.round(r * 100)} %`, 2200); }
+    if (r !== p.rate) { this.learn?.noteRate(r); this.setRateLive(r); toast(r >= target ? `Tour ${this.prog.lap} · 100 % : à toi de jouer !` : `Tour ${this.prog.lap} · ${Math.round(r * 100)} %`, 2200); }
   }
 
   progressStop() {

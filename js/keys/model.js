@@ -388,6 +388,11 @@ export async function fromMusimixSong(ms, getBlob) {
     if (b) addMidi(song, parseMidi(await b.arrayBuffer()), ms.midi.name || 'morceau.mid', null, { hasDoc: true, hasAudio: !fromMidi && song.stems.length > 0 });
     if (b && fromMidi) for (const st of song.stems) st.mute = true;
   }
+  // mélodie du chant (tirée de la piste voix dans le lecteur) : une piste de notes à jouer à la main droite
+  if (ms.melody?.notes?.length && !song.tracks.some((t) => t.role === 'right' && t.notes.length)) {
+    const notes = ms.melody.notes.map(([t, d, p]) => ({ t, d: Math.max(0.08, d * 0.95), pitch: p, vel: 0.75, part: 'R' }));
+    song.tracks.push({ id: 'melody', name: 'Mélodie du chant', family: 'piano', isDrum: false, program: 0, notes, role: 'right', vol: 0.8, mute: false, solo: false, kind: 'melody' });
+  }
   const lines = structuredClone(ms.doc?.lines || []);
   fillLineEnds(lines);
   song.lines = lines;

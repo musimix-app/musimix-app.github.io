@@ -6,6 +6,7 @@ import { exportPack, download, prepStatus, sepInfo, SEP_NAMES } from '../songs.j
 import { songKey } from '../render.js';
 import { scanLibraryLevels } from '../levels.js';
 import { keyName } from '../theory.js';
+import { setlistDuration, fmtLong, GAPS } from '../concert.js';
 
 export class LibraryView {
   constructor(app) { this.app = app; this.q = ''; this.sort = 'recent'; }
@@ -260,6 +261,7 @@ export class SetlistsView {
     this.el = el;
     this.app.mount(el);
     el.addEventListener('click', (e) => this.onClick(e));
+    el.addEventListener('change', (e) => this.onChange(e));
     this.render();
   }
 
@@ -288,14 +290,16 @@ export class SetlistsView {
         const k = songKey(s);
         return `<li class="set-item" data-i="${i}">
           <span class="num">${i + 1}</span>
-          <div class="t" style="min-width:0"><b style="display:block;font:600 18px var(--font-display)">${esc(s.title)}</b><span class="note">${esc(s.artist || '')}${k ? ' · ' + esc(keyName(k)) : ''}</span></div>
+          <div class="t" style="min-width:0"><b style="display:block;font:600 18px var(--font-display)">${esc(s.title)}</b><span class="note">${esc(s.artist || '')}${k ? ' · ' + esc(keyName(k)) : ''}${s.duration ? ' · ' + fmtTime(s.duration) : ''}</span>
+            <button class="linklike set-note" data-act="note">${sl.notes?.[id] ? `📝 ${esc(sl.notes[id])}` : '＋ note de scène'}</button></div>
           <span><button class="icon-btn" data-act="up" aria-label="Monter">↑</button><button class="icon-btn" data-act="down" aria-label="Descendre">↓</button></span>
           <span><button class="icon-btn" data-act="play-i" aria-label="Jouer">${icon('play')}</button><button class="icon-btn" data-act="remove" aria-label="Retirer">${icon('close')}</button></span>
         </li>`;
       }).join('');
       const others = this.songs.filter((s) => !sl.songs.includes(s.id)).sort((a, b) => (a.title || '').localeCompare(b.title || '', 'fr'));
       body = `<main class="library">
-        <div class="lib-tools" style="margin:16px 0"><button class="btn primary" data-act="start" ${sl.songs.length ? '' : 'disabled'}>${icon('play')} Lancer la setlist</button><button class="btn" data-act="pdf" ${sl.songs.length ? '' : 'disabled'}>${icon('pdf')} PDF de la setlist</button></div>
+        <div class="lib-tools" style="margin:16px 0"><button class="btn primary" data-act="concert" ${sl.songs.length ? '' : 'disabled'}>🎤 Mode concert</button><button class="btn" data-act="start" ${sl.songs.length ? '' : 'disabled'}>${icon('play')} Lancer la setlist</button><button class="btn" data-act="pdf" ${sl.songs.length ? '' : 'disabled'}>${icon('pdf')} PDF de la setlist</button></div>
+        <p class="note set-sum">Durée : <b>${fmtLong(setlistDuration(sl, this.songs))}</b> avec les pauses · Pause entre les morceaux (mode concert) : <select data-act="gap" class="sel-sm">${GAPS.map((g) => `<option value="${g}" ${(sl.gap ?? 10) === g ? 'selected' : ''}>${g ? `${g} s` : 'aucune'}</option>`).join('')}</select></p>
         <ol class="set-list">${items || '<li class="note" style="padding:16px 4px">Ajoute des morceaux ci-dessous.</li>'}</ol>
         ${others.length ? `<p class="section-title">Ajouter</p><ul class="songs">${others.map((s) => `<li class="song-row" data-add="${s.id}"><div class="t"><b>${esc(s.title)}</b><span>${esc(s.artist || '')}</span></div><div class="meta"></div><span class="icon-btn">${icon('plus')}</span></li>`).join('')}</ul>` : ''}
       </main>`;
@@ -304,6 +308,10 @@ export class SetlistsView {
   }
 
   async save() { await db.putSetlist(this.current); }
+
+  async onChange(e) {
+    if (e.target.dataset.act === 'gap' && this.current) { this.current.gap = +e.target.value; await this.save(); this.render(); }
+  }
 
   async onClick(e) {
     const open = e.target.closest('[data-open]');
@@ -332,12 +340,21 @@ export class SetlistsView {
     else if (a === 'remove') { sl.songs.splice(i, 1); await this.save(); this.render(); }
     else if (a === 'play-i') this.app.playFromSetlist(sl, i);
     else if (a === 'start') this.app.playFromSetlist(sl, 0);
+    else if (a === 'concert') this.app.playFromSetlist(sl, 0, { concert: true });
+    else if (a === 'note') {
+      const id = sl.songs[i];
+      const v = await askName('Note de scène', sl.notes?.[id] || '', { optional: true, label: 'Ce qu’il faut te rappeler (capo 2, intro seul…)' });
+      if (v == null) return;
+      sl.notes = { ...(sl.notes || {}) };
+      if (v) sl.notes[id] = v; else delete sl.notes[id];
+      await this.save(); this.render();
+    }
     else if (a === 'pdf') this.app.printSetlist(sl);
   }
 }
 
-export async function askName(title, value = '') {
-  const { done } = dialog(`<form method="dialog"><h2>${esc(title)}</h2><label class="field">Nom<input type="text" name="n" value="${esc(value)}" required autofocus></label>
+export async function askName(title, value = '', { optional = false, label = 'Nom' } = {}) {
+  const { done } = dialog(`<form method="dialog"><h2>${esc(title)}</h2><label class="field">${esc(label)}<input type="text" name="n" value="${esc(value)}" ${optional ? '' : 'required'} autofocus></label>
     <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" value="ok">Valider</button></div></form>`, {
     onOpen: (d, close) => {
       const f = d.querySelector('form');

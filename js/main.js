@@ -221,7 +221,7 @@ class App extends EventTarget {
       let ctx = {};
       if (params.get('set')) {
         const sl = (await db.allSetlists()).find((x) => x.id === params.get('set'));
-        if (sl) ctx = { setlist: sl, index: +params.get('i') || 0 };
+        if (sl) ctx = { setlist: sl, index: +params.get('i') || 0, concert: params.get('concert') === '1', auto: params.get('auto') === '1' };
       }
       this.view = new PlayerView(this);
       document.title = `${song.title} · MusiMix`;
@@ -271,6 +271,11 @@ class App extends EventTarget {
         if (a === 'tour') { try { localStorage.removeItem('mmx-tour'); } catch { /* */ } toast('La visite se lancera à la prochaine ouverture de la préparation'); }
       });
       this.mount(el);
+    } else if (name === 'journal' && this.isAdmin) {
+      const { JournalView } = await import('./views/journal.js');
+      this.view = new JournalView(this);
+      document.title = 'Journal de pratique · MusiMix';
+      await this.view.open();
     } else if (name === 'biblio') {
       this.view = new LibraryView(this);
       document.title = 'Bibliothèque · MusiMix';
@@ -281,9 +286,11 @@ class App extends EventTarget {
     }
   }
 
-  playFromSetlist(sl, i) {
+  playFromSetlist(sl, i, { concert = false, auto = false } = {}) {
     if (i < 0 || i >= sl.songs.length) return;
-    this.go(`#/play/${sl.songs[i]}?set=${sl.id}&i=${i}`);
+    // en concert, on reste en concert d'un morceau à l'autre (y compris avec la pédale)
+    if (!concert && this.view?.concert && this.view.ctx?.setlist?.id === sl.id) { concert = true; auto = true; }
+    this.go(`#/play/${sl.songs[i]}?set=${sl.id}&i=${i}${concert ? '&concert=1' : ''}${auto ? '&auto=1' : ''}`);
   }
 
   // ─────────────────────────────────────────────────────── import ──
