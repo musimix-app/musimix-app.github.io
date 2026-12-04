@@ -165,7 +165,7 @@ export class LooperView {
       else if (!silent) toast(`Entrée : ${inp.label}`, 1500);
       // les noms réels des micros n'apparaissent qu'après l'autorisation
       if (!hasNativeInputs() && !this._relisted) { this._relisted = true; this.inputs = await listInputs(); }
-    } catch (err) { toast('Entrée impossible à ouvrir : ' + (err.message || err), 6000); }
+    } catch (err) { console.warn('[looper] entrée', err); toast(/permission|NotAllowed/i.test(err?.name + err?.message) ? 'Le micro n’est pas autorisé : autorise-le dans les réglages du navigateur' : 'Entrée impossible à ouvrir : touche-la à nouveau', 5000); }
     this.renderInputs();
   }
 

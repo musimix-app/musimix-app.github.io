@@ -114,7 +114,8 @@ async function openNative(ctx, input, onChunk, onLevel) {
   };
 }
 
-let workletReady = null;
+// le module se charge une fois PAR contexte audio (un nouveau contexte en a besoin à son tour)
+const workletReady = new WeakMap();
 async function openWeb(ctx, input, onChunk, onLevel) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Ce navigateur ne donne pas accès au micro');
   const ask = (deviceId) => navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
@@ -131,8 +132,8 @@ async function openWeb(ctx, input, onChunk, onLevel) {
       catch { stream = await ask(null); note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil'; }
     } else note = 'Attention : c’est le micro des écouteurs Bluetooth qui enregistre (son médiocre). Mieux : enlève-les ou prends des écouteurs à fil';
   } else if (input.bt) note = 'Micro Bluetooth : son médiocre (qualité téléphone). Choisis plutôt « Micro du téléphone »';
-  if (!workletReady) workletReady = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
-  await workletReady;
+  if (!workletReady.has(ctx)) workletReady.set(ctx, ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))).catch((e) => { workletReady.delete(ctx); throw e; }));
+  await workletReady.get(ctx);
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'mmx-cap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
   const mute = ctx.createGain(); mute.gain.value = 0;
