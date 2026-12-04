@@ -47,7 +47,7 @@ export class HomeView {
       </header>
       <main class="home">
         <div class="home-hero">
-          <span class="home-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          
           <h1>${hello()}<span>.</span></h1>
           <p>Qu’est-ce qu’on joue aujourd’hui ?</p>
         </div>
