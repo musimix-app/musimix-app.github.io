@@ -13,6 +13,9 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTimestamp;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.util.Base64;
 
 import com.getcapacitor.JSArray;
@@ -118,6 +121,11 @@ public class AudioInPlugin extends Plugin {
             .build();
         if (r.getState() != AudioRecord.STATE_INITIALIZED) { r.release(); return null; }
         if (dev != null) r.setPreferredDevice(dev);
+        // aucun traitement automatique : ni volume automatique (il fait monter le son jusqu'à saturer), ni anti-bruit, ni anti-écho
+        int sid = r.getAudioSessionId();
+        try { if (AutomaticGainControl.isAvailable()) { AutomaticGainControl a = AutomaticGainControl.create(sid); if (a != null) a.setEnabled(false); } } catch (Exception ignored) {}
+        try { if (NoiseSuppressor.isAvailable()) { NoiseSuppressor n = NoiseSuppressor.create(sid); if (n != null) n.setEnabled(false); } } catch (Exception ignored) {}
+        try { if (AcousticEchoCanceler.isAvailable()) { AcousticEchoCanceler e = AcousticEchoCanceler.create(sid); if (e != null) e.setEnabled(false); } } catch (Exception ignored) {}
         return r;
     }
 

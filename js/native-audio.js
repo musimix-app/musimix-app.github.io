@@ -23,7 +23,7 @@ function bind() {
 }
 
 // Réglage qui marche (fréquence, nombre de voies), retenu sur l'appareil
-const CFG_KEY = 'mmx-in-cfg';
+const CFG_KEY = 'mmx-in-cfg2'; // v2 : l'ancien réglage retenu pouvait être une source avec volume automatique (saturation)
 const peekLevels = (ms) => new Promise((res) => {
   let mx = 0, got = 0;
   const f = (lv) => { got++; for (const v of lv.peak || []) mx = Math.max(mx, v); };
@@ -45,8 +45,10 @@ async function startSmart() {
   const maxCh = Math.max(2, ...(usb.channelCounts || []));
   const tries = [];
   if (saved && saved.dev === usb.name) tries.push({ rate: saved.rate, channels: saved.channels, ...(saved.source != null ? { source: saved.source } : {}) });
-  // sources Android : 9 = son brut, 6 = reconnaissance vocale (sans traitement non plus), 1 = micro, 5 = caméscope, 0 = par défaut
-  for (const src of [undefined, 9, 6, 1, 5, 0]) for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch, ...(src != null ? { source: src } : {}) });
+  // d'abord toujours le son brut (aucun traitement), à toutes les fréquences et voies
+  for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch });
+  // autres sources (6 = reconnaissance vocale, 1 = micro) : seulement pour les 8 voies du Multitrack, en dernier recours
+  if (maxCh > 2) for (const src of [6, 1]) for (const r of rs) tries.push({ rate: r, channels: maxCh, source: src });
   let first = null;
   for (const t of tries) {
     // ancienne appli (sans choix de source) : inutile d'essayer les sources
@@ -56,6 +58,7 @@ async function startSmart() {
     if (!first) first = { st, t };
     const { mx, got } = await peekLevels(700);
     if (mx > 0 || !got) {
+      if (!mx) return { ...st, tried: t }; // rien entendu (tu ne jouais pas) : on ne retient rien
       try { localStorage.setItem(CFG_KEY, JSON.stringify({ dev: usb.name, rate: t.rate, channels: t.channels, source: st.source ?? t.source })); } catch { /* */ }
       return { ...st, tried: t };
     }
