@@ -249,8 +249,8 @@ export class PlayerView {
           <div class="t-quick">
             <button class="icon-btn q-only" data-act="key" aria-label="Transposer" title="Transposer">${icon('sync')}<small class="ql" data-r="q-key">Transposer</small></button>
             <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse"><b class="rv">1×</b><small class="ql">Vitesse</small></button>
-            <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
             <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}<small class="ql">Enregistrer</small></button>
+            <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
             <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}<small class="ql">Boucle</small></button>
           </div>
           <div class="t-views">
