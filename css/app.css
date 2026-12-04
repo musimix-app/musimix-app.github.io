@@ -2447,3 +2447,6 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .t-views { gap: 8px; align-items: center; }
 @media (max-width: 380px) { .mode-btn .mb-txt small { display: none; } .mode-btn .mb-ico { width: 28px; height: 28px; } .mode-btn { gap: 6px; } .mix-btn { padding: 5px 9px !important; } }
 .t-views-r { display: contents; }
+/* grille : toucher une mesure répond tout de suite (pas d'attente « double-tap ») */
+.mbar { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.mbar:active { background: color-mix(in srgb, var(--chord) 10%, transparent); }
