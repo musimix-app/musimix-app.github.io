@@ -196,6 +196,47 @@ function recognize(c, bass = null) {
 const cos = (a, b) => { let d = 0, n1 = 0, n2 = 0; for (let i = 0; i < 12; i++) { d += a[i] * b[i]; n1 += a[i] * a[i]; n2 += b[i] * b[i]; } return n1 && n2 ? d / Math.sqrt(n1 * n2) : 0; };
 
 /**
+ * Suite jouée plusieurs fois (jeu libre) : la durée d'un tour se mesure directement sur la répétition
+ * (accords qui reviennent, puis attaques au centième près), bien plus juste qu'un tempo estimé
+ * (une erreur de 5 % sur le tempo = un temps en trop sur 4 mesures).
+ */
+async function repeatLength(seg, env, fps) {
+  const dur = seg.length / ANALYSIS_SR;
+  if (dur < 4) return null;
+  const { frames, fps: cf } = await chromaFrames(seg, 55, 1800);
+  const nrm = frames.map((c) => { let n = 0; for (const v of c) n += v * v; n = Math.sqrt(n) || 1; return c.map((v) => v / n); });
+  const lo = Math.round(1.6 * cf), hi = Math.floor((dur / 1.8) * cf);
+  if (hi <= lo) return null;
+  const sim = [];
+  for (let L = lo; L <= hi; L++) {
+    let s = 0, n = 0;
+    for (let i = 0; i + L < nrm.length; i++) { let d = 0; for (let k = 0; k < 12; k++) d += nrm[i][k] * nrm[i + L][k]; s += d; n++; }
+    sim.push([L, n ? s / n : 0]);
+  }
+  const mx = Math.max(...sim.map((v) => v[1]));
+  const med = [...sim.map((v) => v[1])].sort((p, q) => p - q)[sim.length >> 1];
+  // une vraie répétition ressort nettement du reste (pas juste « des accords voisins »)
+  if (mx < 0.9 || (mx - med) / Math.max(1e-6, 1 - med) < 0.5) return null;
+  // le plus petit décalage qui revient presque aussi bien (les multiples 2T, 3T reviennent aussi)
+  const peaks = sim.filter(([L, v], i) => v >= mx - 0.025 && v >= (sim[i - 1]?.[1] ?? 0) && v >= (sim[i + 1]?.[1] ?? 0));
+  if (!peaks.length) return null;
+  const T0 = peaks[0][0] / cf;
+  // affinage sur les attaques (23 ms), ±5 %
+  const e = env, a = Math.round(T0 * 0.95 * fps), b = Math.round(T0 * 1.05 * fps);
+  let best = -1, bl = Math.round(T0 * fps); const sc = [];
+  for (let L = a; L <= b; L++) {
+    let s = 0, n1 = 0, n2 = 0;
+    for (let i = 0; i + L < e.length; i++) { s += e[i] * e[i + L]; n1 += e[i] * e[i]; n2 += e[i + L] * e[i + L]; }
+    const v = n1 && n2 ? s / Math.sqrt(n1 * n2) : 0;
+    sc[L - a] = v;
+    if (v > best) { best = v; bl = L; }
+  }
+  let Lf = bl; const k = bl - a;
+  if (k > 0 && k < sc.length - 1) { const y0 = sc[k - 1], y1 = sc[k], y2 = sc[k + 1], d = y0 - 2 * y1 + y2; if (d) Lf = bl + 0.5 * (y0 - y2) / d; }
+  return best > 0.25 ? Lf / fps : T0;
+}
+
+/**
  * Analyse complète d'une première boucle jouée librement (deux appuis).
  * x : signal mono, sr : sa fréquence. Rend { start, bpm, beatsPerBar, bars, loopLen, chords, key, twice } ou { error }.
  * opts.bpm / opts.bars / opts.beatsPerBar forcent une valeur (réglage à la main après coup).
@@ -257,6 +298,36 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
     const h = bars / 2; let s = 0;
     for (let b = 0; b < h; b++) s += cos(barInfo[b].chroma, barInfo[b + h].chroma);
     twice = s / h > 0.9;
+  }
+  // jeu libre, suite jouée plusieurs fois : tour mesuré sur la répétition elle-même
+  if (!opts.bpm && !opts.bars) {
+    const T = await repeatLength(seg, env, fps).catch(() => null);
+    const n = T ? Math.floor((act.end - act.start) / T + 0.12) : 0;
+    if (T && n >= 2) {
+      // nombre de mesures du tour : celui qui donne le tempo le plus proche de l'estimation
+      // nombre de mesures du tour : la grille de temps qui tombe le mieux sur tes attaques (4 mesures un peu favorisées)
+      let me = 0; for (const v of env) me += v; me = me / env.length || 1;
+      const comb = (per) => { const p = per * fps; let sm = 0, k = 0; for (let x = 0; x < env.length - 1; x += p, k++) { const i = Math.round(x); sm += Math.max(env[i - 1] || 0, env[i], env[i + 1] || 0); } return k ? sm / k / me : 0; };
+      let c = null;
+      for (const v of [1, 2, 3, 4, 6, 8, 12, 16]) {
+        const b = (60 * v * beatsPerBar) / T;
+        if (b < 55 || b > 190) continue;
+        const prior = Math.exp(-0.5 * (Math.log2(b / 100) / 0.6) ** 2) * (v === 4 ? 1.12 : v === 2 || v === 8 ? 1.04 : 1);
+        const sc = comb(60 / b) * prior;
+        if (!c || sc > c.sc) c = { v, b, sc };
+      }
+      if (c) {
+        const per = T / (c.v * beatsPerBar);
+        const index = n >= 3 ? n - 2 : n - 1;
+        const off = index * T;
+        const grid2 = Array.from({ length: c.v * beatsPerBar + 1 }, (_, i) => off + i * per);
+        const info = await barChords(seg, grid2, beatsPerBar, c.v);
+        const cch = info.map((x) => x.chords);
+        const ck = keyOf(cch.flat().filter(Boolean));
+        return { start: act.start, end: act.end, taps: act.taps, bpm: 60 / per, period: per, beatsPerBar, bars: n * c.v, loopLen: T, chords: cch, key: ck || key, twice: false, density: 0,
+          cycle: { bars: c.v, count: n, index, start: act.start + off, chords: cch, measured: true } };
+      }
+    }
   }
   // suite jouée plusieurs fois ? Le 1er tour sert à se lancer : on garde un tour du milieu
   // (ou le dernier s'il n'y en a que deux), qui démarre avec la résonance du tour d'avant.
