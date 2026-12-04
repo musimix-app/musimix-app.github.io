@@ -275,7 +275,9 @@ export class LooperView {
     this._trackSig = sig;
     const sel = (k, list, v) => `<select data-k="${k}" class="sel-sm">${list.map(([id, l]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     let na = 0;
-    box.innerHTML = e.tracks.map((t) => `
+    // couches dans l'ordre (1, 2, 3…), puis l'accompagnement
+    const shown = [...e.tracks.filter((t) => t.kind === 'audio'), ...e.tracks.filter((t) => t.kind !== 'audio')];
+    box.innerHTML = shown.map((t) => `
       <article class="lp-tk k-${t.kind}" data-t="${t.id}" style="--tc:${t.color}">
         <div class="lp-tk-h">
           <span class="lp-tk-ic">${t.kind === 'audio' ? `<b>${++na}</b>` : icon(t.kind === 'drums' ? 'drum' : t.kind === 'bass' ? 'bass' : 'pad')}</span>
