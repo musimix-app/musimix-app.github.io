@@ -2455,3 +2455,15 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .strip .lbl-take svg { width: 11px; height: 11px; flex: none; opacity: .7; }
 .take-target { display: grid; gap: 6px; margin: 10px 0; }
 .take-target label { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+
+/* Enregistrer le morceau (choix des pistes) */
+.mix-export { display: flex; justify-content: center; margin-top: 10px; }
+.mix-export .btn .i { width: 16px; height: 16px; }
+.export-dlg .exp-tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 8px 0 14px; }
+.export-dlg .exp-tracks label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 10px; }
+.export-dlg .exp-tracks i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.export-dlg h3 { font-size: 15px; margin: 6px 0; }
+.export-dlg .exp-out { display: grid; gap: 8px; margin-bottom: 10px; }
+.export-dlg .exp-out label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; }
+.export-dlg .exp-out input { margin-top: 4px; }
+.export-dlg .exp-fmt { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 10px; }

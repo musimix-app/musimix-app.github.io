@@ -816,7 +816,7 @@ export class PlayerView {
       m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') : '<p class="note">Aucune piste audio.</p>';
       let n = m.nextElementSibling;
       if (!n?.classList.contains('mixer-note')) { n = document.createElement('div'); n.className = 'mixer-note'; m.after(n); }
-      n.innerHTML = emptyNote;
+      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
     });
     this.el.querySelectorAll('.presets').forEach((p) => { p.innerHTML = presetHtml; });
     this.el.querySelectorAll('.strip').forEach((strip) => this.bindStrip(strip));
@@ -2215,6 +2215,65 @@ export class PlayerView {
     ]);
   }
 
+  /** « Enregistrer le morceau » : on choisit les pistes, puis un fichier audio mélangé, un pack MusiMix ou un nouveau morceau. */
+  async exportDialog() {
+    const s = this.song;
+    const all = sortStems(s.stems).filter((st) => !isEmptyStem(st));
+    if (!all.length) { toast('Aucune piste audio dans ce morceau'); return; }
+    const solo = all.some((st) => s.mix[st.id]?.solo);
+    const heard = (st) => { const m = s.mix[st.id] || {}; return solo ? !!m.solo : !m.mute; };
+    const hasTake = all.some((st) => st.kind === 'take');
+    const d = dialog(`<form method="dialog" class="dlg export-dlg"><h2>Enregistrer le morceau</h2>
+      <p class="note">Coche les pistes à garder. Elles sont prises avec leur volume du mixage.</p>
+      <div class="exp-tracks">${all.map((st) => `<label><input type="checkbox" name="t" value="${st.id}" ${heard(st) ? 'checked' : ''}> <i style="background:${STEM_KINDS[st.kind]?.color || 'var(--c-other)'}"></i> ${esc(st.label)}</label>`).join('')}</div>
+      <h3>Ce que tu veux obtenir</h3>
+      <div class="exp-out">
+        <label><input type="radio" name="out" value="audio" checked> <span><b>Un fichier audio</b><br><small class="note">toutes les pistes cochées mélangées, à écouter ou envoyer</small></span></label>
+        <label><input type="radio" name="out" value="pack"> <span><b>Un pack MusiMix (ZIP)</b><br><small class="note">pistes séparées + paroles et accords, à rouvrir dans MusiMix (« Importer »)</small></span></label>
+        <label><input type="radio" name="out" value="copy"> <span><b>Un nouveau morceau dans ma bibliothèque</b><br><small class="note">copie avec seulement ces pistes, séparées, retouchables</small></span></label>
+      </div>
+      <div class="exp-fmt"><span class="note">Format :</span> <label><input type="radio" name="fmt" value="wav" checked> WAV (meilleure qualité)</label>${opusSupported() ? ' <label><input type="radio" name="fmt" value="ogg"> Léger (.ogg, 10× plus petit)</label>' : ''}</div>
+      <label class="field">Nom<input name="nm" value="${esc(`${s.title || 'Morceau'}${hasTake ? ' (ma version)' : ''}`)}" maxlength="80"></label>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
+    const f = d.el.querySelector('form');
+    const sync = () => { d.el.querySelector('.exp-fmt').style.display = f.out.value === 'audio' ? '' : 'none'; };
+    f.querySelectorAll('[name="out"]').forEach((r) => r.addEventListener('change', sync)); sync();
+    if ((await d.done) !== 'ok') return;
+    const ids = [...f.querySelectorAll('[name="t"]:checked')].map((x) => x.value);
+    if (!ids.length) { toast('Coche au moins une piste'); return; }
+    const out = f.out.value, nm = f.nm.value.trim() || s.title || 'Morceau';
+    const safe = nm.replace(/[\\/:*?"<>|]+/g, '_');
+    try {
+      if (out === 'audio') {
+        const t = toast('Mélange des pistes…', 120000);
+        const { mixdown } = await import('../mixdown.js');
+        const r = await mixdown(s, ids, (x) => toast(`Mélange des pistes… ${Math.round(x * 100)} %`, 120000));
+        void t;
+        let blob, ext;
+        if (f.fmt?.value === 'ogg') { toast('Compression…', 120000); blob = await encodeOpus(r.channels, r.sampleRate, { bitrate: 192000 }); ext = 'ogg'; }
+        else { blob = encodeWav(r.channels, r.sampleRate, 16); blob = blob instanceof Blob ? blob : new Blob([blob], { type: 'audio/wav' }); ext = 'wav'; }
+        await download(blob, `${safe}.${ext}`);
+        toast(`Fichier prêt : ${safe}.${ext}`, 5000);
+      } else if (out === 'pack') {
+        toast('Préparation du pack…', 60000);
+        const { blob, name } = await exportPack(s, { ids, name: nm });
+        await download(blob, name);
+        toast(`Pack prêt : ${name}`, 5000);
+      } else {
+        toast('Copie du morceau…', 60000);
+        const { duplicateSong } = await import('../songs.js');
+        const copy = await duplicateSong(s, nm);
+        // les ids sont gardés par la copie : on retire les pistes non cochées (et les pistes vides)
+        const keep = new Set(ids);
+        for (const st of copy.stems) if (!keep.has(st.id)) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete copy.mix[st.id]; }
+        copy.stems = copy.stems.filter((st) => keep.has(st.id));
+        for (const id of ids) copy.mix[id] = { ...(copy.mix[id] || { vol: 1, pan: 0 }), mute: false, solo: false };
+        await db.putSong(copy);
+        toast(`« ${copy.title} » ajouté à ta bibliothèque`, 6000);
+      }
+    } catch (err) { toast(`Échec : ${err.message}`, 7000); }
+  }
+
   /** Recaler une prise : la décaler de quelques millisecondes (et, au choix, les prochaines prises aussi). */
   async nudgeTake(id) {
     const s = this.song, st = s.stems.find((x) => x.id === id);
@@ -3226,6 +3285,7 @@ export class PlayerView {
             if (this.r20On) this.r20Start(true); else { this.r20Stop(); toast('R20 : pilotage coupé'); }
           } },
           { head: 'Finaliser et partager' },
+          { icon: 'download', label: 'Enregistrer le morceau (choisir les pistes)…', action: () => this.exportDialog() },
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
           this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
@@ -3254,6 +3314,7 @@ export class PlayerView {
         if (this.prog) this.progressStart(true);
         break;
       }
+      case 'export-song': this.closeSheets?.(); this.exportDialog(); break;
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
       case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;

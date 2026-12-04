@@ -78,7 +78,9 @@ async function addStem(song, blob, name, kind, { multi = false } = {}) {
   let k = kind || stemKind(name), label = STEM_KINDS[k]?.label;
   // plusieurs pistes d'un même enregistrement (TRACK01.WAV…) : chacune garde le nom de son fichier
   if (!k) { if (multi) { k = 'other'; label = labelFromName(name); } else k = 'mix'; }
-  song.stems.push({ id: uid(), kind: k, label: label || STEM_KINDS[k]?.label || k, blobId, name, mime: blob.type || mimeOf(name), size: blob.size });
+  const st = { id: uid(), kind: k, label: label || STEM_KINDS[k]?.label || k, blobId, name, mime: blob.type || mimeOf(name), size: blob.size };
+  song.stems.push(st);
+  return st;
 }
 
 /** Deux pistes du même type (deux guitares…) : chacune prend le nom de son fichier pour qu'on s'y retrouve. */
@@ -220,15 +222,25 @@ export async function importPack(zipFile) {
   if (lrc && (!json || !song.doc.lines.some((l) => l.s != null))) applyLRC(song, await lrc.text());
   const stemMap = meta?.stems || {};
   const audio = entries.filter((x) => AUDIO_EXT.test(x.name) && !/(^|\/)(__MACOSX\/|\._)/.test(x.name));
+  const tracks = Array.isArray(meta?.tracks) ? meta.tracks : null;
+  const mixOf = {};
   for (const e of audio) {
-    const declared = Object.entries(stemMap).find(([, f]) => f === e.base || f === e.name)?.[0];
+    const tr = tracks?.find((t) => t.file === e.base || t.file === e.name);
+    const declared = tr?.kind || Object.entries(stemMap).find(([, f]) => f === e.base || f === e.name)?.[0];
     const blob = await e.blob(mimeOf(e.name));
-    await addStem(song, blob, e.base, declared || stemKind(e.base), { multi: audio.length > 1 });
+    const st = await addStem(song, blob, e.base, declared || stemKind(e.base), { multi: audio.length > 1 });
+    if (tr) {
+      if (tr.label) st.label = tr.label;
+      if (tr.take) st.take = tr.take;
+      if (tr.sep) st.sep = tr.sep;
+      mixOf[st.id] = { vol: tr.vol ?? 1, mute: !!tr.mute, solo: false, pan: tr.pan ?? 0 };
+    }
   }
-  nameTwins(song);
+  if (!tracks) nameTwins(song);
   if (!song.title) Object.assign(song, guessTitleArtist(zipFile.name));
   if (!song.duration && song.stems.length) song.duration = await audioDuration(await db.getBlob(song.stems[0].blobId));
   finalize(song);
+  if (tracks) Object.assign(song.mix, mixOf);
   await db.putSong(song);
   return song;
 }
@@ -404,29 +416,35 @@ function finalize(song) {
   fillLineEnds(song.doc.lines);
 }
 
-export async function exportPack(song) {
+export async function exportPack(song, { ids = null, name: packName = null } = {}) {
   const files = [];
   const safe = (s) => (s || 'morceau').replace(/[\\/:*?"<>|]+/g, '_').trim();
   const title = safe(song.title);
-  const stems = {};
+  const stems = {}, tracks = [], used = new Set();
   for (const st of song.stems) {
+    if (ids && !ids.includes(st.id)) continue;
     const blob = await db.getBlob(st.blobId);
     if (!blob) continue;
     const ext = (st.name?.split('.').pop() || 'mp3').toLowerCase();
-    const name = `${title} (${st.label}).${ext}`;
-    stems[st.kind === 'mix' ? 'mix' : st.kind] = name;
+    let name = `${title} (${safe(st.label)}).${ext}`;
+    for (let i = 2; used.has(name); i++) name = `${title} (${safe(st.label)} ${i}).${ext}`;
+    used.add(name);
+    if (!stems[st.kind]) stems[st.kind === 'mix' ? 'mix' : st.kind] = name;
+    // chaque piste avec son nom et son réglage de mixage (rouvert tel quel dans MusiMix)
+    const m = song.mix?.[st.id] || {};
+    tracks.push({ file: name, kind: st.kind, label: st.label, vol: m.vol ?? 1, mute: !!m.mute, pan: m.pan ?? 0, ...(st.take ? { take: st.take } : {}), ...(st.sep ? { sep: st.sep } : {}) });
     files.push({ name, data: blob });
   }
   const doc = { ...song.doc, meta: { ...song.doc.meta, title: song.title, artist: song.artist, key: song.key, capo: song.capo, bpm: song.bpm } };
   const json = docToSongJson(doc, {
     duration: song.duration, beats: song.beats, downbeats: song.downbeats, chordsDetected: song.detectedChords, stems, lang: song.lang,
-    peaks: song.peaks || undefined, analysis: song.analysis || undefined,
+    peaks: song.peaks || undefined, analysis: song.analysis || undefined, tracks,
   });
   files.push({ name: 'song.json', data: JSON.stringify(json) });
   files.push({ name: `${title}.cho`, data: toChordPro(doc) });
   if (doc.lines.some((l) => l.s != null)) files.push({ name: `${title}.lrc`, data: toLRC(doc) });
   const zip = await writeZip(files);
-  return { blob: zip, name: `${song.artist ? safe(song.artist) + ' - ' : ''}${title}.zip` };
+  return { blob: zip, name: packName ? `${safe(packName)}.zip` : `${song.artist ? safe(song.artist) + ' - ' : ''}${title}.zip` };
 }
 
 export async function download(blob, name) {
