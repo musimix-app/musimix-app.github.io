@@ -145,8 +145,7 @@ export class LoopEngine extends EventTarget {
   /** Écouteurs Bluetooth : micro ouvert = écouteurs en mode « appel » (son étouffé). On le ferme quand tu ne fais qu'écouter. */
   get releaseMic() {
     const m = this.prefs.micRelease || 'auto';
-    // « auto » : sur Android dans le navigateur, toujours (le nom des écouteurs Bluetooth n'est pas toujours visible)
-    return m === 'on' || (m === 'auto' && !hasNativeInputs() && (!!this.btSeen || /Android/i.test(navigator.userAgent)));
+    return m === 'on' || (m === 'auto' && !!this.btSeen && !hasNativeInputs());
   }
   idleMic(delay = 300) {
     clearTimeout(this._relT);
