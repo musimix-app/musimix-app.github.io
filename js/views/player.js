@@ -255,7 +255,7 @@ export class PlayerView {
           </div>
           <div class="t-views">
             <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
-            <button class="icon-btn only-m" data-act="sheet-mix" aria-label="Mixage">${icon('mix')}</button>
+            <button class="icon-btn only-m mix-btn" data-act="sheet-mix" aria-label="Mixage des pistes">${icon('mix')}<small>Pistes</small></button>
             <button class="icon-btn only-m" data-act="sheet-opts" aria-label="Réglages du morceau">${icon('settings')}</button>
           </div>
         </div>
@@ -2491,7 +2491,13 @@ export class PlayerView {
     this.el.querySelectorAll('[data-inst]').forEach((b) => b.classList.toggle('on', b.dataset.inst === this.instrument));
     this.el.querySelectorAll('[data-act="chord-sound"]').forEach((x) => { x.innerHTML = this.soundOptions(); });
     const mb = this.el.querySelector('.mode-btn');
-    if (mb) mb.innerHTML = icon(MODE_ICONS[this.mode] || 'lyrics') + `<small>${MODE_NAMES[this.mode] || ''}</small>`;
+    if (mb) {
+      // bouton « Affichage » bien visible : on voit ce qui est affiché, et la flèche montre qu'on peut changer
+      mb.innerHTML = `<span class="mb-ico">${icon(MODE_ICONS[this.mode] || 'lyrics')}</span><span class="mb-txt"><small>Affichage</small><b>${MODE_NAMES[this.mode] || ''}</b></span><span class="mb-chev" aria-hidden="true">${icon('chev')}</span>`;
+      // les premières fois, il « respire » un peu pour se faire remarquer
+      let seen = 0; try { seen = +localStorage.getItem('mmx-modebtn-seen') || 0; } catch { /* */ }
+      if (seen < 3 && !this._mbHinted) { this._mbHinted = true; mb.classList.add('hint'); try { localStorage.setItem('mmx-modebtn-seen', String(seen + 1)); } catch { /* */ } setTimeout(() => mb.classList.remove('hint'), 4200); }
+    }
   }
 
   setInstrument(inst, save = true) {
