@@ -2067,7 +2067,7 @@ export class PlayerView {
 
   async startTake(opts) {
     const multi = opts.inputs?.length && this._na?.nativeAudio();
-    const rec = multi ? new this._na.NativeTake(this.engine, opts.inputs) : new TakeRecorder(this.engine, { micId: (await this.app.prefs())?.micId || null });
+    const rec = multi ? new this._na.NativeTake(this.engine, opts.inputs) : new TakeRecorder(this.engine, { micId: (await this.app.prefs())?.micId || null, lagMs: (await this.app.prefs())?.takeLagMs || 0 });
     try { await rec.open(); } catch (err) {
       rec.cancel();
       toast(multi ? `Entrées de la carte son : ${err.message}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
@@ -2201,6 +2201,7 @@ export class PlayerView {
         const v = inp.value.trim(); if (!v) return;
         st.label = v; await db.putSong(s); this.renderMixer();
       } },
+      { icon: 'sync', label: 'Recaler (avancer / retarder)', action: () => this.nudgeTake(id) },
       ...(!st.take?.group ? [{ icon: 'rec', label: 'Refaire un passage', action: () => this.takeDialog({ target: id }) }] : []),
       { icon: 'rec', label: 'Nouvelle prise (piste en plus)', action: () => this.takeDialog() },
       '-',
@@ -2212,6 +2213,59 @@ export class PlayerView {
         toast('Prise supprimée');
       } },
     ]);
+  }
+
+  /** Recaler une prise : la décaler de quelques millisecondes (et, au choix, les prochaines prises aussi). */
+  async nudgeTake(id) {
+    const s = this.song, st = s.stems.find((x) => x.id === id);
+    if (!st) return;
+    let ms = 0;
+    const d = dialog(`<form method="dialog" class="dlg"><h2>Recaler « ${esc(st.label)} »</h2>
+      <p class="note">Si ta prise arrive après la musique, avance-la. Si elle arrive avant, retarde-la. Valide, écoute, et recommence si besoin.</p>
+      <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin:14px 0;flex-wrap:wrap">
+        <button type="button" class="btn ghost" data-ms="20">Avancer 20</button><button type="button" class="btn ghost" data-ms="5">5</button>
+        <output data-r="v" style="min-width:110px;text-align:center;font-weight:600">0 ms</output>
+        <button type="button" class="btn ghost" data-ms="-5">5</button><button type="button" class="btn ghost" data-ms="-20">Retarder 20</button>
+      </div>
+      <label><input type="checkbox" name="next" checked> Recaler pareil mes prochaines prises</label>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Valider</button></div></form>`);
+    const out = d.el.querySelector('[data-r="v"]');
+    d.el.querySelectorAll('[data-ms]').forEach((b) => b.addEventListener('click', () => {
+      ms = Math.max(-500, Math.min(500, ms + +b.dataset.ms));
+      out.textContent = ms === 0 ? '0 ms' : ms > 0 ? `avancée de ${ms} ms` : `retardée de ${-ms} ms`;
+    }));
+    if ((await d.done) !== 'ok' || !ms) return;
+    const next = d.el.querySelector('[name="next"]').checked;
+    toast('Recalage…', 20000);
+    try {
+      const group = st.take?.group;
+      const list = group ? s.stems.filter((x) => x.take?.group === group) : [st];
+      for (const x of list) {
+        const old = await db.getBlob(x.blobId);
+        const buf = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await old.arrayBuffer());
+        const sr = buf.sampleRate, k = Math.round(ms / 1000 * sr);
+        const chs = [];
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+          const src = buf.getChannelData(c), o = new Float32Array(src.length);
+          if (k > 0) o.set(src.subarray(k)); else o.set(src.subarray(0, src.length + k), -k);
+          chs.push(o);
+        }
+        let blob, name = x.name;
+        if (/wav/.test(x.mime || '') || !opusSupported()) { blob = encodeWav(chs, sr, group ? 24 : 16); blob = blob instanceof Blob ? blob : new Blob([blob], { type: 'audio/wav' }); if (!/\.wav$/.test(name || '')) name = 'ma-prise.wav'; }
+        else { blob = await encodeOpus(chs, sr, { bitrate: 96000 }); name = 'ma-prise.ogg'; }
+        const blobId = await db.putBlob(blob), oldId = x.blobId;
+        const tk = x.take || {};
+        Object.assign(x, { blobId, name, mime: blob.type, size: blob.size, take: { ...tk, from: tk.from != null ? Math.max(0, tk.from - ms / 1000) : tk.from, to: tk.to != null ? tk.to - ms / 1000 : tk.to, nudged: (tk.nudged || 0) + ms } });
+        db.deleteBlob(oldId).catch(() => {});
+      }
+      await db.putSong(s);
+      if (next) { const p = await this.app.prefs(); await this.app.setPref('takeLagMs', (p?.takeLagMs || 0) + ms); }
+      const pos = this.engine.currentTime;
+      await this.loadAudio();
+      this.engine.seek(Math.max(0, pos - 2));
+      this.renderMixer();
+      toast(`« ${st.label} » ${ms > 0 ? `avancée de ${ms}` : `retardée de ${-ms}`} ms${next ? ' · les prochaines prises aussi' : ''}`, 5000);
+    } catch (err) { toast(`Échec du recalage : ${err.message}`, 6000); }
   }
 
   /** Prise sur plusieurs entrées : une piste par entrée (WAV 24 bits), nommée comme l'entrée. */

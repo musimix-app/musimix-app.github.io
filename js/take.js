@@ -20,9 +20,10 @@ const WORKLET = `class Rec extends AudioWorkletProcessor {
 registerProcessor('mm-rec', Rec);`;
 
 export class TakeRecorder {
-  constructor(engine, { micId = null } = {}) {
+  constructor(engine, { micId = null, lagMs = 0 } = {}) {
     this.engine = engine;
     this.micId = micId;
+    this.lag = (+lagMs || 0) / 1000; // correction choisie à la main (« Recaler »), gardée pour les prises suivantes
     this.chunks = [];
     this.pairs = [];
     this.peak = 0;
@@ -60,8 +61,11 @@ export class TakeRecorder {
       if (!this.engine.playing) return;
       const ts = this.ctx.getOutputTimestamp?.();
       const now = performance.now();
-      const ctxNow = ts && ts.performanceTime ? ts.contextTime + (now - ts.performanceTime) / 1000 : this.ctx.currentTime;
-      this.pairs.push({ c: ctxNow, s: this.engine.displayTime });
+      const hasTs = ts && ts.performanceTime;
+      const ctxNow = hasTs ? ts.contextTime + (now - ts.performanceTime) / 1000 : this.ctx.currentTime;
+      // le micro est daté en « temps de calcul » (currentFrame), en avance sur le temps de sortie de ce contexte :
+      // on mesure cette avance pour ne pas poser la prise trop tard (≈ 40 ms sur ordinateur, souvent plus sur Android)
+      this.pairs.push({ c: ctxNow, s: this.engine.displayTime, l: hasTs ? this.ctx.currentTime - ctxNow : 0 });
     };
     tick();
   }
@@ -81,9 +85,11 @@ export class TakeRecorder {
     if (!this.chunks.length || this.pairs.length < 5) return null;
     // décalage horloge micro → temps du morceau (médiane, robuste aux à-coups d'affichage)
     const ds = this.pairs.map((p) => p.s - p.c).sort((a, b) => a - b);
-    const off = ds[ds.length >> 1] - this.inLatency;
+    const ls = this.pairs.map((p) => p.l).sort((a, b) => a - b);
+    const proc = Math.max(0, Math.min(0.5, ls[ls.length >> 1] || 0));
+    const off = ds[ds.length >> 1] - proc - this.inLatency - this.lag;
     // on ne garde que ce qui a été capté pendant la lecture
-    const cMin = this.pairs[0].c - 0.05, cMax = this.pairs[this.pairs.length - 1].c + 0.05;
+    const cMin = this.pairs[0].c + proc - 0.05, cMax = this.pairs[this.pairs.length - 1].c + proc + 0.05;
     const dur = Math.max(duration || 0, cMax + off + 1);
     const out = new Float32Array(Math.ceil(dur * sr));
     let start = Infinity, end = 0;
