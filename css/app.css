@@ -2450,3 +2450,8 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 /* grille : toucher une mesure répond tout de suite (pas d'attente « double-tap ») */
 .mbar { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .mbar:active { background: color-mix(in srgb, var(--chord) 10%, transparent); }
+/* mixage : nom d'une prise = bouton (renommer, refaire un passage, supprimer) */
+.strip .lbl-take { border: 0; background: transparent; padding: 0; font-family: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; max-width: 100%; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
+.strip .lbl-take svg { width: 11px; height: 11px; flex: none; opacity: .7; }
+.take-target { display: grid; gap: 6px; margin: 10px 0; }
+.take-target label { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }

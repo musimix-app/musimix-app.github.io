@@ -795,7 +795,7 @@ export class PlayerView {
         </div>
         <span class="pct"></span>
         <div class="ms"><button class="m${m.mute ? ' on' : ''}" data-act="mute" title="Couper">M</button><button class="s${m.solo ? ' on' : ''}" data-act="solo" title="Seul">S</button></div>
-        <span class="lbl" title="${esc(st.label)}">${esc(st.label)}</span>
+        ${st.kind === 'take' ? `<button class="lbl lbl-take" data-act="take-menu" title="Renommer, refaire un passage, supprimer">${esc(st.label)} ${icon('edit')}</button>` : `<span class="lbl" title="${esc(st.label)}">${esc(st.label)}</span>`}
       </div>`;
     }).join('');
     const master = `<div class="strip master" data-id="master" style="--k:var(--chord)">
@@ -878,6 +878,7 @@ export class PlayerView {
     });
     strip.querySelector('[data-act="mute"]')?.addEventListener('click', () => this.toggleMix(id, 'mute'));
     strip.querySelector('[data-act="solo"]')?.addEventListener('click', () => this.toggleMix(id, 'solo'));
+    strip.querySelector('[data-act="take-menu"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.takeMenu(e.currentTarget, id); });
   }
 
   toggleMix(id, field) {
@@ -2026,7 +2027,7 @@ export class PlayerView {
   }
 
   // ---------- Enregistrer sa prise ----------
-  takeDialog() {
+  takeDialog(preset = {}) {
     if (!this.engine.tracks?.length) { toast('Ajoute d’abord l’audio du morceau'); return; }
     const NA = this._na; // module des entrées séparées (appli Android), chargé à l'avance
     const multi = !!NA?.nativeAudio() && this.app.isAdmin;
@@ -2038,6 +2039,7 @@ export class PlayerView {
     const hasVoice = s.stems.some((st) => st.kind === 'vocals' || st.kind === 'backing');
     const pos = this.engine.currentTime;
     const takes = s.stems.filter((st) => st.kind === 'take');
+    const single = takes.filter((st) => !st.take?.group); // les prises multipistes (R20) se refont en entier
     const d = dialog(`<form method="dialog" class="take-dlg">
       <h2>Enregistrer ma prise</h2>
       <p>Chante ou joue par-dessus le morceau : ta prise devient une piste du mixage, calée sur la chanson.</p>
@@ -2046,7 +2048,10 @@ export class PlayerView {
         <div class="take-ins-l">${names.map((n, i) => `<label class="check"><input type="checkbox" name="in" value="${i}" ${chosen.includes(i) ? 'checked' : ''}> ${i + 1} · ${esc(n)}</label>`).join('')}</div>
         <small class="note">Aucune cochée : une seule piste, comme avant. Les noms se règlent dans Réglages → Entrées de la R20.</small></div>` : ''}
       ${hasVoice ? `<label class="check"><input type="checkbox" name="novoice" checked> Couper la voix d’origine pendant la prise</label>` : ''}
-      ${takes.length ? `<label class="check"><input type="checkbox" name="mutetakes" checked> Couper mes prises précédentes</label>` : ''}
+      ${single.length && !multi ? `<div class="take-target"><b>Où va la prise ?</b>
+        <label><input type="radio" name="target" value="" ${preset.target ? '' : 'checked'}> Nouvelle piste, à côté des autres</label>
+        ${single.map((st) => `<label><input type="radio" name="target" value="${st.id}" ${preset.target === st.id ? 'checked' : ''}> Refaire un passage de « ${esc(st.label)} » <small class="note">seul ce que tu rejoues est remplacé</small></label>`).join('')}</div>` : ''}
+      ${takes.length ? `<label class="check"><input type="checkbox" name="mutetakes"> Couper mes autres prises pendant l’enregistrement</label>` : ''}
       <div class="take-from"><label><input type="radio" name="from" value="start" ${pos < 2 ? 'checked' : ''}> Depuis le début</label><label><input type="radio" name="from" value="here" ${pos >= 2 ? 'checked' : ''}> Depuis ${fmtTime(pos)}</label></div>
       <p class="note">Pause, ou le bouton ● rouge, pour arrêter.</p>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary rec-go" data-close="go">● Enregistrer</button></div></form>`);
@@ -2056,7 +2061,7 @@ export class PlayerView {
       const fd = new FormData(form);
       const inputs = fd.getAll('in').map(Number);
       if (multi) try { localStorage.setItem('mmx-take-inputs', JSON.stringify(inputs)); } catch { /* */ }
-      this.startTake({ noVoice: !!fd.get('novoice'), muteTakes: !!fd.get('mutetakes'), from: fd.get('from') || 'here', inputs, names });
+      this.startTake({ noVoice: !!fd.get('novoice'), muteTakes: !!fd.get('mutetakes'), from: fd.get('from') || 'here', inputs, names, target: fd.get('target') || null });
     });
   }
 
@@ -2071,12 +2076,12 @@ export class PlayerView {
     const s = this.song;
     const restore = { rate: s.prefs.rate || 1 };
     for (const st of s.stems) {
-      if ((opts.noVoice && (st.kind === 'vocals' || st.kind === 'backing')) || (opts.muteTakes && st.kind === 'take')) this.engine.setTrack(st.id, { mute: true });
+      if ((opts.noVoice && (st.kind === 'vocals' || st.kind === 'backing')) || (opts.muteTakes && st.kind === 'take') || st.id === opts.target) this.engine.setTrack(st.id, { mute: true });
     }
     if (this.engine.loop) { this.engine.setLoop(null, null); this.loopA = null; this.renderLoop?.(); }
     if (restore.rate !== 1) { this.engine.setRate(1); toast('Vitesse remise à 100 % pour la prise'); }
     if (opts.from === 'start') this.engine.seek(0);
-    this.take = { rec, restore, live: false, multi, names: opts.names };
+    this.take = { rec, restore, live: false, multi, names: opts.names, target: opts.target };
     this.el.classList.add('recording');
     const badge = document.createElement('div');
     badge.className = 'rec-badge';
@@ -2113,13 +2118,12 @@ export class PlayerView {
     if (t.multi) { await this.keepMultiTake(res, t.names); return; }
     if (!res || res.end - res.start < 1) { toast('Prise trop courte : rien n’a été gardé'); return; }
     const lv = levelOf([res.channel]);
-    const quiet = lv.peak < 0.02;
-    const d = dialog(`<div class="dlg"><h2>Prise enregistrée</h2>
-      <p>De ${fmtTime(res.start)} à ${fmtTime(res.end)}.${quiet ? ' <b>Le niveau est très faible</b> : vérifie le micro choisi par le navigateur ou rapproche-toi.' : ''}</p>
-      <div class="actions"><button class="btn ghost" data-close="">Jeter</button><button class="btn primary" data-close="keep">Garder dans le mixage</button></div></div>`);
-    if ((await d.done) !== 'keep') { toast('Prise jetée'); return; }
-    toast('Enregistrement de la piste…');
-    try { await this.saveTake(res, lv); } catch (err) { toast(`Échec : ${err.message}`, 6000); }
+    // directement dans le mixage (touche son nom dans le mixage pour la renommer, refaire un passage ou la supprimer)
+    try {
+      if (t.target) await this.punchTake(t.target, res);
+      else await this.saveTake(res, lv);
+      if (lv.peak < 0.02) toast('Prise ajoutée, mais le niveau est très faible : vérifie le micro ou rapproche-toi', 7000);
+    } catch (err) { toast(`Échec : ${err.message}`, 6000); }
   }
 
   async saveTake(res, level) {
@@ -2133,14 +2137,81 @@ export class PlayerView {
     s.stems.push({ id, kind: 'take', label: n ? `Ma prise ${n + 1}` : 'Ma prise', blobId, name, mime: blob.type, size: blob.size, level, take: { at: Date.now(), from: res.start, to: res.end } });
     s.stems = sortStems(s.stems);
     s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
-    // les prises précédentes laissent la place à la nouvelle
-    for (const st of s.stems) if (st.kind === 'take' && st.id !== id) s.mix[st.id] = { ...(s.mix[st.id] || {}), mute: true };
     await db.putSong(s);
     const pos = this.engine.currentTime;
     await this.loadAudio();
     this.engine.seek(pos);
     this.renderMixer();
-    toast('Ta prise est dans le mixage. « Sans la voix » pour l’écouter à la place du chant d’origine.', 6000);
+    toast(`« ${s.stems.find((x) => x.id === id).label} » ajoutée au mixage · touche son nom pour la renommer ou refaire un passage`, 6000);
+  }
+
+  /** Refaire un passage d'une prise : seul ce qui vient d'être enregistré remplace l'ancien, avec des fondus de raccord. */
+  async punchTake(id, res) {
+    const s = this.song, st = s.stems.find((x) => x.id === id);
+    if (!st) return this.saveTake(res, levelOf([res.channel]));
+    toast('Raccord du passage…', 20000);
+    const old = await db.getBlob(st.blobId);
+    const sr = res.sampleRate;
+    const ac = new OfflineAudioContext(1, 1, sr);
+    const buf = await ac.decodeAudioData(await old.arrayBuffer());
+    // ancienne prise → même fréquence que la nouvelle, sur toute la durée
+    const n = Math.max(res.channel.length, Math.ceil(buf.duration * sr));
+    const oc = new OfflineAudioContext(1, n, sr);
+    const src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start();
+    const prev = (await oc.startRendering()).getChannelData(0);
+    const out = new Float32Array(n); out.set(prev.subarray(0, n));
+    let a = Math.max(0, Math.round(res.start * sr)), b = Math.min(n, Math.round(res.end * sr));
+    // seul ce que tu as vraiment rejoué remplace l'ancien : le silence avant (le temps de te lancer) et après est ignoré
+    { const H = Math.round(0.01 * sr), e = [];
+      for (let i = a; i + H <= b; i += H) { let q = 0; for (let j = i; j < i + H; j++) q += res.channel[j] * res.channel[j]; e.push(Math.sqrt(q / H)); }
+      const mx = Math.max(0, ...e), thr = Math.max(0.006, mx * 0.08);
+      const fi = e.findIndex((v) => v > thr); let li = e.length - 1; while (li > 0 && e[li] <= thr) li--;
+      if (fi >= 0 && li > fi) { a = Math.max(a, a + fi * H - Math.round(0.15 * sr)); b = Math.min(b, a + (li - fi) * H + Math.round(0.5 * sr)); } }
+    const f = Math.round(0.03 * sr);
+    for (let i = a; i < b; i++) {
+      const nw = res.channel[i] || 0;
+      const g = Math.min(1, (i - a) / f, (b - 1 - i) / f); // fondu enchaîné aux deux bouts
+      out[i] = nw * g + out[i] * (1 - g);
+    }
+    let blob, name;
+    if (opusSupported()) { blob = await encodeOpus([out], sr, { bitrate: 96000 }); name = 'ma-prise.ogg'; }
+    else { blob = encodeWav([out], sr, 16); blob = blob instanceof Blob ? blob : new Blob([blob], { type: 'audio/wav' }); name = 'ma-prise.wav'; }
+    const blobId = await db.putBlob(blob);
+    const oldId = st.blobId;
+    Object.assign(st, { blobId, name, mime: blob.type, size: blob.size, level: levelOf([out]), take: { ...(st.take || {}), at: Date.now(), from: Math.min(st.take?.from ?? res.start, res.start), to: Math.max(st.take?.to ?? res.end, res.end) } });
+    s.mix[id] = { ...(s.mix[id] || {}), mute: false };
+    await db.putSong(s);
+    db.deleteBlob(oldId).catch(() => {});
+    const pos = this.engine.currentTime;
+    await this.loadAudio();
+    this.engine.seek(pos);
+    this.renderMixer();
+    toast(`Passage de ${fmtTime(a / sr)} à ${fmtTime(b / sr)} refait dans « ${st.label} »`, 5000);
+  }
+
+  /** Menu d'une prise (toucher son nom dans le mixage). */
+  takeMenu(anchor, id) {
+    const s = this.song, st = s.stems.find((x) => x.id === id);
+    if (!st) return;
+    openMenu(anchor, [
+      { icon: 'edit', label: 'Renommer', action: async () => {
+        const d = dialog(`<form method="dialog" class="dlg"><h2>Nom de la piste</h2><input name="n" value="${esc(st.label)}" maxlength="40" style="width:100%"><div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">OK</button></div></form>`);
+        const inp = d.el.querySelector('input'); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+        if ((await d.done) !== 'ok') return;
+        const v = inp.value.trim(); if (!v) return;
+        st.label = v; await db.putSong(s); this.renderMixer();
+      } },
+      ...(!st.take?.group ? [{ icon: 'rec', label: 'Refaire un passage', action: () => this.takeDialog({ target: id }) }] : []),
+      { icon: 'rec', label: 'Nouvelle prise (piste en plus)', action: () => this.takeDialog() },
+      '-',
+      { icon: 'trash', label: 'Supprimer cette prise', danger: true, action: async () => {
+        if (!(await confirmBox(`Supprimer « ${st.label} » ?`, 'La piste enregistrée sera effacée de ce morceau.', { ok: 'Supprimer', danger: true }))) return;
+        s.stems = s.stems.filter((x) => x.id !== id); delete s.mix[id];
+        await db.putSong(s); db.deleteBlob(st.blobId).catch(() => {});
+        const pos = this.engine.currentTime; await this.loadAudio(); this.engine.seek(pos); this.renderMixer();
+        toast('Prise supprimée');
+      } },
+    ]);
   }
 
   /** Prise sur plusieurs entrées : une piste par entrée (WAV 24 bits), nommée comme l'entrée. */
@@ -2148,11 +2219,7 @@ export class PlayerView {
     if (!res?.length) { toast('Prise trop courte ou sans son : rien n’a été gardé'); return; }
     const s = this.song;
     const a = Math.min(...res.map((r) => r.start)), b = Math.max(...res.map((r) => r.end));
-    const d = dialog(`<div class="dlg"><h2>Prise enregistrée</h2>
-      <p>De ${fmtTime(a)} à ${fmtTime(b)} · ${res.length} piste${res.length > 1 ? 's' : ''} :</p>
-      <ul class="take-res">${res.map((r) => `<li><b>${esc(names[r.channel] || `Entrée ${r.channel + 1}`)}</b>${r.peak < 0.02 ? ' <small class="note">très faible (rien de branché ?)</small>' : r.peak > 0.98 ? ' <small class="note">sature : baisse le gain sur la R20</small>' : ''}</li>`).join('')}</ul>
-      <div class="actions"><button class="btn ghost" data-close="">Jeter</button><button class="btn primary" data-close="keep">Garder dans le mixage</button></div></div>`);
-    if ((await d.done) !== 'keep') { toast('Prise jetée'); return; }
+    void a; void b;
     toast('Enregistrement des pistes…');
     const n = new Set(s.stems.filter((st) => st.kind === 'take').map((st) => st.take?.group || st.id)).size;
     const group = uid(), ids = [];
@@ -2165,7 +2232,6 @@ export class PlayerView {
       s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
     }
     s.stems = sortStems(s.stems);
-    for (const st of s.stems) if (st.kind === 'take' && !ids.includes(st.id)) s.mix[st.id] = { ...(s.mix[st.id] || {}), mute: true };
     await db.putSong(s);
     const pos = this.engine.currentTime;
     await this.loadAudio();
