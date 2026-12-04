@@ -77,24 +77,38 @@ function heardFromPerf(ctx, perfMs) {
 
 async function openNative(ctx, input, onChunk, onLevel) {
   await Inputs.start({});
+  // Horloges lissées : sinon chaque morceau de son est daté avec une erreur de plusieurs centièmes
+  // (la tablette donne l'heure « par paquets ») → morceaux posés avec des trous ou des chevauchements,
+  // prise étirée et hachée, boucle trop longue avec du blanc.
   let base = null; const caps = [];
+  const med = (a) => { const c = [...a].sort((x, y) => x - y); return c[c.length >> 1]; };
   const offLv = Inputs.onLevels((lv) => {
-    if (lv.capMs != null && lv.capFrame != null) {
-      caps.push(lv.capMs - performance.timeOrigin - (lv.capFrame / lv.rate) * 1000);
-      if (caps.length > 300) caps.shift();
-      const c = [...caps].sort((x, y) => x - y); base = c[c.length >> 1];
-    } else {
-      const b = performance.now() - (lv.frame / lv.rate) * 1000;
-      if (base == null || b < base) base = b;
-    }
+    let b;
+    if (lv.capMs != null && lv.capFrame != null) b = lv.capMs - performance.timeOrigin - (lv.capFrame / lv.rate) * 1000;
+    else b = performance.now() - (lv.frame / lv.rate) * 1000;
+    caps.push(b); if (caps.length > 300) caps.shift();
+    const m = med(caps);
+    // on fige l'origine une fois stable ; on ne la recale que si elle dérive vraiment (> 40 ms)
+    if (base == null ? caps.length >= 8 : Math.abs(m - base) > 40) base = m;
     let p = 0; for (const c of input.channels) p = Math.max(p, lv.peak[c] || 0);
     onLevel?.(p);
   });
+  // passage « heure de la page » → « temps du son entendu », lissé lui aussi
+  const offs = [];
+  let off = null;
+  const heard = (perfMs) => {
+    const ts = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
+    const o = ts && ts.performanceTime > 0 ? ts.contextTime - ts.performanceTime / 1000
+      : ctx.currentTime - performance.now() / 1000 - (ctx.outputLatency || 0) - (ctx.baseLatency || 0);
+    offs.push(o); if (offs.length > 200) offs.shift();
+    const m = med(offs);
+    if (off == null || Math.abs(m - off) > 0.03) off = m;
+    return perfMs / 1000 + off;
+  };
   const stopListen = await Inputs.listen(input.channels, (samples, rate, frame) => {
     if (base == null) return;
-    const perf = base + (frame / rate) * 1000;
     // l'appli fait déjà la moyenne des voies (depuis la 1.0.10)
-    onChunk?.(samples, rate, heardFromPerf(ctx, perf));
+    onChunk?.(samples, rate, heard(base + (frame / rate) * 1000));
   });
   await new Promise((r) => setTimeout(r, 300));
   let chain = Promise.resolve();
@@ -120,7 +134,7 @@ async function openNative(ctx, input, onChunk, onLevel) {
         for (let i = 0; i < Math.min(n, mix.length); i++) { let v = b[i * 3] | (b[i * 3 + 1] << 8) | (b[i * 3 + 2] << 16); if (v & 0x800000) v -= 0x1000000; mix[i] += (v / 8388608) * g; }
       }
       if (!mix || r.startFrame < 0) return null;
-      return { data: mix, rate: r.rate, t: heardFromPerf(ctx, base + (r.startFrame / r.rate) * 1000) };
+      return { data: mix, rate: r.rate, t: heard(base + (r.startFrame / r.rate) * 1000) };
     },
     async close() { offLv(); await stopListen(); try { await Inputs.stopRecord(); } catch { /* */ } await Inputs.stop(); },
   };

@@ -264,8 +264,14 @@ export class LoopEngine extends EventTarget {
   async upgrade(t, rec, to, kind, mult = 1) {
     const hq = await this.hqTake();
     if (!hq || !this.tracks.includes(t)) return;
-    const x = this.render([hq], rec.from, to);
-    if (!this.hasSound(x)) return;
+    // la prise 24 bits doit tomber exactement sur la prise analysée (16 bits) : sinon la boucle se décale
+    // (début trop tard, blanc à la fin). On la cale dessus ; si elles ne se ressemblent pas, on garde la 16 bits.
+    const ref = kind === 'first' ? this.first?.x : this.render(rec.chunks, rec.from, to);
+    let x = this.render([hq], rec.from, to);
+    if (!this.hasSound(x) || !ref) return;
+    const { lag, score } = envLag(ref, x, this.ctx.sampleRate, 1.5);
+    if (score < 0.6) return;
+    if (Math.abs(lag) > 0.004) x = this.render([{ ...hq, t: hq.t - lag }], rec.from, to);
     if (kind === 'first') {
       if (!this.first) return;
       this.first.x = muteTaps(x, this.first.sr, this.first.a?.taps);
@@ -1045,4 +1051,20 @@ function lowCut(x, sr, st) {
   for (let i = 0; i < x.length; i++) { const v = x[i]; const y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; out[i] = y; }
   Object.assign(st, { x1, x2, y1, y2 });
   return out;
+}
+
+/** Décalage (s) de b par rapport à a d'après l'énergie (trames de 5 ms) : b est en retard de `lag` ; score = ressemblance 0…1. */
+function envLag(a, b, sr, maxSec) {
+  const H = Math.round(sr * 0.005);
+  const env = (x) => { const n = Math.floor(x.length / H), e = new Float32Array(n); for (let f = 0; f < n; f++) { let q = 0; for (let i = f * H; i < (f + 1) * H; i++) q += x[i] * x[i]; e[f] = Math.sqrt(q / H); } return e; };
+  const ea = env(a), eb = env(b), M = Math.round(maxSec / 0.005);
+  let best = -1, bl = 0;
+  const n = Math.min(ea.length, eb.length);
+  for (let L = -M; L <= M; L++) {
+    let s = 0, na = 0, nb = 0;
+    for (let i = Math.max(0, -L); i < n && i + L < n; i++) { const u = ea[i], v = eb[i + L]; s += u * v; na += u * u; nb += v * v; }
+    const sc = na && nb ? s / Math.sqrt(na * nb) : 0;
+    if (sc > best) { best = sc; bl = L; }
+  }
+  return { lag: bl * 0.005, score: best };
 }
