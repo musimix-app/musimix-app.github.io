@@ -16,6 +16,15 @@ const TILES = [
   { act: 'settings', icon: 'settings', t: 'Réglages', d: 'Thème, son, Studio, synchro Google Drive.', c: 'grey' },
 ];
 
+// ordre des tuiles choisi par l'utilisateur (sur cet appareil)
+const ORDER_KEY = 'mmx-home-order';
+function ordered(list) {
+  let ord = []; try { ord = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); } catch { /* */ }
+  if (!ord.length) return list;
+  const pos = (a) => { const i = ord.indexOf(a); return i < 0 ? 1000 + list.findIndex((x) => x.act === a) : i; };
+  return [...list].sort((a, b) => pos(a.act) - pos(b.act));
+}
+
 function hello() {
   const h = new Date().getHours();
   return h >= 18 || h < 5 ? 'Bonsoir' : 'Bonjour';
@@ -44,17 +53,19 @@ export class HomeView {
         </div>
         <div data-r="resume"></div>
         <nav class="home-grid" aria-label="Raccourcis">
-          ${TILES.filter((x) => (x.act !== 'piano' && !x.admin) || this.app.isAdmin).map((x) => `
+          ${ordered(TILES.filter((x) => (x.act !== 'piano' && !x.admin) || this.app.isAdmin)).map((x) => `
             <button class="home-tile c-${x.c}${x.big ? ' big' : ''}" data-act="${x.act}">
               <span class="ht-ico">${icon(x.icon)}</span>
               <span class="ht-txt"><b>${x.t}</b><small>${x.d}</small>${x.act === 'library' ? '<em data-r="count"></em>' : ''}</span>
               <span class="ht-go" aria-hidden="true">${icon('chev')}</span>
             </button>`).join('')}
         </nav>
+        <div class="home-reorder-bar"><button class="linklike" data-act="reorder">${icon('grid')} Déplacer les tuiles</button><button class="btn primary small" data-act="reorder-done" hidden>${icon('check')} Terminé</button><button class="linklike" data-act="reorder-reset" hidden>Ordre d’origine</button></div>
       </main>`;
     this.el = el;
     this.app.mount(el);
-    el.addEventListener('click', (e) => this.onClick(e));
+    el.addEventListener('click', (e) => this.onClick(e), true);
+    this.setupReorder();
     this.renderStudio();
     this._st = () => this.renderStudio();
     this.app.studio.addEventListener('change', this._st);
@@ -67,6 +78,7 @@ export class HomeView {
   }
 
   close() {
+    if (this._end) { window.removeEventListener('pointerup', this._end); window.removeEventListener('pointercancel', this._end); window.removeEventListener('pointermove', this._move); }
     this.app.studio.removeEventListener('change', this._st);
     this.app.sync.removeEventListener('change', this._sy);
     this.app.sync.removeEventListener('pulled', this._pull);
@@ -109,7 +121,107 @@ export class HomeView {
     p.title = st === 'online' ? `Le Studio répond (${this.app.studio.url})` : 'Le Studio prépare automatiquement les morceaux. Clique pour le configurer.';
   }
 
+  // ---------- Déplacer les tuiles (appui long, glisser, animation douce) ----------
+  setupReorder() {
+    const grid = this.el.querySelector('.home-grid');
+    this.grid = grid;
+    let press = null, drag = null;
+    const tiles = () => [...grid.querySelectorAll('.home-tile')];
+    // animation « FLIP » : chaque tuile part de son ancienne place et glisse vers la nouvelle
+    const flip = (mutate, skip) => {
+      const before = new Map(tiles().map((t) => [t, t.getBoundingClientRect()]));
+      mutate();
+      for (const t of tiles()) {
+        if (t === skip) continue;
+        const a = before.get(t), b = t.getBoundingClientRect();
+        const dx = a.left - b.left, dy = a.top - b.top;
+        if (!dx && !dy) continue;
+        t.style.transition = 'none';
+        t.style.transform = `translate(${dx}px, ${dy}px)`;
+        requestAnimationFrame(() => requestAnimationFrame(() => { t.style.transition = 'transform .32s cubic-bezier(.2,.8,.2,1)'; t.style.transform = ''; }));
+      }
+    };
+    this._flip = flip;
+    grid.addEventListener('contextmenu', (e) => { if (press || this.reordering) e.preventDefault(); });
+    grid.addEventListener('pointerdown', (e) => {
+      const t = e.target.closest('.home-tile'); if (!t || e.button > 0) return;
+      press = { t, x: e.clientX, y: e.clientY, id: e.pointerId };
+      if (this.reordering) { startDrag(e); return; }
+      press.timer = setTimeout(() => { if (!press) return; navigator.vibrate?.(15); this.setReorder(true); startDrag(e); }, 480);
+    });
+    const startDrag = (e) => {
+      const t = press.t;
+      t.style.transition = 'none';
+      const p = (t.offsetParent || document.body).getBoundingClientRect();
+      drag = { t, ox: press.x, oy: press.y, rx: p.left + t.offsetLeft, ry: p.top + t.offsetTop };
+      t.classList.add('dragging');
+      try { t.setPointerCapture(press.id); } catch { /* */ }
+    };
+    const onMove = (e) => {
+      if (press && !drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; return; }
+      if (!drag) return;
+      e.preventDefault();
+      const t = drag.t;
+      // place de la tuile dans la grille, sans son déplacement en cours (offset : insensible aux transformations)
+      const place = () => { const p = (t.offsetParent || document.body).getBoundingClientRect(); return { x: p.left + t.offsetLeft, y: p.top + t.offsetTop }; };
+      // la tuile suit le doigt
+      let base = place();
+      t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px) scale(1.04)`;
+      // au-dessus d'une autre tuile : on échange de place
+      const over = tiles().find((o) => { if (o === t) return false; const r = o.getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; });
+      if (over) {
+        const list = tiles(), from = list.indexOf(t), to = list.indexOf(over);
+        flip(() => { if (from < to) over.after(t); else over.before(t); }, t);
+        this.saveOrder();
+        base = place();
+        t.style.transform = `translate(${e.clientX - drag.ox + drag.rx - base.x}px, ${e.clientY - drag.oy + drag.ry - base.y}px) scale(1.04)`;
+      }
+    };
+    this._move = onMove;
+    window.addEventListener('pointermove', onMove, { passive: false });
+    const end = () => {
+      if (press) clearTimeout(press.timer);
+      press = null;
+      if (!drag) return;
+      const t = drag.t; drag = null;
+      t.classList.remove('dragging');
+      t.style.transition = 'transform .3s cubic-bezier(.2,.8,.2,1)';
+      t.style.transform = '';
+      this.saveOrder();
+      this._justDragged = Date.now();
+    };
+    // sur toute la page : la tuile déplacée dans la grille perd parfois la « capture » du doigt
+    this._end = end;
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  setReorder(on) {
+    this.reordering = on;
+    this.grid.classList.toggle('reorder', on);
+    this.el.querySelector('[data-act="reorder"]').hidden = on;
+    this.el.querySelector('[data-act="reorder-done"]').hidden = !on;
+    this.el.querySelector('[data-act="reorder-reset"]').hidden = !on;
+  }
+
+  saveOrder() {
+    const ord = [...this.grid.querySelectorAll('.home-tile')].map((t) => t.dataset.act);
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(ord)); } catch { /* */ }
+  }
+
   onClick(e) {
+    // en mode « déplacer », toucher une tuile ne l'ouvre pas
+    const tile = e.target.closest('.home-tile');
+    if (tile && (this.reordering || Date.now() - (this._justDragged || 0) < 400)) { e.stopPropagation(); e.preventDefault(); return; }
+    const ra = e.target.closest('[data-act]')?.dataset.act;
+    if (ra === 'reorder') { this.setReorder(true); return; }
+    if (ra === 'reorder-done') { this.saveOrder(); this.setReorder(false); toast('Ordre des tuiles enregistré', 1500); return; }
+    if (ra === 'reorder-reset') {
+      try { localStorage.removeItem(ORDER_KEY); } catch { /* */ }
+      const byAct = new Map([...this.grid.querySelectorAll('.home-tile')].map((t) => [t.dataset.act, t]));
+      this._flip(() => { for (const x of TILES) { const t = byAct.get(x.act); if (t) this.grid.appendChild(t); } });
+      return;
+    }
     const pl = e.target.closest('[data-play]');
     if (pl) { this.app.go(`#/play/${pl.dataset.play}`); return; }
     const act = e.target.closest('[data-act]');

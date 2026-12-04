@@ -2407,3 +2407,16 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .lp-ring.lp-free .lp-head { opacity: 0; }
 .lp-ring.lp-free { animation: lp-breathe 1.6s ease-in-out infinite; }
 @keyframes lp-breathe { 0%, 100% { filter: none; } 50% { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--c-harmony) 45%, transparent)); } }
+/* ---------- Accueil : déplacer les tuiles ---------- */
+.home-reorder-bar { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 14px; }
+.home-reorder-bar .linklike { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3, var(--muted)); font-size: 13px; }
+.home-reorder-bar .linklike svg { width: 16px; height: 16px; }
+.home-grid { touch-action: pan-y; }
+.home-grid.reorder { touch-action: none; user-select: none; -webkit-user-select: none; }
+.home-grid.reorder .home-tile { animation: home-wiggle .32s ease-in-out infinite alternate; cursor: grab; }
+.home-grid.reorder .home-tile:nth-child(2n) { animation-delay: -.16s; animation-duration: .36s; }
+.home-grid.reorder .home-tile:nth-child(3n) { animation-delay: -.08s; }
+.home-grid.reorder .ht-go { opacity: 0; }
+.home-grid .home-tile.dragging { animation: none !important; z-index: 5; cursor: grabbing; box-shadow: 0 18px 40px rgba(0,0,0,.22); transition: box-shadow .2s; }
+@keyframes home-wiggle { from { rotate: -.7deg; } to { rotate: .7deg; } }
+@media (prefers-reduced-motion: reduce) { .home-grid.reorder .home-tile { animation: none; outline: 2px dashed color-mix(in srgb, var(--tc) 50%, transparent); } }
