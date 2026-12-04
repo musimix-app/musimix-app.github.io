@@ -343,7 +343,7 @@ export async function analyzeFirstLoop(x, sr, opts = {}) {
       sims[c] = n ? sm / n : 0;
     }
     const mx = Math.max(0, ...Object.values(sims));
-    const c = [4, 8, 2, 6, 3, 1, 12, 16].find((v) => sims[v] != null && sims[v] >= 0.88 && sims[v] >= mx - 0.03);
+    const c = [4, 8, 2, 6, 3, 1, 12, 16].find((v) => sims[v] != null && sims[v] >= 0.93 && sims[v] >= mx - 0.03 && Math.floor(bars / v) <= 4 && v >= 2);
     if (c) {
       const count = Math.floor(bars / c), index = count >= 3 ? count - 2 : count - 1;
       cycle = { bars: c, count, index, start: act.start + index * c * barDur, chords: chords.slice(index * c, (index + 1) * c) };
