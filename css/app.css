@@ -2403,3 +2403,7 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .lp-chip.hot::after { background: #e5484d; }
 .lp-in-h .icon-btn.small { margin-left: 6px; }
 .lp-in-h .icon-btn.small { width: 32px; height: 32px; }
+/* jeu libre : pas de tête de lecture, l'anneau respire */
+.lp-ring.lp-free .lp-head { opacity: 0; }
+.lp-ring.lp-free { animation: lp-breathe 1.6s ease-in-out infinite; }
+@keyframes lp-breathe { 0%, 100% { filter: none; } 50% { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--c-harmony) 45%, transparent)); } }

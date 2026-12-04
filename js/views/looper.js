@@ -396,9 +396,10 @@ export class LooperView {
         beat = Math.floor(d / e.period);
         this.$('ms').textContent = `mesure ${Math.floor(d / bd) + 1} · rappuie quand tu as fini`;
       } else if (e.recording?.kind === 'first') {
-        // première boucle : l'anneau se remplit doucement (durée inconnue)
+        // jeu libre : la durée n'est pas connue → pas de tour qui tourne (ça laissait croire à une mesure imposée),
+        // juste le temps écoulé et l'anneau qui « respire »
         const d = e.heardNow() - e.recording.from;
-        frac = (d % 8) / 8;
+        frac = 0;
         this.$('ms').textContent = `${fmtSec(d)} · rappuie quand tu as fini`;
       } else if (e.hasLoop && e.playing) {
         const p = e.position();
@@ -409,6 +410,8 @@ export class LooperView {
           if (ph) ph.style.left = `${(mod1((e.heardNow() - e.origin) / (t.mult * e.L))) * 100}%`;
         }
       }
+      const free = e.recording?.kind === 'first';
+      this.$('ring').classList.toggle('lp-free', free);
       prog.style.strokeDashoffset = String(1000 - frac * 1000);
       const a = frac * Math.PI * 2 - Math.PI / 2;
       head.setAttribute('cx', 100 + 88 * Math.cos(a)); head.setAttribute('cy', 100 + 88 * Math.sin(a));
