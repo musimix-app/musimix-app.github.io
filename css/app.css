@@ -2438,6 +2438,7 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .mix-btn:hover { background: color-mix(in srgb, var(--ink) 5%, transparent) !important; }
 .mix-btn:active { transform: scale(.96); }
 .mix-btn svg { width: 19px; height: 19px; }
+.mix-ico circle { stroke-width: 1.7; }
 .mix-btn small { font-size: 9.5px; font-weight: 700; color: var(--ink-3); line-height: 1; }
 .t-views { gap: 8px; align-items: center; }
 @media (max-width: 380px) { .mode-btn .mb-txt small { display: none; } .mode-btn .mb-ico { width: 28px; height: 28px; } .mode-btn { gap: 6px; } .mix-btn { padding: 5px 9px !important; } }
