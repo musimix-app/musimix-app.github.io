@@ -27,7 +27,18 @@ const loadLib = () => (lib ||= import('./vendor/unblend/index.js')
   .catch(() => new Promise((r) => setTimeout(r, 1500)).then(() => import(`./vendor/unblend/index.js?r=${Date.now()}`)))
   .catch((e) => { lib = null; throw e; }));
 
+/** Téléphone ou tablette : la puce graphique partagée ne tient pas les gros modèles (350 à 950 Mo).
+ *  Sur ces appareils, WebGPU saturait la mémoire graphique au point de faire redémarrer le téléphone :
+ *  on y sépare uniquement en « Rapide », sur le processeur (plus lent, mais sans risque). */
+export function isMobileDevice() {
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || !!window.Capacitor?.isNativePlatform?.()
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+export const isPhone = () => isMobileDevice() && !(/iPad|Tablet/i.test(navigator.userAgent) || (/Android/i.test(navigator.userAgent) && !/Mobile/i.test(navigator.userAgent)) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
 export async function gpuInfo() {
+  if (isMobileDevice()) return { webgpu: false, f16: false, mobile: true };
   try {
     if (!navigator.gpu) return { webgpu: false, f16: false };
     const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -64,7 +75,7 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
   const g = await gpuInfo();
   if (q.webgpu && !g.webgpu) {
     q = QUALITIES.fast;
-    onProgress({ progress: 0, message: 'Pas de carte graphique utilisable ici : mode rapide' });
+    onProgress({ progress: 0, message: g.mobile ? 'Sur téléphone ou tablette : mode rapide, sur le processeur' : 'Pas de carte graphique utilisable ici : mode rapide' });
   }
   const precision = q.webgpu && !g.f16 ? 'fp32' : 'fp16';
 
@@ -79,7 +90,7 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
         if (phase === 'download') {
           const mb = (x) => Math.round(x / 1e6);
           onProgress({ progress: p0 + 0.1 * (p1 - p0) * (total ? loaded / total : 0), message: source === 'cache' ? 'Lecture du modèle enregistré…' : `Téléchargement du modèle${label ? ` (${label})` : ''}, une seule fois : ${mb(loaded)} / ${mb(total)} Mo` });
-        } else onProgress({ progress: p0 + 0.1 * (p1 - p0), message: 'Préparation du modèle sur la carte graphique…' });
+        } else onProgress({ progress: p0 + 0.1 * (p1 - p0), message: g.webgpu ? 'Préparation du modèle sur la carte graphique…' : 'Préparation du modèle…' });
       },
     });
     try {

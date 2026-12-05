@@ -4,7 +4,7 @@ import { db, persistStorage, storageEstimate } from './db.js';
 import { Engine } from './engine.js';
 import { Studio } from './studio.js';
 import { Sync, DEFAULT_CLIENT_ID } from './sync.js';
-import { QUALITIES, modelInfo } from './separate.js';
+import { QUALITIES, modelInfo, isMobileDevice, isPhone } from './separate.js';
 import { prepareSong } from './prepare.js';
 import { SharedView } from './views/shared.js';
 import { esc, icon, toast, dialog, pickFiles, confirmBox } from './ui.js';
@@ -406,8 +406,7 @@ class App extends EventTarget {
 
   /** Qualité de séparation selon l'appareil : Max sur ordinateur (avec carte graphique), Rapide sur tablette ou téléphone. */
   async autoQuality() {
-    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !!window.Capacitor?.isNativePlatform?.();
-    if (mobile) return 'fast';
+    if (isMobileDevice()) return 'fast';
     try { const m = await modelInfo('best'); return m.usable ? 'best' : 'fast'; } catch { return 'fast'; }
   }
 
@@ -618,7 +617,8 @@ class App extends EventTarget {
     const already = !!cur || !!song.separation;
     const kept = song.sepVersions || [];
     // « Refaire la séparation » : on propose d'emblée la qualité au-dessus de l'actuelle
-    let quality = pre.quality || (pre.sepOnly && cur ? ({ fast: 'best', best: 'expert' }[cur.quality] || 'best') : 'best');
+    let quality = isMobileDevice() ? 'fast' : pre.quality || (pre.sepOnly && cur ? ({ fast: 'best', best: 'expert' }[cur.quality] || 'best') : 'best');
+    const phone = isPhone();
     const sepOnly = !!pre.sepOnly;
     const hasChords = song.doc?.lines?.some((l) => l.chords?.length);
     const d = dialog(`<form method="dialog">
@@ -638,7 +638,7 @@ class App extends EventTarget {
       <label class="field">Partition ou tablature (facultatif) <span class="hint">Guitar Pro, MusicXML ou tab texte copiée d’un site : affichée dans la vue Partition. Une tab texte est en plus calée note par note sur l’audio.${song.score ? ` Actuelle : <b>${esc(song.score.name || 'partition')}</b>, gardée si tu laisses vide.` : ''}</span>
         <textarea name="tab" rows="4" wrap="off" placeholder="e|-----3---|&#10;B|---3-----|&#10;… ou ouvre un fichier" style="font-family:ui-monospace,monospace;font-size:12px"></textarea></label>
       <div class="file-line"><button type="button" class="btn small ghost" data-pick="score">${icon('upload')} Ouvrir une partition ou une tab</button><span class="note" data-r="score-f"></span></div>
-      <div class="opt-row"><span>Séparer les pistes<br><small class="note">voix, batterie, basse, guitare, piano, autres${cur ? ` · actuelle : <b>${cur.name}</b>${kept.length ? ` (+ ${kept.length} gardée${kept.length > 1 ? 's' : ''} : ${kept.map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')})` : ''}` : already ? ' · déjà fait : refaire ?' : ''}</small></span><label class="switch"><input type="checkbox" name="separate" ${!already || sepOnly ? 'checked' : ''}><i></i></label></div>
+      <div class="opt-row"><span>Séparer les pistes<br><small class="note">voix, batterie, basse, guitare, piano, autres${cur ? ` · actuelle : <b>${cur.name}</b>${kept.length ? ` (+ ${kept.length} gardée${kept.length > 1 ? 's' : ''} : ${kept.map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')})` : ''}` : already ? ' · déjà fait : refaire ?' : ''}</small></span><label class="switch"><input type="checkbox" name="separate" ${(!already && !phone) || sepOnly ? 'checked' : ''}><i></i></label></div>
       ${cur ? `<div class="opt-row" data-r="keeprow"><span>Garder la séparation actuelle (${cur.name})<br><small class="note">rangée dans le morceau : tu passes de l’une à l’autre dans Préparation → Séparation des pistes</small></span><label class="switch"><input type="checkbox" name="keep" checked><i></i></label></div>` : ''}
       <div class="opt-row" data-r="qrow"><span>Qualité</span><span class="seg"><button type="button" data-q="fast">Rapide</button><button type="button" data-q="best">Max</button><button type="button" data-q="expert">Pro</button></span></div>
       <div class="callout" data-r="info">Vérification de la carte graphique…</div>
@@ -660,10 +660,10 @@ class App extends EventTarget {
       if (!on) return;
       try {
         const m = await modelInfo(quality);
-        if (!m.usable) { box.innerHTML = '<b>Qualité « Max » et « Pro » indisponibles ici :</b> ce navigateur n’a pas accès à la carte graphique (WebGPU). Utilise Chrome sur le PC, ou le mode Rapide.'; return; }
+        if (!m.usable) { box.innerHTML = m.mobile ? '<b>« Max » et « Pro » : sur le PC seulement.</b> Sur téléphone ou tablette, ces gros modèles saturent la puce graphique (jusqu’à faire redémarrer l’appareil). Ici, mode Rapide sur le processeur ; ou sépare sur le PC, le résultat arrive par la synchro.' : '<b>Qualité « Max » et « Pro » indisponibles ici :</b> ce navigateur n’a pas accès à la carte graphique (WebGPU). Utilise Chrome sur le PC, ou le mode Rapide.'; return; }
         const same = [cur, ...kept].filter(Boolean).some((v) => v.quality === quality) ? ` Tu as déjà une version ${SEP_NAMES[quality]} : la nouvelle s’ajoute, rien n’est effacé.` : '';
         const time = (quality === 'expert' ? ' <b>Très long</b> (5 à 10 fois « Max », parfois plus d’une heure) : pour les morceaux que tu travailles vraiment. Voix plus propre, moins d’artefacts, pistes en meilleure qualité.' : quality === 'fast' ? ' Le plus rapide, qualité correcte.' : '') + same;
-        box.innerHTML = `${QUALITIES[quality].label}.${time} ${m.webgpu ? 'Carte graphique : <b>oui</b>' : 'Carte graphique : <b>non</b> (calcul sur le processeur, plus lent)'}. ${m.cached ? 'Modèle <b>déjà téléchargé</b>.' : `Premier usage : téléchargement du modèle, <b>${m.mb} Mo</b>, une seule fois.`}`;
+        box.innerHTML = `${QUALITIES[quality].label}.${time} ${m.mobile ? 'Sur cet appareil : calcul sur le processeur (lent, souvent 20 à 40 min ; le PC fait beaucoup mieux)' : m.webgpu ? 'Carte graphique : <b>oui</b>' : 'Carte graphique : <b>non</b> (calcul sur le processeur, plus lent)'}. ${m.cached ? 'Modèle <b>déjà téléchargé</b>.' : `Premier usage : téléchargement du modèle, <b>${m.mb} Mo</b>, une seule fois.`}`;
       } catch (e) { box.textContent = 'Moteur de séparation indisponible : ' + e.message; }
     };
     let scoreFile = null;
