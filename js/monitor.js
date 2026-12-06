@@ -1,0 +1,125 @@
+// MusiMix — écoute en direct avec effets : on entend le micro passé dans les effets, même avant d'enregistrer.
+// Deux modes :
+//  • « wet »  (effets seulement) : la voix directe arrive sans retard par la carte son (retour direct de la R20) ;
+//             MusiMix n'ajoute que réverbe, écho, harmonie, doubleur — un léger retard ne s'y entend pas ;
+//  • « full » (voix traitée) : toute la voix passe par les effets (autotune compris), avec le retard de la tablette.
+// Le son vient soit de l'appli Android (entrées séparées de la R20), soit du micro du navigateur.
+
+import { FxChain } from './fx.js';
+
+export class Monitor {
+  /** opts : { native: bool, channel: n° d'entrée (0…7), micId, mode: 'wet'|'full', fx, info: () => {key,bpm} } */
+  constructor(opts) {
+    this.o = opts;
+    this.mode = opts.mode || 'wet';
+    this.fx = opts.fx;
+    this.jit = 0.03;     // marge contre les à-coups d'arrivée du son (appli Android)
+    this.under = 0;
+    this.level = 0;
+  }
+
+  async start() {
+    const o = this.o;
+    let rate;
+    if (o.native) {
+      this.na = await import('./native-audio.js');
+      const st = await this.na.Inputs.start({});
+      rate = st?.rate;
+      this.channels = st?.channels || 2;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    // même fréquence que la carte son : pas de rééchantillonnage, son intact
+    try { this.ctx = new AC({ latencyHint: 'interactive', ...(rate ? { sampleRate: rate } : {}) }); } catch { this.ctx = new AC({ latencyHint: 'interactive' }); }
+    await this.ctx.resume().catch(() => {});
+    let worklet = false;
+    try { await this.ctx.audioWorklet.addModule(new URL('./fx-worklet.js', import.meta.url)); worklet = true; } catch { /* sans autotune */ }
+    this.out = this.ctx.createGain();
+    this.an = this.ctx.createAnalyser(); this.an.fftSize = 512;
+    this.out.connect(this.ctx.destination);
+    this.chain = new FxChain(this.ctx, { worklet, info: o.info, wetOnly: this.mode === 'wet', onLatency: (l) => { this.fxLat = l; } }).set(this.fx);
+    this.chain.output.connect(this.out);
+    if (o.native) await this._listen();
+    else {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: o.micId ? { ideal: o.micId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0 } });
+      this.src = this.ctx.createMediaStreamSource(this.stream);
+      this.src.connect(this.chain.input);
+      this.src.connect(this.an);
+      const ts = this.stream.getAudioTracks()[0]?.getSettings?.() || {};
+      this.inLat = typeof ts.latency === 'number' && ts.latency > 0 && ts.latency < 0.3 ? ts.latency : 0.012;
+    }
+    this.on = true;
+  }
+
+  async _listen() {
+    const ch = Math.min(this.o.channel ?? 0, (this.channels || 8) - 1);
+    this.off = await this.na.Inputs.listen([ch], (x, rate) => this._push(x, rate));
+    this.inLat = 0.025;
+  }
+
+  /** Après une prise multipiste, l'appli Android ferme les entrées : on les rouvre. */
+  async restart() {
+    if (!this.on || !this.o.native) return;
+    try { this.off?.(); } catch { /* */ }
+    await this.na.Inputs.start({}).catch(() => {});
+    this.next = 0;
+    await this._listen().catch(() => {});
+  }
+
+  _push(x, rate) {
+    const c = this.ctx;
+    if (!c || !this.on) return;
+    const b = c.createBuffer(1, x.length, rate || c.sampleRate);
+    b.copyToChannel(x, 0);
+    const s = c.createBufferSource();
+    s.buffer = b;
+    s.connect(this.chain.input);
+    s.connect(this.an);
+    const t = c.currentTime;
+    if (!this.next || this.next < t + 0.004) {
+      // trou : le son est arrivé en retard → on garde un peu plus de marge (jusqu'à 120 ms)
+      if (this.next) { this.under++; if (this.under > 2) { this.jit = Math.min(0.12, this.jit + 0.01); this.under = 0; } }
+      this.next = t + this.jit;
+    } else if (this.next > t + this.jit + 0.08) this.next = t + this.jit; // trop d'avance accumulée : on rattrape
+    s.start(this.next);
+    this.next += x.length / b.sampleRate;
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    if (!this.chain) return;
+    this.chain.wetOnly = mode === 'wet';
+    this.chain._sig = '';
+    this.chain.set(this.fx);
+  }
+
+  setFx(fx) { this.fx = fx; this.chain?.set(fx); }
+
+  /** Retard estimé de ce qu'on entend, en ms. */
+  get latencyMs() {
+    const c = this.ctx;
+    if (!c) return 0;
+    let l = (c.baseLatency || 0.01) + (c.outputLatency || 0) + (this.inLat || 0.012);
+    if (this.o.native) l += this.jit;
+    if (this.mode === 'full') l += this.chain?.latency || 0;
+    return Math.round(l * 1000);
+  }
+
+  /** Niveau du micro (0…1), pour le vumètre. */
+  get inputLevel() {
+    if (!this.an) return 0;
+    const buf = this._b || (this._b = new Float32Array(512));
+    this.an.getFloatTimeDomainData(buf);
+    let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
+    return p;
+  }
+
+  async stop() {
+    this.on = false;
+    try { this.off?.(); } catch { /* */ }
+    try { this.src?.disconnect(); } catch { /* */ }
+    this.stream?.getTracks().forEach((t) => t.stop());
+    try { this.chain?.destroy(); } catch { /* */ }
+    await this.ctx?.close().catch(() => {});
+    this.ctx = null;
+  }
+}

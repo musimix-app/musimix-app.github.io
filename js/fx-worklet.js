@@ -47,7 +47,7 @@ class Tune extends AudioWorkletProcessor {
     this.marks = [];                         // { p, P, f }
     this.syn = [{ t: 0, cur: 0, init: false }, { t: 0, cur: 0, init: false }];
     // réglages
-    this.o = { key: 0, scale: 'major', strength: 1, speed: 0.04, shift: 0, harm: 0, harmMix: 0.5, mix: 1, hum: 0, ...(options?.processorOptions?.init || {}) };
+    this.o = { key: 0, scale: 'major', strength: 1, speed: 0.04, shift: 0, harm: 0, harmMix: 0.5, mix: 1, hum: 0, harmOnly: false, ...(options?.processorOptions?.init || {}) };
     this.port.onmessage = (e) => { Object.assign(this.o, e.data || {}); if (e.data?.reset) this.reset(); };
     this.port.postMessage({ latency: this.L / this.sr });
     this.rnd = 0; this.rndT = 0;
@@ -227,7 +227,7 @@ class Tune extends AudioWorkletProcessor {
       let h = 0;
       if (harmOn) h = (w1[j] > 0.25 ? y1[j] / w1[j] : y1[j] * w1[j] * 16) * o.harmMix;
       y0[j] = 0; w0[j] = 0; y1[j] = 0; w1[j] = 0;
-      const v = dry * (1 - o.mix) + (wet + h) * o.mix;
+      const v = o.harmOnly ? h : dry * (1 - o.mix) + (wet + h) * o.mix;
       for (let c = 0; c < out.length; c++) out[c][i] = v;
     }
     return true;

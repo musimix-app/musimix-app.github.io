@@ -29,8 +29,8 @@ import { SOUNDS, setSounds, playChord } from '../compose.js';
 import { Learn } from '../learn.js';
 import { PARTS, PART_STEMS, getPart, setPart, getPartMute, setPartMute, bassOf, bassSvg } from '../parts.js';
 import { Concert } from '../concert.js';
-import { openFxPanel, autoAll } from './fx-panel.js';
-import { fxActive } from '../fx.js';
+import { openFxPanel, openFxPanelFor, autoAll } from './fx-panel.js';
+import { fxActive, applyPresetFx } from '../fx.js';
 
 const INSTS = ['guitar', 'ukulele', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
@@ -119,6 +119,7 @@ export class PlayerView {
     this.concert?.destroy(); this.concert = null;
     this.cancelDelay?.();
     if (this.take) { this.take.rec.cancel(); this.endTakeUi(); this.take = null; }
+    this.stopMonitor();
     this.midiStop(false);
     this.scoreView?.destroy(); this.scoreView = null;
     this.r20Stop(false);
@@ -2068,6 +2069,7 @@ export class PlayerView {
       ${multi ? `<div class="take-ins"><b>Entrées à enregistrer</b> <small class="note">une piste par entrée, en WAV 24 bits (R20 en Multitrack)</small>
         <div class="take-ins-l">${names.map((n, i) => `<label class="check"><input type="checkbox" name="in" value="${i}" ${chosen.includes(i) ? 'checked' : ''}> ${i + 1} · ${esc(n)}</label>`).join('')}</div>
         <small class="note">Aucune cochée : une seule piste, comme avant. Les noms se règlent dans Réglages → Entrées de la R20.</small></div>` : ''}
+      ${this.monitorBlock(multi, names)}
       ${hasVoice ? `<label class="check"><input type="checkbox" name="novoice" checked> Couper la voix d’origine pendant la prise</label>` : ''}
       ${single.length && !multi ? `<div class="take-target"><b>Où va la prise ?</b>
         <label><input type="radio" name="target" value="" ${preset.target ? '' : 'checked'}> Nouvelle piste, à côté des autres</label>
@@ -2077,12 +2079,109 @@ export class PlayerView {
       <p class="note">Pause, ou le bouton ● rouge, pour arrêter.</p>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary rec-go" data-close="go">● Enregistrer</button></div></form>`);
     const form = d.el.querySelector('form');
+    this.bindMonitorBlock(d.el, multi);
     d.done.then((v) => {
       if (v !== 'go') return;
       const fd = new FormData(form);
       const inputs = fd.getAll('in').map(Number);
       if (multi) try { localStorage.setItem('mmx-take-inputs', JSON.stringify(inputs)); } catch { /* */ }
       this.startTake({ noVoice: !!fd.get('novoice'), muteTakes: !!fd.get('mutetakes'), from: fd.get('from') || 'here', inputs, names, target: fd.get('target') || null });
+    });
+  }
+
+  // ---------- Écoute en direct avec effets ----------
+  monitorBlock(multi, names) {
+    const mode = this.monitor?.mode || 'off';
+    let ch = +(localStorage.getItem('mmx-mon-ch') ?? -1);
+    if (multi && !(ch >= 0)) { ch = names.findIndex((n) => /voix|micro|chant|mic/i.test(n)); if (ch < 0) ch = 4; }
+    return `<div class="take-mon"><div class="tm-h"><b>🎧 Écoute avec effets</b><span class="rec-meter tm-lv"><span data-r="mon-lv"></span></span></div>
+      <span class="seg" data-r="mon-seg"><button type="button" data-mon="off">Non</button><button type="button" data-mon="wet">Effets seulement</button><button type="button" data-mon="full">Voix traitée</button></span>
+      <small class="note" data-r="mon-note"></small>
+      <div class="tm-row">${multi ? `<label>Entrée écoutée <select class="sel-sm" data-r="mon-ch">${names.map((n, i) => `<option value="${i}" ${i === ch ? 'selected' : ''}>${i + 1} · ${esc(n)}</option>`).join('')}</select></label>` : ''}
+        <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button></div></div>`;
+  }
+
+  bindMonitorBlock(root, multi) {
+    const seg = root.querySelector('[data-r="mon-seg"]');
+    if (!seg) return;
+    const note = root.querySelector('[data-r="mon-note"]');
+    const paint = () => {
+      const m = this.monitor?.mode || 'off';
+      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mon === m));
+      const lat = this.monitor ? ` Retard estimé : <b>${this.monitor.latencyMs} ms</b>.` : '';
+      note.innerHTML = m === 'wet' ? `Ta voix directe passe par la R20, sans retard (garde son retour casque) ; MusiMix ajoute réverbe, écho, harmonie, doubleur.${lat}`
+        : m === 'full' ? `Tu entends ta voix entièrement traitée (égaliseur, compresseur, autotune…). Baisse le retour direct du micro sur la R20 pour ne pas t’entendre deux fois.${lat}`
+          : 'Entends ton micro avec les effets, même avant d’enregistrer. La prise est gardée sans effets : ils sont rejoués à la lecture, modifiables après coup.';
+    };
+    seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
+      const m = b.dataset.mon;
+      if (m === 'off') this.stopMonitor(); else await this.startMonitor(m, { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) });
+      paint();
+    }));
+    root.querySelector('[data-r="mon-ch"]')?.addEventListener('change', async (e) => {
+      try { localStorage.setItem('mmx-mon-ch', e.target.value); } catch { /* */ }
+      if (this.monitor) { const m = this.monitor.mode; this.stopMonitor(); await this.startMonitor(m, { multi, channel: +e.target.value }); paint(); }
+    });
+    root.querySelector('[data-r="mon-fx"]').addEventListener('click', async () => {
+      if (!this.monitor) { await this.startMonitor('wet', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) }); paint(); }
+      this.liveFxPanel();
+    });
+    const lv = root.querySelector('[data-r="mon-lv"]');
+    const tick = () => {
+      if (!root.isConnected) return;
+      lv.style.width = `${Math.min(100, (this.monitor?.inputLevel || 0) * 140)}%`;
+      if (this.monitor && (this._latShown !== this.monitor.latencyMs)) { this._latShown = this.monitor.latencyMs; paint(); }
+      requestAnimationFrame(tick);
+    };
+    paint(); tick();
+  }
+
+  async startMonitor(mode, { multi = false, channel = 0 } = {}) {
+    const s = this.song;
+    if (!s.liveFx) s.liveFx = applyPresetFx('v-pop');
+    if (this.monitor) { this.monitor.setMode(mode); this.monitorBadge(); return; }
+    const { Monitor } = await import('../monitor.js');
+    const native = !!(multi && this._na?.nativeAudio());
+    const mon = new Monitor({ native, channel, micId: (await this.app.prefs())?.micId || null, mode, fx: s.liveFx, info: () => this.fxInfo() });
+    try { await mon.start(); } catch (err) {
+      mon.stop();
+      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Écoute impossible : ${err.message}`, 6000);
+      return;
+    }
+    this.monitor = mon;
+    this.monitorBadge();
+  }
+
+  stopMonitor() {
+    this.monitor?.stop();
+    this.monitor = null;
+    this.el?.querySelector('.mon-badge')?.remove();
+  }
+
+  /** Petit bandeau tant que l'écoute avec effets est allumée. */
+  monitorBadge() {
+    if (!this.el) return;
+    let b = this.el.querySelector('.mon-badge');
+    if (!b) {
+      b = document.createElement('div');
+      b.className = 'mon-badge';
+      b.innerHTML = `<button data-mb="fx">🎧 <b>Effets en direct</b> <small data-r="mb-mode"></small></button><button data-mb="off" aria-label="Arrêter l’écoute avec effets">${icon('close')}</button>`;
+      b.querySelector('[data-mb="fx"]').addEventListener('click', () => this.liveFxPanel());
+      b.querySelector('[data-mb="off"]').addEventListener('click', () => this.stopMonitor());
+      this.el.appendChild(b);
+    }
+    b.querySelector('[data-r="mb-mode"]').textContent = this.monitor?.mode === 'full' ? 'voix traitée' : 'effets seulement';
+  }
+
+  liveFxPanel() {
+    const mon = this.monitor;
+    if (!mon) return;
+    const s = this.song;
+    openFxPanelFor(this, {
+      label: 'Micro', kind: 'take', color: '#e5484d', live: { latency: () => this.monitor?.latencyMs ?? 0 },
+      fx: s.liveFx,
+      apply: (fx) => { s.liveFx = JSON.parse(JSON.stringify(fx)); this.monitor?.setFx(fx); this.saveSong(); },
+      chain: () => this.monitor?.chain,
     });
   }
 
@@ -2136,7 +2235,7 @@ export class PlayerView {
     for (const st of s.stems) { const m = s.mix[st.id] || {}; this.engine.setTrack(st.id, { mute: !!m.mute, solo: !!m.solo, vol: m.vol ?? 1 }); }
     if (t.restore.rate !== 1) this.engine.setRate(t.restore.rate);
     this.take = null;
-    if (t.multi) { await this.keepMultiTake(res, t.names); return; }
+    if (t.multi) { this.monitor?.restart(); await this.keepMultiTake(res, t.names); return; }
     if (!res || res.end - res.start < 1) { toast('Prise trop courte : rien n’a été gardé'); return; }
     const lv = levelOf([res.channel]);
     // directement dans le mixage (touche son nom dans le mixage pour la renommer, refaire un passage ou la supprimer)
@@ -2158,6 +2257,7 @@ export class PlayerView {
     s.stems.push({ id, kind: 'take', label: n ? `Ma prise ${n + 1}` : 'Ma prise', blobId, name, mime: blob.type, size: blob.size, level, take: { at: Date.now(), from: res.start, to: res.end } });
     s.stems = sortStems(s.stems);
     s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
+    if (this.monitor && s.liveFx) s.mix[id].fx = JSON.parse(JSON.stringify(s.liveFx)); // les effets entendus pendant la prise
     await db.putSong(s);
     const pos = this.engine.currentTime;
     await this.loadAudio();
@@ -2364,6 +2464,7 @@ export class PlayerView {
       const nm = names[r.channel] || `Entrée ${r.channel + 1}`;
       s.stems.push({ id, kind: 'take', label: `${nm}${n ? ` (prise ${n + 1})` : ''}`, blobId, name: `prise-${nm}.wav`.replace(/[^\w.\-]+/g, '-'), mime: 'audio/wav', size: r.blob.size, level: { peak: r.peak }, take: { at: Date.now(), from: r.start, to: r.end, group, input: r.channel + 1 } });
       s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
+      if (this.monitor && s.liveFx && this.monitor.o.native && r.channel === this.monitor.o.channel) s.mix[id].fx = JSON.parse(JSON.stringify(s.liveFx));
     }
     s.stems = sortStems(s.stems);
     await db.putSong(s);

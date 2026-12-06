@@ -106,11 +106,29 @@ export function openFxPanel(player, id) {
   const st = s.stems.find((x) => x.id === id);
   if (!st) return;
   const eng = player.engine;
-  const tr = () => eng.tracks.find((x) => x.id === id);
-  const hasWorklet = () => !!tr()?.fx?.worklet;
   const mix = () => (s.mix[id] = s.mix[id] || { vol: 1 });
-  let fx = normFx(mix().fx);
-  if (!mix().fx) fx.on = true;
+  return openFxPanelFor(player, {
+    label: st.label, kind: st.kind, color: STEM_KINDS[st.kind]?.color,
+    fx: mix().fx,
+    apply: (fx) => { eng.setTrackFx(id, fx); mix().fx = JSON.parse(JSON.stringify(fx)); player.saveSong(); player.updateFxButtons?.(); },
+    chain: () => eng.tracks.find((x) => x.id === id)?.fx,
+    pan: { get: () => mix().pan ?? 0, set: (v) => { mix().pan = v; eng.setTrack(id, { pan: v }); player.saveSong(); } },
+    auto: () => autoFor(s, st),
+    onClose: () => player.renderMixer?.(),
+  });
+}
+
+/**
+ * Panneau d'effets pour une cible quelconque (piste du mixage, ou écoute en direct du micro).
+ * T : { label, kind, color, fx, apply(fx), chain(), pan?: {get,set}, auto?: () => Promise<{fx,light}>, live?: { latency() }, onClose? }
+ */
+export function openFxPanelFor(player, T) {
+  const eng = player.engine;
+  const st = { label: T.label, kind: T.kind };
+  const tr = () => ({ fx: T.chain?.(), meter: T.chain?.()?.meter });
+  const hasWorklet = () => T.chain?.()?.worklet !== false;
+  let fx = normFx(T.fx);
+  if (!T.fx) fx.on = true;
   const info = player.fxInfo();
   const kindLbl = STEM_KINDS[st.kind]?.label || '';
   const presetOpts = () => {
@@ -131,19 +149,20 @@ export function openFxPanel(player, id) {
   const sel = (path, opts) => `<select class="sel-sm" data-sel="${path}">${Object.entries(opts).map(([v, o]) => `<option value="${v}">${esc(typeof o === 'string' ? o : o.label)}</option>`).join('')}</select>`;
   const html = `<div class="fx-dlg">
     <div class="fx-head">
-      <div class="fx-title"><i style="background:${STEM_KINDS[st.kind]?.color || 'var(--c-other)'}"></i><div><small>Effets</small><h2>${esc(st.label)}</h2></div></div>
+      <div class="fx-title"><i style="background:${T.color || STEM_KINDS[st.kind]?.color || 'var(--c-other)'}"></i><div><small>${T.live ? 'Effets en direct' : 'Effets'}</small><h2>${esc(st.label)}</h2></div></div>
       <button class="icon-btn fx-play" data-a="play" aria-label="Lecture">${icon(eng.playing ? 'pause' : 'play')}</button>
       <label class="fx-ab" title="Compare avec et sans effets"><span>Effets</span><label class="switch"><input type="checkbox" data-a="all"><i></i></label></label>
       <button class="icon-btn" data-close="" aria-label="Fermer">${icon('close')}</button>
     </div>
     <div class="fx-scroll">
       <div class="fx-top">
-        <button class="btn fx-auto" data-a="auto">${icon('sparkle')} Réglage auto</button>
+        ${T.auto ? `<button class="btn fx-auto" data-a="auto">${icon('sparkle')} Réglage auto</button>` : ''}
         <select class="fx-preset" data-a="preset" aria-label="Préréglage">${presetOpts()}</select>
         <button class="btn ghost small" data-a="reset">Tout enlever</button>
       </div>
-      <p class="note fx-auto-note" data-r="auto-note">« Réglage auto » écoute la piste et règle tout pour un son propre et agréable. Tu peux ensuite retoucher.</p>
-      <div class="fx-pan">${knobHtml('pan')}<p class="note">Tout se règle en écoutant : lance la lecture ▶ et tourne les boutons. Double-clic (ou double-toucher) sur un bouton : valeur de départ.</p></div>
+      ${T.live ? `<p class="note fx-auto-note">Chante ou joue : tu entends les réglages tout de suite. Ils seront aussi posés sur ta prise (modifiables ensuite). <b data-r="lat"></b></p>`
+        : `<p class="note fx-auto-note" data-r="auto-note">« Réglage auto » écoute la piste et règle tout pour un son propre et agréable. Tu peux ensuite retoucher.</p>`}
+      <div class="fx-pan">${T.pan ? knobHtml('pan') : ''}<p class="note">Tout se règle en écoutant${T.live ? '' : ' : lance la lecture ▶ et tourne les boutons'}. Double-clic (ou double-toucher) sur un bouton : valeur de départ.</p></div>
       ${sec('reverb', `<div class="rv-types">${Object.entries(REVERBS).map(([k, r]) => `<button data-rv="${k}"><b>${esc(r.label)}</b><small>${esc(r.note)}</small></button>`).join('')}</div>
         <div class="fxk-row">${['reverb.mix', 'reverb.size', 'reverb.pre', 'reverb.damp', 'reverb.lowcut', 'reverb.bright', 'reverb.width'].map((p) => knobHtml(p)).join('')}</div>`)}
       ${sec('eq', `<canvas class="eq-curve" width="600" height="120"></canvas><div class="fxk-row">${['eq.lowcut', 'eq.low', 'eq.mid', 'eq.midF', 'eq.high', 'eq.air', 'eq.highcut'].map((p) => knobHtml(p)).join('')}</div>`)}
@@ -168,21 +187,14 @@ export function openFxPanel(player, id) {
   const d = dialog(html, { cls: 'fx-dialog' });
   const el = d.el;
 
-  const save = () => { mix().fx = JSON.parse(JSON.stringify(fx)); player.saveSong(); };
-  const apply = () => {
-    eng.setTrackFx(id, fx);
-    save();
-    player.updateFxButtons?.();
-  };
+  const apply = () => T.apply(fx);
   const get = (path) => {
-    if (path === 'pan') return mix().pan ?? 0;
+    if (path === 'pan') return T.pan?.get() ?? 0;
     const [a, b] = path.split('.');
     return fx[a][b];
   };
   const setv = (path, v) => {
-    if (path === 'pan') {
-      mix().pan = v; eng.setTrack(id, { pan: v }); player.saveSong(); return;
-    }
+    if (path === 'pan') { T.pan?.set(v); refresh(); return; }
     const [a, b] = path.split('.');
     fx[a][b] = v;
     fx.preset = '';
@@ -267,13 +279,13 @@ export function openFxPanel(player, id) {
   el.querySelector('[data-a="play"]').addEventListener('click', () => { eng.toggle(); });
   const onPlay = () => { const b = el.querySelector('[data-a="play"]'); if (b) b.innerHTML = icon(eng.playing ? 'pause' : 'play'); };
   eng.addEventListener('play', onPlay); eng.addEventListener('pause', onPlay);
-  el.querySelector('[data-a="auto"]').addEventListener('click', async (e) => {
+  el.querySelector('[data-a="auto"]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     const old = btn.innerHTML;
     btn.innerHTML = `${icon('sparkle')} J’écoute la piste…`;
     try {
-      const r = await autoFor(s, st);
+      const r = await T.auto();
       fx = normFx(r.fx); fx.on = true;
       apply(); refresh();
       el.querySelector('[data-a="preset"]').innerHTML = presetOpts();
@@ -329,7 +341,7 @@ export function openFxPanel(player, id) {
   const cv = el.querySelector('.eq-curve');
   const freqs = new Float32Array(200).map((_, i) => 20 * Math.pow(1000, i / 199));
   const drawEq = () => {
-    const ch = tr()?.fx;
+    const ch = T.chain?.();
     const g = cv.getContext('2d');
     const W = cv.width, H = cv.height;
     g.clearRect(0, 0, W, H);
@@ -357,6 +369,8 @@ export function openFxPanel(player, id) {
     if (!el.isConnected) return;
     const t = tr();
     const red = t?.fx?.reduction || 0;
+    const lt = T.live && el.querySelector('[data-r="lat"]');
+    if (lt) lt.textContent = `Retard estimé : ${T.live.latency()} ms.`;
     const bar = el.querySelector('[data-r="gr"]');
     if (bar) { bar.style.width = `${clamp(-red / 20, 0, 1) * 100}%`; el.querySelector('[data-r="grv"]').textContent = `${fr(red, 1)} dB`; }
     const m = t?.meter;
@@ -367,7 +381,7 @@ export function openFxPanel(player, id) {
     raf = requestAnimationFrame(meters);
   };
   raf = requestAnimationFrame(meters);
-  d.done.then(() => { cancelAnimationFrame(raf); eng.removeEventListener('play', onPlay); eng.removeEventListener('pause', onPlay); player.renderMixer?.(); });
+  d.done.then(() => { cancelAnimationFrame(raf); eng.removeEventListener('play', onPlay); eng.removeEventListener('pause', onPlay); T.onClose?.(); });
   refresh();
 }
 
@@ -401,7 +415,7 @@ export async function autoAll(player, onlyTakes = false) {
   for (const st of list) {
     toast(`✨ Réglage auto… ${n + 1}/${list.length} · ${st.label}`, 60000);
     try {
-      const r = await autoFor(s, st);
+      const r = await T.auto();
       const m = (s.mix[st.id] = s.mix[st.id] || { vol: 1 });
       m.fx = r.fx;
       player.engine.setTrackFx(st.id, r.fx);

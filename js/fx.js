@@ -341,8 +341,11 @@ const SAT_SLOPE = { tape: 1.9, tube: 2.4, overdrive: 3.6, dist: 7, fuzz: 18, lof
  * opts.info() → { key: {pc, minor} | null, bpm }
  */
 export class FxChain {
-  constructor(ctx, { worklet = false, info = () => ({}), onLatency = null, onMeter = null } = {}) {
+  constructor(ctx, { worklet = false, info = () => ({}), onLatency = null, onMeter = null, wetOnly = false } = {}) {
     this.ctx = ctx;
+    // écoute en direct « effets seulement » : la voix directe passe par la carte son (sans retard),
+    // on ne renvoie que ce qui s'ajoute (réverbe, écho, harmonie, doubleur)
+    this.wetOnly = wetOnly;
     this.worklet = worklet;
     this.info = info;
     this.onLatency = onLatency;
@@ -363,7 +366,7 @@ export class FxChain {
     const f = this.fx;
     const on = (k) => f.on !== false && f[k].on;
     const sig = [
-      on('tune') && this.worklet, (on('gate') || on('deess')) && this.worklet, on('eq'), on('comp'),
+      this.wetOnly, on('tune') && this.worklet && (this.wetOnly ? +f.tune.harm || 0 : 1), (on('gate') || on('deess')) && this.worklet, on('eq'), on('comp'),
       on('sat') && f.sat.type, on('mod') && f.mod.type, on('width'), on('delay') && f.delay.type, on('reverb'),
     ].join(',');
     if (sig !== this._sig) { this._sig = sig; this._wire(); }
@@ -380,7 +383,8 @@ export class FxChain {
     if (this.u.post) { try { this.u.post.disconnect(); } catch { /* */ } }
     // série
     const chain = [];
-    if (on('tune') && this.worklet) chain.push(this._unit('tune'));
+    const wet = this.wetOnly;
+    if (on('tune') && this.worklet && !wet) chain.push(this._unit('tune'));
     if ((on('gate') || on('deess')) && this.worklet) chain.push(this._unit('dyn'));
     if (on('eq')) chain.push(this._unit('eq'));
     if (on('comp')) chain.push(this._unit('comp'));
@@ -393,7 +397,12 @@ export class FxChain {
     if (!this.u.post) this.u.post = ctx.createGain();
     const post = this.u.post;
     node.connect(post);
-    post.connect(this.output);
+    if (!wet) post.connect(this.output);
+    else {
+      // harmonie seule (la voix corrigée arriverait en retard), et la part « mouillée » de la modulation
+      if (on('tune') && this.worklet && +f.tune.harm) { const t = this._unit('tune'); this.input.connect(t.in); t.out.connect(this.output); }
+      if (this.u.mod && on('mod') && ['chorus', 'double', 'flanger'].includes(f.mod.type)) this.u.mod.out.connect(this.output);
+    }
     if (on('delay')) {
       const d = this._unit('delay', f.delay.type);
       post.connect(d.in);
@@ -405,7 +414,7 @@ export class FxChain {
       post.connect(r.in);
       r.out.connect(this.output);
     }
-    const lat = on('tune') && this.worklet ? this.u.tune?.latency || 0.04 : 0;
+    const lat = on('tune') && this.worklet && !wet ? this.u.tune?.latency || 0.04 : 0;
     if (lat !== this.latency) { this.latency = lat; this.onLatency?.(lat); }
   }
 
@@ -448,7 +457,7 @@ export class FxChain {
     const t = this.fx.tune, key = (this.info() || {}).key;
     let scale = t.scale;
     if (scale === 'auto') scale = key ? (key.minor ? 'minor' : 'major') : 'chrom';
-    return { key: key?.pc ?? 0, scale, strength: t.strength, speed: t.speed / 1000, shift: t.shift, harm: +t.harm || 0, harmMix: t.harmMix, mix: t.mix, hum: t.hum };
+    return { key: key?.pc ?? 0, scale, strength: t.strength, speed: t.speed / 1000, shift: t.shift, harm: +t.harm || 0, harmMix: t.harmMix, mix: t.mix, hum: t.hum, harmOnly: !!this.wetOnly };
   }
 
   _dynMsg() {
@@ -466,7 +475,7 @@ export class FxChain {
 
   _mk_dyn() {
     const n = new AudioWorkletNode(this.ctx, 'mmx-dyn', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { init: this._dynMsg() } });
-    n.port.onmessage = (e) => this.onMeter?.('dyn', e.data);
+    n.port.onmessage = (e) => { this.meter = e.data; this.onMeter?.('dyn', e.data); };
     return { in: n, out: n, node: n };
   }
 
@@ -646,7 +655,7 @@ export class FxChain {
     if (u.mod) {
       const m = f.mod, t = u.mod.type;
       const wetOnly = t === 'vibrato' || t === 'tremolo';
-      set(u.mod.dry.gain, wetOnly ? 0 : 1 - m.mix * 0.5);
+      set(u.mod.dry.gain, wetOnly || this.wetOnly ? 0 : 1 - m.mix * 0.5);
       set(u.mod.wet.gain, wetOnly ? 1 : m.mix);
       for (const [l, kind, depth, rmul] of u.mod.lfoG) {
         if (kind === 'trem') { set(l.o.frequency, m.rate * 6); set(l.g.gain, m.depth * 0.5); set(u.mod.trem.gain, 1 - m.depth * 0.5); }
