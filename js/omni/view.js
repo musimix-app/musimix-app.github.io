@@ -2,7 +2,7 @@
 // commandes comme sur l'instrument (Master, Sustain, Main/Sub, Tempo, rythme, accords, Real Time Control).
 
 import { esc, icon, toast, dialog } from '../ui.js';
-import { OmniEngine, ROOTS, ROOT_PC, TYPES, VOICES, RHYTHMS, zoneNotes, chordName } from './engine.js';
+import { OmniEngine, ROOTS, ROOT_PC, TYPES, VOICES, RHYTHMS, zoneNotes, chordName, STRINGS } from './engine.js';
 
 const KEY = 'mmx-omni';
 const NOTE = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -11,8 +11,8 @@ const ROWS = ['M', 'm', '7'];
 const WHITE = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79];
 const BLACK = { 0: 61, 1: 63, 3: 66, 4: 68, 5: 70, 7: 73, 8: 75, 10: 78 };
 const KB_DRUMS = ['kick', 'snare', 'hat', 'hatO', 'clap', 'tomH', 'tomL', 'cymbal', 'P', 'T', 'down', 'up'];
-const KB_DRUM_LBL = { rim: 'Rim', tomF: 'Tom basse', kick: 'Gr. caisse', snare: 'Caisse cl.', hat: 'Charley', hatO: 'Charley ouv.', clap: 'Clap', tomH: 'Tom aigu', tomL: 'Tom grave', cymbal: 'Cymbale', P: 'P · accord.', T: 'T · transp.', down: '↓', up: '↑' };
-const PLATE_DRUMS = ['kick', 'kick', 'snare', 'snare', 'rim', 'clap', 'hat', 'hatO', 'tomF', 'tomL', 'tomH', 'cymbal'];
+const KB_DRUM_LBL = { clave: 'Claves', rim: 'Rim', tomF: 'Tom basse', kick: 'Gr. caisse', snare: 'Caisse cl.', hat: 'Charley', hatO: 'Charley ouv.', clap: 'Clap', tomH: 'Tom aigu', tomL: 'Tom grave', cymbal: 'Cymbale', P: 'P · accord.', T: 'T · transp.', down: '↓', up: '↑' };
+const PLATE_DRUMS = ['kick', 'kick', 'snare', 'snare', 'rim', 'clap', 'hat', 'hatO', 'tomF', 'tomL', 'tomH', 'clave', 'cymbal'];
 
 export class OmniView {
   constructor(app) {
@@ -197,7 +197,7 @@ export class OmniView {
   // ───────────────────────────── strumplate ──
   renderStrings() {
     const box = this.el.querySelector('[data-r="strings"]');
-    box.innerHTML = Array.from({ length: 12 }, (_, i) => `<div class="om-str" data-i="${i}"><span></span></div>`).join('');
+    box.innerHTML = Array.from({ length: STRINGS }, (_, i) => `<div class="om-str" data-i="${i}"><span></span></div>`).join('');
     box.classList.toggle('flip', this.flip);
     this.renderStringLabels();
   }
@@ -212,9 +212,9 @@ export class OmniView {
 
   zoneAt(y) {
     const r = this.el.querySelector('[data-r="strings"]').getBoundingClientRect();
-    let z = Math.floor(((y - r.top) / r.height) * 12);
-    z = Math.max(0, Math.min(11, z));
-    return this.flip ? 11 - z : z;
+    let z = Math.floor(((y - r.top) / r.height) * STRINGS);
+    z = Math.max(0, Math.min(STRINGS - 1, z));
+    return this.flip ? STRINGS - 1 - z : z;
   }
 
   flash(i) {
@@ -242,7 +242,7 @@ export class OmniView {
         e.preventDefault(); try { kn.setPointerCapture(e.pointerId); } catch { /* */ }
         const k = kn.dataset.k, y0 = e.clientY, v0 = eng.p[k];
         const now = performance.now();
-        if (now - (kn._last || 0) < 300) { const d = { master: 0.7, sustain: 0.75, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0, chordVol: 0, reverb: 0.18 }[k]; eng.set(k, d); this.paintPanel(); this.save(); }
+        if (now - (kn._last || 0) < 300) { const d = { master: 0.7, sustain: 0.8, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0, chordVol: 0, reverb: 0.18 }[k]; eng.set(k, d); this.paintPanel(); this.save(); }
         kn._last = now;
         const mv = (ev) => { const v = Math.max(0, Math.min(1, v0 + (y0 - ev.clientY) / 160)); eng.set(k, v); this.paintPanel(); };
         const up = () => { kn.removeEventListener('pointermove', mv); this.save(); };

@@ -10,13 +10,14 @@
 
 import { sharedBank } from '../keys/sounds.js';
 import { FxChain } from '../fx.js';
+import { OM84 } from './om84.js';
 
 export const ROOTS = ['D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯'];
 export const ROOT_PC = [1, 8, 3, 10, 5, 0, 7, 2, 9, 4, 11, 6];
 export const TYPES = {
   M: { iv: [0, 4, 7], sfx: '' }, m: { iv: [0, 3, 7], sfx: 'm' }, 7: { iv: [0, 4, 10], sfx: '7' },
   maj7: { iv: [0, 4, 11], sfx: 'maj7' }, m7: { iv: [0, 3, 10], sfx: 'm7' }, aug: { iv: [0, 4, 8], sfx: 'aug' },
-  dim: { iv: [0, 3, 9], sfx: 'dim' }, sus4: { iv: [0, 5, 7], sfx: 'sus4' }, add9: { iv: [0, 2, 4], sfx: 'add9' },
+  dim: { iv: [0, 3, 9], sfx: 'dim' }, sus4: { iv: [0, 5, 7], sfx: 'sus4' }, add9: { iv: [0, 4, 2], sfx: 'add9' },
 };
 export const chordName = (c) => (c ? ROOTS[ROOT_PC.indexOf(c.pc)] + TYPES[c.type].sfx : '');
 
@@ -57,16 +58,18 @@ const PAT = {
 const mtof = (m, a4 = 440) => a4 * 2 ** ((m - 69) / 12);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** Notes de la strumplate pour un accord : 4 fenêtres Fa#→Fa à partir de Fa#3. */
+/**
+ * Notes de la strumplate (13 cordes, comme l'OM-84) : par octave Fa#→Fa, la fondamentale, la tierce puis
+ * la quinte (ou la 7e) ramenées dans la fenêtre — d'où l'ordre « en zigzag » typique — et la fondamentale
+ * tout en haut. Son réel : de Fa#3 à Fa8.
+ */
+export const STRINGS = 13;
 export function zoneNotes(chord, transpose = 0) {
   if (!chord) return [];
   const pcs = TYPES[chord.type].iv.map((i) => (chord.pc + transpose + i + 120) % 12);
   const out = [];
-  for (let o = 0; o < 4; o++) {
-    const lo = 54 + o * 12; // Fa#3, Fa#4, Fa#5, Fa#6
-    const ns = pcs.map((pc) => lo + ((pc - 6 + 12) % 12)).sort((a, b) => a - b);
-    out.push(...ns);
-  }
+  for (let o = 0; o < 4; o++) for (const pc of pcs) out.push(54 + o * 12 + ((pc - 6 + 12) % 12));
+  out.push(54 + 48 + ((pcs[0] - 6 + 12) % 12));
   return out;
 }
 
@@ -74,7 +77,7 @@ export class OmniEngine extends EventTarget {
   constructor() {
     super();
     this.p = {
-      master: 0.7, sustain: 0.75, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0.0, chordVol: 0.0,
+      master: 0.7, sustain: 0.8, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0.0, chordVol: 0.0,
       voice: 'omni1', rhythm: 'rock1', auto: false, hold: true, syncStart: true, keyboard: false,
       classic: false, transpose: 0, tune: 0, octave: 0, reverb: 0.18,
     };
@@ -98,10 +101,12 @@ export class OmniEngine extends EventTarget {
     this.bus = {};
     for (const k of ['main', 'sub', 'chord', 'bass', 'drums', 'kb']) { this.bus[k] = c.createGain(); this.bus[k].connect(this.out); }
     // trémolo commun (un seul oscillateur basse fréquence, comme sur le circuit analogique)
+    // « Tremolo Pulse » mesuré : trémolo carré à 3,45 Hz, fronts adoucis (~50 ms), niveau bas ≈ 30 %
     this.trem = c.createGain(); this.trem.gain.value = 0.62;
-    const lfo = c.createOscillator(); lfo.frequency.value = 6.2;
+    const lfo = c.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 3.45;
+    const sm = c.createBiquadFilter(); sm.type = 'lowpass'; sm.frequency.value = 9; sm.Q.value = 0.5;
     const lg = c.createGain(); lg.gain.value = 0.38;
-    lfo.connect(lg).connect(this.trem.gain); lfo.start();
+    lfo.connect(sm).connect(lg).connect(this.trem.gain); lfo.start();
     this.trem.connect(this.bus.sub);
     this.noise = this._noiseBuf();
     this.waves = {};
@@ -177,8 +182,9 @@ export class OmniEngine extends EventTarget {
   }
 
   _chordVoicing() {
+    // comme l'OM-84 : les 3 notes dans l'octave Fa#3 → Fa4
     const pcs = TYPES[this.chord.type].iv.map((i) => (this.chord.pc + this.p.transpose + i + 120) % 12);
-    return pcs.map((pc) => 54 + ((pc - 6 + 12) % 12) + 6).map((m) => (m > 66 ? m - 12 : m)).sort((a, b) => a - b); // autour de Do4
+    return pcs.map((pc) => 54 + ((pc - 6 + 12) % 12)).sort((a, b) => a - b);
   }
 
   _bassMidi(sym, bar = 0) {
@@ -190,8 +196,9 @@ export class OmniEngine extends EventTarget {
     else if (sym === '3') off = iv[1] <= 4 ? iv[1] : 4;
     else if (sym === '6') off = ch.type === 'm' || ch.type === 'm7' ? 10 : 9;
     else if (sym === 'O') off = 12;
-    const base = 40 + ((root - 4 + 12) % 12); // Mi2 → Ré#3
-    return base + off - (base + off > 55 ? 12 : 0);
+    const base = 42 + ((root - 6 + 12) % 12); // basse de l'OM-84 : Fa#2 → Fa3
+    const m = base + off;
+    return m > 54 && off !== 12 ? m - 12 : m; // la quinte passe dessous (jusqu'à Do2)
   }
 
   // ───────────────────────────── strumplate ──
@@ -224,7 +231,7 @@ export class OmniEngine extends EventTarget {
     // voix principale
     if (this.p.main > 0.001) {
       let n = null;
-      if (v.main === 'pulse') n = this._pulse(m, t, this.bus.main, { duty: 0.3, cut: 2300, amp: 0.2 });
+      if (v.main === 'pulse') n = this._omni(m, t, this.bus.main, 'v2');
       else if (v.main === 'celeste') n = this._celeste(m, t, this.bus.main);
       else if (v.main === 'banjo') n = this._banjo(m, t, this.bus.main);
       else n = this._sample(v.main.slice(5), m, t, this.bus.main);
@@ -233,13 +240,15 @@ export class OmniEngine extends EventTarget {
     // voix secondaire
     if (this.p.sub > 0.001) {
       let n = null;
-      if (sub === 'tremolo') n = this._pulse(m, t, this.trem, { duty: 0.5, cut: 1700, amp: 0.18 });
+      if (sub === 'tremolo') n = this._omni(m, t, this.trem, 'v1');
       else if (sub === 'strings') n = this._strings(m, t, this.bus.sub, false);
       else if (sub === 'strings8') n = this._strings(m, t, this.bus.sub, true);
       else if (sub === 'pad') n = this._pad(m, t, this.bus.sub);
       if (n) out.push(n);
     }
-    for (const n of out) { n.t0 = t; n.att ??= 0.004; n.held = hold; if (!hold) this._decay(n, t); else this._holdEnv(n, t); }
+    // OM-84 : la note dure pareil que le doigt reste posé ou non
+    if (v.main === 'pulse') hold = false;
+    for (const n of out) { n.t0 = t; n.att ??= 0.004; if (v.main === 'pulse') n.natural = false; n.held = hold; if (!hold) this._decay(n, t); else this._holdEnv(n, t); }
     return out;
   }
 
@@ -298,6 +307,42 @@ export class OmniEngine extends EventTarget {
     const N = 96, re = new Float32Array(N), im = new Float32Array(N);
     for (let h = 1; h < N; h++) im[h] = (2 / (h * Math.PI)) * Math.sin(h * Math.PI * duty);
     return (this.waves[k] = this.ctx.createPeriodicWave(re, im, { disableNormalization: false }));
+  }
+
+  /** Onde périodique à partir d'un spectre mesuré (dB par harmonique) ; rend { wave, rms }. */
+  _tableWave(key, db) {
+    this.tw ||= new Map();
+    if (this.tw.has(key)) return this.tw.get(key);
+    const n = db.length + 1, re = new Float32Array(n), im = new Float32Array(n);
+    let e = 0;
+    db.forEach((d, i) => { const a = d <= -59 ? 0 : 10 ** (d / 20); im[i + 1] = a; e += a * a / 2; });
+    const w = { wave: this.ctx.createPeriodicWave(re, im, { disableNormalization: true }), rms: Math.sqrt(e) };
+    this.tw.set(key, w);
+    return w;
+  }
+
+  _nearest(tab, m) {
+    let best = null, bd = 1e9;
+    for (const k of Object.keys(tab)) { const d = Math.abs(+k - m); if (d < bd) { bd = d; best = +k; } }
+    return best;
+  }
+
+  /** Voix omni (OM-84) : spectre mesuré note par note, niveau d'origine, attaque 4 ms. */
+  _omni(m, t, dest, v) {
+    const c = this.ctx;
+    const k = this._nearest(OM84[v], m);
+    const w = this._tableWave(v + k, OM84[v][k]);
+    const lvl = 10 ** ((OM84['l' + v][k] ?? -10) / 20);
+    const o = c.createOscillator(); o.setPeriodicWave(w.wave); o.frequency.value = mtof(m, this.a4);
+    const env = c.createGain();
+    const amp = (0.085 * lvl) / w.rms;
+    this._env(env, t, amp, 0.0012);
+    o.connect(env).connect(dest);
+    o.start(t);
+    o.onended = () => { try { env.disconnect(); } catch { /* */ } };
+    // durée d'extinction mesurée pour cette note (≈ 4 à 6 s), mise à l'échelle par le Sustain
+    const t60 = OM84['t' + v]?.[k] || 4.7;
+    return { env, amp, att: 0.0012, tMul: t60 / 4.7, stopAt: (x) => { try { o.stop(x); } catch { /* */ } } };
   }
 
   /** « Mellow Pulse » : impulsions du diviseur, passe-bas fixe (les aigus deviennent presque purs) + petit éclat d'attaque. */
@@ -426,39 +471,43 @@ export class OmniEngine extends EventTarget {
     return { env, amp, att: 0.25, tMul: 1.5, stopAt: (w) => oscs.forEach((o) => { try { o.stop(w); } catch { /* */ } }) };
   }
 
-  /** Son de la section accords (orgue à diviseurs : carré adouci). */
+  /** Note de la section accords : carré symétrique très brillant (h3 à −2,5 dB, mesuré). */
   _organ(m, t, dest, amp, sustain, dur = 0.22) {
-    const c = this.ctx;
-    const o = c.createOscillator(); o.setPeriodicWave(this._wave(0.5)); o.frequency.value = mtof(m, this.a4);
-    const o2 = c.createOscillator(); o2.setPeriodicWave(this._wave(0.25)); o2.frequency.value = mtof(m + 12, this.a4);
-    const g2 = c.createGain(); g2.gain.value = 0.25;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1500; lp.Q.value = 0.5;
+    const c = this.ctx, w = this._tableWave('chord', OM84.chord);
+    const o = c.createOscillator(); o.setPeriodicWave(w.wave); o.frequency.value = mtof(m, this.a4);
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6000; lp.Q.value = 0.5;
     const env = c.createGain();
-    o.connect(lp); o2.connect(g2).connect(lp); lp.connect(env).connect(dest);
-    this._env(env, t, amp, 0.006);
+    const a = (amp * 0.26) / w.rms;
+    o.connect(lp).connect(env).connect(dest);
+    this._env(env, t, a, 0.003);
     if (!sustain) env.gain.setTargetAtTime(0, t + 0.01, dur / 3);
-    o.start(t); o2.start(t);
-    const stopAt = (w) => { try { o.stop(w); o2.stop(w); } catch { /* */ } };
+    o.start(t);
+    const stopAt = (x) => { try { o.stop(x); } catch { /* */ } };
     if (!sustain) stopAt(t + dur * 3);
-    return { env, amp, stopAt, t0: t, att: 0.006 };
+    return { env, amp: a, stopAt, t0: t, att: 0.003 };
   }
 
+  /** Basse : spectre mesuré ; tenue en manuel (+13 dB / une note d'accord), pincée en auto (−20 dB à 0,42 s, coupée à 0,48 s). */
   _bassNote(m, t, sustain, dur = 0.4, long = false) {
     if (m == null) return null;
-    const c = this.ctx;
-    const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = mtof(m, this.a4);
-    const o2 = c.createOscillator(); o2.setPeriodicWave(this._wave(0.5)); o2.frequency.value = mtof(m, this.a4);
-    const g2 = c.createGain(); g2.gain.value = 0.35;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = long ? 260 : 650; lp.Q.value = 0.7;
+    const c = this.ctx, w = this._tableWave('bass', OM84.bass);
+    const o = c.createOscillator(); o.setPeriodicWave(w.wave); o.frequency.value = mtof(m, this.a4);
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = sustain ? 900 : 2500; lp.Q.value = 0.5;
     const env = c.createGain();
-    o.connect(lp); o2.connect(g2).connect(lp); lp.connect(env).connect(this.bus.bass);
-    const amp = long ? 0.55 : 0.38;
-    this._env(env, t, amp, 0.004);
-    if (!sustain) env.gain.setTargetAtTime(0, t + 0.02, long ? dur : dur / 2.5);
-    o.start(t); o2.start(t);
-    const stopAt = (w) => { try { o.stop(w); o2.stop(w); } catch { /* */ } };
-    if (!sustain) stopAt(t + (long ? dur * 5 : dur * 3));
-    return { env, amp, stopAt, t0: t, att: 0.004 };
+    o.connect(lp).connect(env).connect(this.bus.bass);
+    const amp = (sustain ? 0.16 : 0.2) / w.rms;
+    this._env(env, t, amp, 0.005);
+    let end = 0;
+    if (!sustain) {
+      const len = long ? Math.max(0.6, dur) : 0.48;
+      env.gain.setTargetAtTime(0, t + 0.01, long ? len / 2 : 0.18);
+      env.gain.setTargetAtTime(0, t + len, 0.01);
+      end = t + len + 0.1;
+    }
+    o.start(t);
+    const stopAt = (x) => { try { o.stop(x); } catch { /* */ } };
+    if (end) stopAt(end);
+    return { env, amp, stopAt, t0: t, att: 0.005 };
   }
 
   // ───────────────────────────── arrêt instantané ──
@@ -485,12 +534,20 @@ export class OmniEngine extends EventTarget {
       this.kbVoices.clear();
     }
     const vs = [];
-    if (this.voice.main === 'pulse') vs.push(this._pulse(mm, t, this.bus.kb, { duty: 0.3, cut: 2300, amp: 0.16 }));
+    if (this.voice.main === 'pulse') vs.push(this._kbPulse(mm, t, this.bus.kb, 1));
     else { const n = this._voiceNotes(mm, t, true); vs.push(...n); }
-    if (this.voice.id === 'omni1' || this.voice.id === 'omni2') vs.push(this._pulse(mm + 12, t, this.bus.sub, { duty: 0.3, cut: 2300, amp: 0.12 }));
+    if (this.voice.id === 'omni1' || this.voice.id === 'omni2') vs.push(this._kbPulse(mm + 12, t, this.bus.sub, 0.5));
     for (const v of vs) if (v) { v.held = true; v.t0 ??= t; v.att ??= 0.004; if (!v.mode) v.mode = 'sustain'; }
     this.kbVoices.set(m, vs);
     this.kbStack = [...(this.kbStack || []).filter((x) => x !== m), m];
+  }
+
+  _kbPulse(m, t, dest, g) {
+    const c = this.ctx, k = this._nearest(OM84.kb, m), w = this._tableWave('kb' + k, OM84.kb[k]);
+    const o = c.createOscillator(); o.setPeriodicWave(w.wave); o.frequency.value = mtof(m, this.a4);
+    const env = c.createGain(); const amp = (0.1 * g) / w.rms;
+    o.connect(env).connect(dest); this._env(env, t, amp, 0.004); o.start(t);
+    return { env, amp, stopAt: (x) => { try { o.stop(x); } catch { /* */ } } };
   }
 
   keyOff(m) {
@@ -513,7 +570,7 @@ export class OmniEngine extends EventTarget {
 
   drum(name, t = this.ctx.currentTime, vel = 1, dest = this.bus.drums) {
     const c = this.ctx, cl = this.p.classic;
-    const out = c.createGain(); out.gain.value = vel; out.connect(dest);
+    const out = c.createGain(); out.gain.value = vel * (cl ? 1.8 : 1); out.connect(dest);
     const noise = (dur, type, f, q, a, decay, hp) => {
       const s = c.createBufferSource(); s.buffer = this.noise; s.playbackRate.value = 0.9 + Math.random() * 0.2;
       const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
@@ -537,18 +594,18 @@ export class OmniEngine extends EventTarget {
       for (const f of [205.3, 304.4, 369.6, 522.7, 540, 800]) { const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f * (cl ? 1.6 : 1.9); o.connect(bp); o.start(t); o.stop(t + decay * 8 + 0.05); }
     };
     switch (name) {
-      case 'kick': cl ? tone(110, 52, 0.04, 1.0, 0.11) : (tone(150, 45, 0.07, 1.15, 0.16), tone(1200, 200, 0.01, 0.25, 0.004)); break;
+      case 'kick': cl ? tone(122, 86, 0.012, 1.0, 0.014, 'sine', 0.4) : (tone(150, 45, 0.07, 1.15, 0.16), tone(1200, 200, 0.01, 0.25, 0.004)); break;
       case 'kick808': tone(90, 41, 0.12, 1.2, 0.5, 'sine', 3); break;
-      case 'snare': if (cl) { tone(330, 220, 0.03, 0.35, 0.05); noise(0.3, 'bandpass', 4500, 0.7, 0.55, 0.06); } else { tone(240, 170, 0.04, 0.55, 0.06, 'triangle'); noise(0.4, 'highpass', 1800, 0.5, 0.75, 0.09); } break;
+      case 'snare': if (cl) { tone(281, 265, 0.012, 0.22, 0.0065, 'sine', 0.2); noise(0.2, 'highpass', 5000, 0.6, 0.2, 0.0065); } else { tone(240, 170, 0.04, 0.55, 0.06, 'triangle'); noise(0.4, 'highpass', 1800, 0.5, 0.75, 0.09); } break;
       case 'ghost': noise(0.15, 'highpass', 2500, 0.5, 0.18, 0.04); break;
       case 'clap': for (const dt of [0, 0.011, 0.022]) { const s = t + dt; const g = c.createGain(); g.gain.setValueAtTime(0.6, s); g.gain.setTargetAtTime(0, s, dt === 0.022 ? 0.07 : 0.008); const b = c.createBufferSource(); b.buffer = this.noise; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 1.2; b.connect(f).connect(g).connect(out); b.start(s, Math.random()); b.stop(s + 0.4); } break;
-      case 'hat': metal(cl ? 0.018 : 0.025, 0.4); break;
-      case 'hatO': metal(cl ? 0.14 : 0.2, 0.32); break;
+      case 'hat': cl ? noise(0.1, 'bandpass', 12500, 1.2, 0.5, 0.0065) : metal(0.025, 0.4); break;
+      case 'hatO': cl ? noise(0.4, 'bandpass', 12500, 1.2, 0.45, 0.03) : metal(0.2, 0.32); break;
       case 'hatF': metal(0.02, 0.22, 8000); break;
       case 'ride': metal(0.35, 0.18, 4500); tone(3200, 3100, 0.1, 0.03, 0.4); break;
       case 'cymbal': metal(0.7, 0.3, 3500); noise(2, 'highpass', 6000, 0.5, 0.15, 0.6); break;
       case 'rim': tone(1700, 1600, 0.01, 0.4, 0.008, 'triangle'); noise(0.05, 'bandpass', 3000, 2, 0.25, 0.006); break;
-      case 'clave': tone(2500, 2480, 0.02, 0.5, 0.025); break;
+      case 'clave': tone(2050, 2045, 0.02, 0.6, cl ? 0.005 : 0.02); break;
       case 'shaker': noise(0.1, 'highpass', 6500, 0.5, 0.22, 0.02); break;
       case 'tamb': metal(0.08, 0.2, 7500); noise(0.2, 'highpass', 7000, 0.6, 0.2, 0.05); break;
       case 'tomH': tone(260, 190, 0.08, 0.8, 0.12); break;
