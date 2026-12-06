@@ -94,10 +94,15 @@ export class OmniEngine extends EventTarget {
     const c = this.ctx;
     this.out = c.createGain();
     const lim = c.createDynamicsCompressor();
-    lim.threshold.value = -3; lim.knee.value = 4; lim.ratio.value = 12; lim.attack.value = 0.002; lim.release.value = 0.15;
+    lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.001; lim.release.value = 0.12;
+    // écrêteur doux après le limiteur : le son ne peut jamais dépasser le maximum (plus de grésillement)
+    const clip = c.createWaveShaper();
+    const N = 4096, cv = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x); cv[i] = Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25)); }
+    clip.curve = cv; clip.oversample = '4x';
     this.fx = new FxChain(c, { info: () => ({ bpm: this.bpm }) });
     this.out.connect(this.fx.input);
-    this.fx.output.connect(lim).connect(c.destination);
+    this.fx.output.connect(lim).connect(clip).connect(c.destination);
     this.bus = {};
     for (const k of ['main', 'sub', 'chord', 'bass', 'drums', 'kb']) { this.bus[k] = c.createGain(); this.bus[k].connect(this.out); }
     // trémolo commun (un seul oscillateur basse fréquence, comme sur le circuit analogique)
@@ -134,7 +139,7 @@ export class OmniEngine extends EventTarget {
 
   _applyVols() {
     const t = this.ctx.currentTime, s = (g, v) => g.gain.setTargetAtTime(v, t, 0.02);
-    s(this.out, this.p.master ** 1.5 * 1.4);
+    s(this.out, this.p.master ** 1.5 * 0.95);
     s(this.bus.main, this.p.main ** 1.4 * (this.voice?.gain || 1));
     s(this.bus.sub, this.p.sub ** 1.4);
     s(this.bus.kb, Math.max(this.p.main, this.p.sub) ** 1.4);
