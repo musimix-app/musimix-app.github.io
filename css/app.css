@@ -2453,7 +2453,7 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .take-target label { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 
 /* Enregistrer le morceau (choix des pistes) */
-.mix-export { display: flex; justify-content: center; margin-top: 10px; }
+.mix-export { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .mix-export .btn .i { width: 16px; height: 16px; }
 .export-dlg .exp-tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 8px 0 14px; }
 .export-dlg .exp-tracks label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 10px; }
@@ -2463,3 +2463,79 @@ svg.bass-neck { width: 100%; max-width: 300px; height: auto; color: var(--ink); 
 .export-dlg .exp-out label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; }
 .export-dlg .exp-out input { margin-top: 4px; }
 .export-dlg .exp-fmt { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 10px; }
+
+/* ───────────── effets par piste (FX) ───────────── */
+.strip .fx-b { height: 20px; min-width: 40px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line-2); background: transparent; font: 800 10.5px/18px var(--font-ui); letter-spacing: .04em; color: var(--ink-3); cursor: pointer; }
+.strip .fx-b.on { background: var(--chord); border-color: var(--chord); color: #1a1408; box-shadow: 0 0 0 3px color-mix(in srgb, var(--chord) 22%, transparent); }
+dialog.fx-dialog { width: min(980px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: hidden; display: flex; }
+dialog.fx-dialog[open] { display: flex; }
+.fx-dlg { display: flex; flex-direction: column; width: 100%; min-height: 0; max-height: calc(100dvh - 16px); }
+.fx-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+.fx-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.fx-title > i { width: 10px; height: 34px; border-radius: 5px; flex: none; }
+.fx-title small { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); font-weight: 700; }
+.fx-title h2 { font-size: 22px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-play { width: 44px; height: 44px; border-radius: 50%; background: var(--ink) !important; color: var(--bg) !important; }
+.fx-ab { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: var(--ink-2); }
+.fx-scroll { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding: 14px 16px 22px; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; overscroll-behavior: contain; }
+.fx-top, .fx-auto-note, .fx-pan { grid-column: 1 / -1; }
+.fx-top { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.fx-dlg .btn.fx-auto { background: linear-gradient(135deg, var(--pink), var(--amber)); color: #1a1408; border: 0; font-weight: 800; }
+.fx-auto .i { width: 18px; height: 18px; }
+.fx-auto:disabled { opacity: .7; }
+.fx-preset { flex: 1; min-width: 180px; height: 42px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); padding: 0 14px; font: 600 14px var(--font-ui); }
+.fx-auto-note { font-size: 13px; margin: -4px 0 0; }
+.fx-pan { display: flex; align-items: center; gap: 14px; padding: 4px 2px; }
+.fx-pan .note { font-size: 13px; }
+.fx-sec { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); min-width: 0; transition: border-color .2s, box-shadow .2s; }
+.fx-sec[data-sec="reverb"], .fx-sec[data-sec="eq"] { grid-column: 1 / -1; }
+.fx-sec.on { border-color: color-mix(in srgb, var(--chord) 55%, var(--line)); box-shadow: inset 3px 0 0 var(--chord); }
+.fx-sec header { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.fx-sec header h3 { margin: 0; font-size: 16px; }
+.fx-sec header small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.3; }
+.fx-sec header > div { flex: 1; min-width: 0; }
+.fx-sec .fx-body { padding: 0 12px 12px; display: grid; gap: 10px; }
+.fx-sec:not(.on) .fx-body { opacity: .55; }
+.fx-sec.na { display: none; }
+.fx-dlg.bypass .fx-sec .fx-body { opacity: .4; filter: grayscale(1); }
+.fx-sub { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.fx-sub small { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.fx-sub .switch { transform: scale(.85); transform-origin: left center; }
+.led { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); }
+.led.open { background: #1fae6a; box-shadow: 0 0 8px #1fae6a; }
+.fx-opts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.fx-opts label { display: inline-flex; align-items: center; gap: 6px; }
+.fx-opts select { height: 34px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); padding: 0 8px; font: 600 13.5px var(--font-ui); max-width: 100%; }
+.fxk-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px 4px; }
+.fxk { display: flex; flex-direction: column; align-items: center; gap: 1px; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; padding: 4px 2px; border-radius: 12px; outline: none; }
+.fxk:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.fxk svg { width: 54px; height: 54px; overflow: visible; }
+.fxk .kt { fill: none; stroke: var(--line-2); stroke-width: 4; stroke-linecap: round; }
+.fxk .kv { fill: none; stroke: var(--chord); stroke-width: 4; stroke-linecap: round; }
+.fxk .kc { fill: var(--surface); stroke: var(--line-2); stroke-width: 1; filter: drop-shadow(0 2px 2px rgba(0,0,0,.15)); }
+.fxk .kp { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.fxk.drag .kc { fill: var(--surface-3); }
+.fxk b { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.fxk span { font-size: 11.5px; color: var(--ink-3); font-weight: 600; text-align: center; line-height: 1.15; }
+.fxk[hidden] { display: none; }
+.rv-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.rv-types button { text-align: left; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); border-radius: 12px; padding: 8px 10px; cursor: pointer; display: grid; gap: 2px; }
+.rv-types button b { font-size: 14px; }
+.rv-types button small { font-size: 11.5px; color: var(--ink-3); line-height: 1.25; }
+.rv-types button.on { border-color: var(--chord); background: color-mix(in srgb, var(--chord) 14%, var(--surface)); box-shadow: 0 0 0 1px var(--chord); }
+.eq-curve { width: 100%; height: 90px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+.gr { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+.gr-bar { flex: 1; height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; direction: rtl; }
+.gr-bar i { display: block; height: 100%; width: 0; background: var(--amber); transition: width .06s linear; }
+.gr b { min-width: 56px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  dialog.fx-dialog { width: 100vw; max-width: 100vw; max-height: 100dvh; height: 100dvh; border-radius: 0; margin: 0; }
+  .fx-dlg { max-height: 100dvh; }
+  .fx-scroll { grid-template-columns: minmax(0, 1fr); padding: 12px 10px 30px; }
+  .fx-head { padding: 10px 10px 8px; gap: 6px; }
+  .fx-title h2 { font-size: 19px !important; }
+  .fx-ab span { display: none; }
+  .fxk-row { grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); }
+  .rv-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fx-pan .note { display: none; }
+}

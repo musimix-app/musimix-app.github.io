@@ -29,6 +29,8 @@ import { SOUNDS, setSounds, playChord } from '../compose.js';
 import { Learn } from '../learn.js';
 import { PARTS, PART_STEMS, getPart, setPart, getPartMute, setPartMute, bassOf, bassSvg } from '../parts.js';
 import { Concert } from '../concert.js';
+import { openFxPanel, autoAll } from './fx-panel.js';
+import { fxActive } from '../fx.js';
 
 const INSTS = ['guitar', 'ukulele', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
@@ -795,12 +797,13 @@ export class PlayerView {
         </div>
         <span class="pct"></span>
         <div class="ms"><button class="m${m.mute ? ' on' : ''}" data-act="mute" title="Couper">M</button><button class="s${m.solo ? ' on' : ''}" data-act="solo" title="Seul">S</button></div>
+        <button class="fx-b${fxActive(m.fx) ? ' on' : ''}" data-act="fx" title="Effets : égaliseur, réverbe, autotune…" aria-label="Effets ${esc(st.label)}">FX</button>
         ${st.kind === 'take' ? `<button class="lbl lbl-take" data-act="take-menu" title="Renommer, refaire un passage, supprimer">${esc(st.label)} ${icon('edit')}</button>` : `<span class="lbl" title="${esc(st.label)}">${esc(st.label)}</span>`}
       </div>`;
     }).join('');
     const master = `<div class="strip master" data-id="master" style="--k:var(--chord)">
         <div class="fader" tabindex="0" role="slider" aria-label="Volume général" aria-valuemin="0" aria-valuemax="150"><div class="stem"></div><div class="unity"></div><div class="kn"></div></div>
-        <span class="pct"></span><div class="ms" style="visibility:hidden"><button>M</button></div><span class="lbl">Général</span></div>`;
+        <span class="pct"></span><div class="ms" style="visibility:hidden"><button>M</button></div><span class="fx-b" style="visibility:hidden">FX</span><span class="lbl">Général</span></div>`;
     const kinds = new Set(stems.map((x) => x.kind));
     const presets = [];
     if (kinds.has('vocals')) presets.push(['karaoke', 'Sans la voix'], ['voice', 'Voix seule']);
@@ -816,7 +819,7 @@ export class PlayerView {
       m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') : '<p class="note">Aucune piste audio.</p>';
       let n = m.nextElementSibling;
       if (!n?.classList.contains('mixer-note')) { n = document.createElement('div'); n.className = 'mixer-note'; m.after(n); }
-      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
+      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small ghost" data-act="fx-auto-all" title="Écoute chaque piste et règle ses effets (prises : réglage studio ; pistes du morceau : retouches légères)">${icon('sparkle')} Son auto</button><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
     });
     this.el.querySelectorAll('.presets').forEach((p) => { p.innerHTML = presetHtml; });
     this.el.querySelectorAll('.strip').forEach((strip) => this.bindStrip(strip));
@@ -879,6 +882,22 @@ export class PlayerView {
     strip.querySelector('[data-act="mute"]')?.addEventListener('click', () => this.toggleMix(id, 'mute'));
     strip.querySelector('[data-act="solo"]')?.addEventListener('click', () => this.toggleMix(id, 'solo'));
     strip.querySelector('[data-act="take-menu"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.takeMenu(e.currentTarget, id); });
+    strip.querySelector('[data-act="fx"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.closeSheets?.(); openFxPanel(this, id); });
+  }
+
+  /** Allume le bouton FX des pistes qui ont des effets. */
+  updateFxButtons() {
+    this.el?.querySelectorAll('.strip[data-id]').forEach((strip) => {
+      strip.querySelector('.fx-b[data-act="fx"]')?.classList.toggle('on', fxActive(this.song.mix[strip.dataset.id]?.fx));
+    });
+  }
+
+  /** Tonalité (de l'audio, avant transposition) et tempo, pour l'autotune et l'écho. */
+  fxInfo() {
+    const s = this.song;
+    let bpm = s.bpm || null;
+    if (!bpm) { try { const ck = this.masterClock(); if (ck.gap) bpm = (60 * (ck.bpb || 4)) / ck.gap; } catch { /* */ } }
+    return { key: songKey(s), bpm };
   }
 
   toggleMix(id, field) {
@@ -917,9 +936,11 @@ export class PlayerView {
       const blob = st.url ? null : await db.getBlob(st.blobId);
       if (!blob && !st.url) continue;
       const m = s.mix[st.id] || {};
-      stems.push({ id: st.id, kind: st.kind, label: st.label, blob, url: st.url, vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo, pan: m.pan || 0 });
+      stems.push({ id: st.id, kind: st.kind, label: st.label, blob, url: st.url, vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo, pan: m.pan || 0, fx: m.fx || null });
     }
+    this.engine.setFxInfo({ key: songKey(s), bpm: s.bpm || null });
     await this.engine.load(stems, { duration: s.duration });
+    this.engine.setFxInfo(this.fxInfo());
     // mesure des pistes encore inconnues (une fois), puis mixage sans les pistes vides
     ensureLevels(s).then((ch) => { if (ch && this.song === s) { db.putSong(s); this.renderMixer(); } }).catch(() => {});
     if (!s.duration && this.engine.duration) { s.duration = this.engine.duration; this.renderLyrics(); }
@@ -2224,7 +2245,7 @@ export class PlayerView {
     const heard = (st) => { const m = s.mix[st.id] || {}; return solo ? !!m.solo : !m.mute; };
     const hasTake = all.some((st) => st.kind === 'take');
     const d = dialog(`<form method="dialog" class="dlg export-dlg"><h2>Enregistrer le morceau</h2>
-      <p class="note">Coche les pistes à garder. Elles sont prises avec leur volume du mixage.</p>
+      <p class="note">Coche les pistes à garder. Elles sont prises avec leur volume du mixage et leurs effets (FX).</p>
       <div class="exp-tracks">${all.map((st) => `<label><input type="checkbox" name="t" value="${st.id}" ${heard(st) ? 'checked' : ''}> <i style="background:${STEM_KINDS[st.kind]?.color || 'var(--c-other)'}"></i> ${esc(st.label)}</label>`).join('')}</div>
       <h3>Ce que tu veux obtenir</h3>
       <div class="exp-out">
@@ -2247,7 +2268,7 @@ export class PlayerView {
       if (out === 'audio') {
         const t = toast('Mélange des pistes…', 120000);
         const { mixdown } = await import('../mixdown.js');
-        const r = await mixdown(s, ids, (x) => toast(`Mélange des pistes… ${Math.round(x * 100)} %`, 120000));
+        const r = await mixdown(s, ids, (x) => toast(`Mélange des pistes… ${Math.round(x * 100)} %`, 120000), this.fxInfo());
         void t;
         let blob, ext;
         if (f.fmt?.value === 'ogg') { toast('Compression…', 120000); blob = await encodeOpus(r.channels, r.sampleRate, { bitrate: 192000 }); ext = 'ogg'; }
@@ -3315,6 +3336,7 @@ export class PlayerView {
         break;
       }
       case 'export-song': this.closeSheets?.(); this.exportDialog(); break;
+      case 'fx-auto-all': autoAll(this); break;
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
       case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;

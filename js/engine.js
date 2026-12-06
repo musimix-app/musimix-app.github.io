@@ -2,6 +2,8 @@
 // boucle, métronome. Chaque piste est un <audio> (léger en mémoire, même sur
 // téléphone) branché dans la Web Audio API pour régler son volume partout (iPhone compris).
 
+import { FxChain } from './fx.js';
+
 const PITCH_LATENCY = 0.07; // s, retard ajouté par la transposition audio
 
 export class Engine extends EventTarget {
@@ -37,6 +39,10 @@ export class Engine extends EventTarget {
       this.masterGain.connect(this.limiter).connect(this.ctx.destination);
       this.pitchNode = null;
       this._pitchReady = this._initPitch();
+      // effets par piste (autotune, porte de bruit, dé-esseur)
+      this._fxReady = this.ctx.audioWorklet
+        ? this.ctx.audioWorklet.addModule(new URL('./fx-worklet.js', import.meta.url)).then(() => true, (e) => { console.warn('Effets avancés indisponibles', e); return false; })
+        : Promise.resolve(false);
     }
     if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch { /* geste requis */ } }
     return this.ctx;
@@ -64,6 +70,7 @@ export class Engine extends EventTarget {
     this.unload();
     await this.ensureContext();
     this.duration = duration || 0;
+    const fxWorklet = await this._fxReady;
     const loads = stems.map((st) => new Promise((resolve) => {
       const el = new Audio();
       el.preload = 'auto';
@@ -72,11 +79,15 @@ export class Engine extends EventTarget {
       const url = st.url || URL.createObjectURL(st.blob);
       const tr = { ...st, el, url, owned: !st.url, vol: st.vol ?? 1, mute: !!st.mute, solo: !!st.solo, pan: st.pan ?? 0 };
       tr.node = this.ctx.createMediaElementSource(el);
+      tr.lead = 0; // avance de lecture (s) qui compense le retard de l'autotune
+      tr.fx = new FxChain(this.ctx, { worklet: fxWorklet, info: () => this.fxInfo || {}, onLatency: (l) => this._setLead(tr, l), onMeter: (k, d) => { tr.meter = d; } });
+      if (st.fx) tr.fx.set(st.fx);
+      tr.node.connect(tr.fx.input);
       tr.gain = this.ctx.createGain();
       tr.panner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
       tr.analyser = this.ctx.createAnalyser();
       tr.analyser.fftSize = 512;
-      tr.node.connect(tr.gain);
+      tr.fx.output.connect(tr.gain);
       (tr.panner ? tr.gain.connect(tr.panner) : tr.gain).connect(tr.analyser);
       tr.analyser.connect(this.masterGain);
       if (tr.panner) tr.panner.pan.value = tr.pan;
@@ -101,6 +112,7 @@ export class Engine extends EventTarget {
     for (const t of this.tracks) {
       try { t.el.pause(); t.el.removeAttribute('src'); t.el.load(); } catch { /* */ }
       try { t.node.disconnect(); t.analyser.disconnect(); } catch { /* */ }
+      try { t.fx?.destroy(); } catch { /* */ }
       if (t.owned) URL.revokeObjectURL(t.url);
     }
     this.tracks = [];
@@ -108,11 +120,34 @@ export class Engine extends EventTarget {
     this.duration = 0;
   }
 
-  get masterEl() {
+  get masterTr() {
     // la piste la plus longue sert de référence
     let best = null;
     for (const t of this.tracks) if (!best || (t.el.duration || 0) > (best.el.duration || 0)) best = t;
-    return best?.el || null;
+    return best;
+  }
+
+  get masterEl() { return this.masterTr?.el || null; }
+
+  /** Position du morceau d'après la piste de référence (sans son avance). */
+  _pos(m = this.masterTr) { return m ? m.el.currentTime - (m.lead || 0) : 0; }
+
+  _setLead(tr, lead) {
+    const d = lead - (tr.lead || 0);
+    tr.lead = lead;
+    if (!this.playing && Math.abs(d) > 0.001) { try { tr.el.currentTime = Math.max(0, this._est + lead); } catch { /* */ } }
+  }
+
+  /** Change les effets d'une piste. */
+  setTrackFx(id, fx) {
+    const t = this.tracks.find((x) => x.id === id);
+    if (t?.fx) t.fx.set(fx);
+  }
+
+  /** Tonalité et tempo du morceau, pour l'autotune et l'écho calé sur le tempo. */
+  setFxInfo(info) {
+    this.fxInfo = info;
+    for (const t of this.tracks) if (t.fx?._sig) t.fx._params();
   }
 
   // ─────────────────────────────────────────────────────── transport ──
@@ -141,7 +176,7 @@ export class Engine extends EventTarget {
     const t = this.currentTime;
     const g = this.masterGain?.gain;
     if (g) g.value = 0;
-    for (const tr of this.tracks) tr.el.play().then(() => { tr.el.pause(); tr.el.currentTime = t; }).catch(() => {});
+    for (const tr of this.tracks) tr.el.play().then(() => { tr.el.pause(); tr.el.currentTime = t + (tr.lead || 0); }).catch(() => {});
     setTimeout(() => { if (g) this._applyGains(); }, 120);
   }
 
@@ -149,15 +184,15 @@ export class Engine extends EventTarget {
     if (!this.playing && this.tracks.every((t) => t.el.paused)) return;
     this.playing = false;
     for (const t of this.tracks) t.el.pause();
-    const m = this.masterEl;
-    if (m) { this._raw = m.currentTime; this._est = this._raw; }
+    const m = this.masterTr;
+    if (m) { this._raw = this._pos(m); this._est = this._raw; }
     this.dispatchEvent(new Event('pause'));
   }
 
   toggle() { return this.playing ? this.pause() : this.play(); }
 
   _setAll(t) {
-    for (const tr of this.tracks) { try { tr.el.currentTime = Math.min(t, (tr.el.duration || Infinity) - 0.01); } catch { /* */ } }
+    for (const tr of this.tracks) { try { tr.el.currentTime = Math.min(t + (tr.lead || 0), (tr.el.duration || Infinity) - 0.01); } catch { /* */ } }
     this._raw = t; this._est = t; this._rawAt = performance.now();
   }
 
@@ -191,9 +226,10 @@ export class Engine extends EventTarget {
   }
 
   _tick(now) {
-    const m = this.masterEl;
+    const mt = this.masterTr;
+    const m = mt?.el;
     if (m) {
-      const raw = m.currentTime;
+      const raw = this._pos(mt);
       if (raw !== this._raw) { this._raw = raw; this._rawAt = now; }
       if (this.playing && !m.paused) {
         const extrap = this._raw + ((now - this._rawAt) / 1000) * this.rate;
@@ -203,7 +239,7 @@ export class Engine extends EventTarget {
       } else {
         this._est = raw;
       }
-      if (this.playing && now - this._lastDrift > 300) { this._lastDrift = now; this._fixDrift(m); }
+      if (this.playing && now - this._lastDrift > 300) { this._lastDrift = now; this._fixDrift(mt); }
       if (this.loop && this.playing && this._est >= this.loop.b) { this.seek(this.loop.a); this.dispatchEvent(new Event('looped')); }
       if (this.metronome.on && this.playing) this._scheduleClicks();
     }
@@ -211,14 +247,15 @@ export class Engine extends EventTarget {
     if (this.playing) requestAnimationFrame(this._tick);
   }
 
-  _fixDrift(master) {
-    const ref = master.currentTime;
+  _fixDrift(mt) {
+    const ref = this._pos(mt);
     for (const t of this.tracks) {
       const el = t.el;
-      if (el === master || el.paused || el.ended) continue;
-      if (el.duration && ref > el.duration - 0.2) continue;
-      const d = el.currentTime - ref;
-      if (Math.abs(d) > 0.25) { try { el.currentTime = ref + 0.02; } catch { /* */ } el.playbackRate = this.rate; }
+      if (t === mt || el.paused || el.ended) continue;
+      const want = ref + (t.lead || 0);
+      if (el.duration && want > el.duration - 0.2) continue;
+      const d = el.currentTime - want;
+      if (Math.abs(d) > 0.25) { try { el.currentTime = want + 0.02; } catch { /* */ } el.playbackRate = this.rate; }
       else if (Math.abs(d) > 0.012) el.playbackRate = this.rate * (1 - Math.max(-0.04, Math.min(0.04, d * 1.5)));
       else if (el.playbackRate !== this.rate) el.playbackRate = this.rate;
     }
