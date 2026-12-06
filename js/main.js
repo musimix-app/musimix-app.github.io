@@ -237,6 +237,11 @@ class App extends EventTarget {
       this.view = new LooperView(this);
       document.title = 'Looper · MusiMix';
       await this.view.open();
+    } else if (name === 'harpe') {
+      const { OmniView } = await import('./omni/view.js');
+      this.view = new OmniView(this);
+      document.title = 'Harpe à accords · MusiMix';
+      await this.view.open();
     } else if (name === 'compo') {
       this.view = new ComposeView(this);
       document.title = 'Composer · MusiMix';
