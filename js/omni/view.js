@@ -41,7 +41,15 @@ export class OmniView {
         <span class="om-beat" data-r="beat"></span>
         <button class="icon-btn" data-a="settings" aria-label="Réglages">${icon('settings')}</button>
       </header>
+      <div class="om-quick" data-r="quick">
+        <button class="om-q om-q-voice" data-q="voice"><small>VOICE</small><b data-r="q-voice"></b></button>
+        <button class="om-q" data-q="rhythm"><small>RHYTHM</small><b data-r="q-rhythm"></b></button>
+        <button class="om-q" data-q="auto"><small>CHORD</small><b data-r="q-auto"></b></button>
+        <button class="om-q" data-q="hold"><small>HOLD</small><b data-r="q-hold"></b></button>
+        <button class="om-q om-q-more" data-r="more" aria-label="Toutes les commandes">${icon('settings')}<b>Commandes</b></button>
+      </div>
       <div class="om-panel" data-r="panel"></div>
+      <div class="om-scrim" data-r="scrim"></div>
       <div class="om-main">
         <div class="om-left">
           <div class="om-mods" data-r="mods"></div>
@@ -55,6 +63,19 @@ export class OmniView {
       <div class="om-start" data-r="start"><button class="btn primary">${icon('play')} Toucher pour démarrer le son</button></div>`;
     this.app.mount(el);
     window.__mmxOmni = this; // pour les tests
+    // téléphone : mise en page dédiée (portrait = accords en 12 lignes × 3 colonnes)
+    const fit = () => {
+      const w = innerWidth, h = innerHeight;
+      const phone = w < 760 || h < 560;
+      const portrait = phone && h > w;
+      const changed = phone !== this.phone || portrait !== this.portrait;
+      this.phone = phone; this.portrait = portrait;
+      el.classList.toggle('phone', phone); el.classList.toggle('portrait', portrait);
+      if (changed && this.eng) { this.renderChords(); this.paintChord?.(); }
+    };
+    fit();
+    this._onResize = fit;
+    addEventListener('resize', fit);
     this.renderPanel(); this.renderChords(); this.renderStrings(); this.renderMods();
     this.bind();
     // l'audio ne démarre qu'après un premier toucher (règle des navigateurs)
@@ -121,6 +142,14 @@ export class OmniView {
     tg('syncStart', !p.syncStart || this.eng.running, p.syncStart ? (this.eng.running ? 'SYNC ▶' : 'SYNC') : 'START');
     tg('keyboard', p.keyboard);
     el.classList.toggle('kb', !!p.keyboard);
+    const q = (r, t) => { const b = el.querySelector(`[data-r="${r}"]`); if (b) b.textContent = t; };
+    q('q-voice', VOICES.find((x) => x.id === p.voice).label);
+    q('q-rhythm', `${this.eng.running ? '■' : '▶'} ${RHYTHMS.find((r) => r.id === p.rhythm).label}`);
+    q('q-auto', p.auto ? 'AUTO' : 'MAN');
+    q('q-hold', p.hold ? 'ON' : 'OFF');
+    el.querySelector('[data-q="rhythm"]')?.classList.toggle('on', this.eng.running);
+    el.querySelector('[data-q="auto"]')?.classList.toggle('on', p.auto);
+    el.querySelector('[data-q="hold"]')?.classList.toggle('on', p.hold);
     const v = VOICES.find((x) => x.id === p.voice);
     el.querySelector('[data-r="info"]').textContent = `${v.label} · ${RHYTHMS.find((r) => r.id === p.rhythm).label} ${this.eng.bpm} bpm${p.transpose ? ` · transp. ${p.transpose > 0 ? '+' : ''}${p.transpose}` : ''}${this.eng.loadingVoice ? ' · chargement du son…' : ''}${p.classic ? ' · Classic' : ''}`;
   }
@@ -130,11 +159,12 @@ export class OmniView {
     const box = this.el.querySelector('[data-r="chords"]');
     const p = this.eng.p;
     if (p.keyboard) {
-      const btn = (row, col, lbl, cls = '') => `<button class="om-cb ${cls}" data-row="${row}" data-col="${col}" style="grid-row:${row + 1};grid-column:${col + 1}">${lbl}</button>`;
+      const pos = (row, col) => (this.portrait ? `grid-row:${col + 1};grid-column:${row + 1}` : `grid-row:${row + 1};grid-column:${col + 1}`);
+      const btn = (row, col, lbl, cls = '') => `<button class="om-cb ${cls}" data-row="${row}" data-col="${col}" style="${pos(row, col)}">${lbl}</button>`;
       let h = '';
       for (let c = 0; c < 12; c++) {
         if (BLACK[c] != null) h += btn(0, c, `<i>${NOTE[BLACK[c] % 12]}</i>`, 'kb-black');
-        else h += `<span class="om-cb ghost" style="grid-row:1;grid-column:${c + 1}"></span>`;
+        else h += `<span class="om-cb ghost" style="${pos(0, c)}"></span>`;
         h += btn(1, c, `<i>${NOTE[WHITE[c] % 12]}</i>`, 'kb-white');
         h += btn(2, c, `<i>${KB_DRUM_LBL[KB_DRUMS[c]]}</i>`, 'kb-drum');
       }
@@ -235,6 +265,19 @@ export class OmniView {
     const el = this.el, eng = this.eng;
     el.querySelector('[data-a="back"]').addEventListener('click', () => this.app.go('#/'));
     el.querySelector('[data-a="settings"]').addEventListener('click', () => this.settings());
+    const sheet = (on) => el.classList.toggle('show-panel', on ?? !el.classList.contains('show-panel'));
+    el.querySelector('[data-r="scrim"]').addEventListener('pointerdown', (e) => { e.preventDefault(); sheet(false); });
+    el.querySelector('[data-r="quick"]').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-q],[data-r="more"]'); if (!b) return;
+      const k = b.dataset.q;
+      if (!k || k === 'voice') { sheet(true); return; }
+      if (k === 'rhythm') {
+        if (eng.running) eng.stopRhythm();
+        else { if (eng.p.rhythmVol < 0.05) eng.set('rhythmVol', 0.5); eng.startRhythm(); }
+      } else eng.set(k, !eng.p[k]);
+      if (k === 'hold' && !eng.p.hold && !this.pressed.size) eng.setChord(null);
+      this.save(); this.paintPanel();
+    });
     // boutons rotatifs
     el.querySelector('[data-r="panel"]').addEventListener('pointerdown', (e) => {
       const kn = e.target.closest('.om-knob');
@@ -346,7 +389,7 @@ export class OmniView {
     };
     document.addEventListener('keydown', this._onKey);
     const close0 = this.close.bind(this);
-    this.close = () => { document.removeEventListener('keydown', this._onKey); for (const ev of ['pointerup', 'pointercancel']) window.removeEventListener(ev, upChord); close0(); };
+    this.close = () => { removeEventListener('resize', this._onResize); document.removeEventListener('keydown', this._onKey); for (const ev of ['pointerup', 'pointercancel']) window.removeEventListener(ev, upChord); close0(); };
   }
 
   hint() {

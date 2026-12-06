@@ -2644,3 +2644,59 @@ dialog.fx-dialog[open] { display: flex; }
   .om-lcd span { font-size: 19px; }
   .om-brand small { display: none; }
 }
+/* harpe : barre rapide et panneau de commandes (téléphone) */
+.om-quick, .om-scrim { display: none; }
+.omni-view.phone .om-top { gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 4px) 8px 4px; }
+.omni-view.phone .om-brand { display: none; }
+.omni-view.phone .om-lcd { padding: 4px 10px; gap: 8px; max-width: none; }
+.omni-view.phone .om-lcd span { font-size: 22px; min-width: 2.8em; }
+.omni-view.phone .om-lcd small { font-size: 11.5px; }
+.omni-view.phone .om-quick { display: flex; flex: none; gap: 6px; padding: 2px 8px 6px; overflow-x: auto; scrollbar-width: none; }
+.om-q { flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 64px; height: 44px; padding: 0 10px; border-radius: 10px; border: 0; background: #f6f4ee; color: var(--om-ink); box-shadow: 0 2px 0 #b9b3a3; cursor: pointer; }
+.om-q small { font: 800 9px/1 var(--font-ui); letter-spacing: .1em; color: #8b8577; }
+.om-q b { font: 800 13px/1.1 var(--font-ui); white-space: nowrap; }
+.om-q.on b { color: #d2401f; }
+.om-q-voice { min-width: 84px; }
+.om-q-more { margin-left: auto; flex-direction: row; align-items: center; gap: 6px; background: var(--om-dark); color: #f2efe6; box-shadow: 0 2px 0 #1c1b19; }
+.om-q-more .i { width: 18px; height: 18px; }
+.omni-view.phone .om-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; max-height: 78vh; overflow-y: auto; flex-wrap: wrap; justify-content: center; gap: 12px 16px; padding: 18px 14px calc(env(safe-area-inset-bottom, 0px) + 20px); background: linear-gradient(180deg, #efece3, #dfdbce); border: 0; border-radius: 22px 22px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.25); transform: translateY(105%); transition: transform .22s ease; }
+.omni-view.phone .om-panel::before { content: ''; position: absolute; top: 7px; left: 50%; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: #b7b1a2; }
+.omni-view.phone.show-panel .om-panel { transform: none; }
+.omni-view.phone.show-panel .om-scrim { display: block; position: fixed; inset: 0; z-index: 7; background: rgba(20,18,14,.35); }
+.omni-view.phone .om-panel .om-g.om-wide { width: 100%; }
+.omni-view.phone .om-panel .om-sels { flex-wrap: wrap; justify-content: center; }
+.omni-view.phone .om-main { gap: 8px; padding: 4px 8px calc(env(safe-area-inset-bottom, 0px) + 8px); }
+.omni-view.phone .om-mods { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-height: 34px; }
+.omni-view.phone .om-modnote { display: none; }
+.omni-view.phone .om-mod { flex: none; height: 30px; padding: 0 11px; }
+.omni-view.phone .om-chords { max-height: none; gap: 6px; overflow: visible; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.omni-view.phone .om-cb { min-width: 0; min-height: 0; border-radius: 9px; font-size: 15px; }
+.omni-view.phone .om-cb i { font-size: 11px; }
+.omni-view.phone .om-right { width: clamp(130px, 24vw, 200px); gap: 8px; }
+.omni-view.phone .om-off { height: 46px; font-size: 11px; letter-spacing: .14em; }
+.omni-view.phone .om-plate { border-radius: 14px; }
+.omni-view.phone .om-strings { inset: 6px 8px 14px; }
+.omni-view.phone .om-str span { font-size: 10px; }
+/* portrait : 12 lignes (une par note) × 3 colonnes (M, m, 7) */
+.omni-view.phone.portrait .om-chords { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(12, minmax(0, 1fr)); grid-auto-flow: column; gap: 5px; }
+.omni-view.phone.portrait .om-cb { flex-direction: row; gap: 3px; font-size: 16px; box-shadow: 0 3px 0 rgba(0,0,0,.25) !important; }
+.omni-view.phone.portrait .om-cb.r0 { box-shadow: 0 3px 0 #b3ad9d !important; }
+.omni-view.phone.portrait .om-cb.down { transform: translateY(2px); box-shadow: 0 0 0 3px var(--om-acc) !important; }
+.omni-view.phone.portrait .om-cb i { font-size: 12px; }
+.omni-view.phone.portrait .om-right { width: 38vw; max-width: 170px; }
+.omni-view.phone.portrait .om-cb.kb-black { transform: translateY(50%); }
+.omni-view.phone.portrait .om-cb.kb-black.down { transform: translateY(calc(50% + 2px)); }
+.omni-view.phone.portrait .om-cb.kb-drum i { font-size: 10px; }
+.omni-view.phone.portrait .om-q-more b { display: none; }
+.omni-view.phone.portrait .om-q-more { min-width: 44px; padding: 0 12px; }
+.omni-view.phone.portrait .om-q { min-width: 0; padding: 0 9px; }
+/* paysage téléphone : la strumplate prend toute la hauteur à droite */
+.omni-view.phone:not(.portrait) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(170px, 27vw, 260px); grid-template-rows: auto auto minmax(0, 1fr); column-gap: 10px; }
+.omni-view.phone:not(.portrait) > .om-top { grid-column: 1 / -1; }
+.omni-view.phone:not(.portrait) > .om-quick { grid-column: 1; grid-row: 2; padding-right: 0; }
+.omni-view.phone:not(.portrait) > .om-main { display: contents; }
+.omni-view.phone:not(.portrait) .om-left { grid-column: 1; grid-row: 3; min-height: 0; padding: 0 0 calc(env(safe-area-inset-bottom, 0px) + 8px) 8px; }
+.omni-view.phone:not(.portrait) .om-right { grid-column: 2; grid-row: 2 / 4; width: auto; padding: 2px 8px calc(env(safe-area-inset-bottom, 0px) + 8px) 0; min-height: 0; }
+.omni-view.phone:not(.portrait) .om-off { height: 40px; }
+.omni-view.phone:not(.portrait) .om-mods { min-height: 30px; }
+.omni-view.phone:not(.portrait) .om-mod { height: 28px; }
