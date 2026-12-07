@@ -138,6 +138,27 @@ export class Engine extends EventTarget {
     if (!this.playing && Math.abs(d) > 0.001) { try { tr.el.currentTime = Math.max(0, this._est + lead); } catch { /* */ } }
   }
 
+  /**
+   * Rouvre la sortie audio après une utilisation du micro : sur Android, des écouteurs Bluetooth
+   * passent en mode « mains libres » (son mono, étouffé) pendant l'enregistrement et la sortie
+   * déjà ouverte peut y rester. On la referme puis la rouvre, une fois le micro libéré.
+   */
+  async refreshOutput() {
+    const c = this.ctx;
+    if (!c || c.state === 'closed') return;
+    if (this.playing) { this._refreshOnPause = true; return; }
+    this._refreshOnPause = false;
+    await new Promise((r) => setTimeout(r, 400)); // laisse Android quitter le mode « appel »
+    if (this.playing) { this._refreshOnPause = true; return; }
+    try {
+      if (typeof c.setSinkId === 'function') { await c.setSinkId({ type: 'none' }); await c.setSinkId(''); }
+      else { await c.suspend(); await new Promise((r) => setTimeout(r, 200)); await c.resume(); }
+    } catch {
+      try { await c.suspend(); await c.resume(); } catch { /* */ }
+    }
+    if (c.state === 'suspended') { try { await c.resume(); } catch { /* */ } }
+  }
+
   /** Change les effets d'une piste. */
   setTrackFx(id, fx) {
     const t = this.tracks.find((x) => x.id === id);
@@ -187,6 +208,7 @@ export class Engine extends EventTarget {
     const m = this.masterTr;
     if (m) { this._raw = this._pos(m); this._est = this._raw; }
     this.dispatchEvent(new Event('pause'));
+    if (this._refreshOnPause) this.refreshOutput();
   }
 
   toggle() { return this.playing ? this.pause() : this.play(); }

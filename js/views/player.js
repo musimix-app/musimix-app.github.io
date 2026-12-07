@@ -2153,8 +2153,10 @@ export class PlayerView {
   }
 
   stopMonitor() {
+    const had = !!this.monitor;
     this.monitor?.stop();
     this.monitor = null;
+    if (had) this.engine?.refreshOutput();
     this.el?.querySelector('.mon-badge')?.remove();
   }
 
@@ -2231,6 +2233,7 @@ export class PlayerView {
     this.endTakeUi();
     const s = this.song;
     const res = await t.rec.stop(s.duration || this.engine.duration, t.multi ? (x) => toast(`Récupération des pistes… ${Math.round(x * 100)} %`, 30000) : undefined);
+    if (!t.multi && !this.monitor) this.engine.refreshOutput();
     // remet le mixage et la vitesse
     for (const st of s.stems) { const m = s.mix[st.id] || {}; this.engine.setTrack(st.id, { mute: !!m.mute, solo: !!m.solo, vol: m.vol ?? 1 }); }
     if (t.restore.rate !== 1) this.engine.setRate(t.restore.rate);
