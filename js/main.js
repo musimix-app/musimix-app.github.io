@@ -240,7 +240,7 @@ class App extends EventTarget {
     } else if (name === 'harpe' && this.isAdmin) { // réservé à l'admin
       const { OmniView } = await import('./omni/view.js');
       this.view = new OmniView(this);
-      document.title = 'Harpe à accords · MusiMix';
+      document.title = 'Omnichord · MusiMix';
       await this.view.open();
     } else if (name === 'compo') {
       this.view = new ComposeView(this);

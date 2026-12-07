@@ -36,7 +36,7 @@ export class OmniView {
     el.innerHTML = `
       <header class="om-top">
         <button class="icon-btn" data-a="back" aria-label="Retour">${icon('back')}</button>
-        <div class="om-brand"><b>Harpe à accords</b><small>façon Omnichord</small></div>
+        <div class="om-brand"><b>Omnichord</b><small>accords · strumplate · rythmes</small></div>
         <div class="om-lcd"><span data-r="chord">—</span><small data-r="info"></small></div>
         <span class="om-beat" data-r="beat"></span>
         <button class="icon-btn" data-a="settings" aria-label="Réglages">${icon('settings')}</button>
@@ -437,7 +437,7 @@ export class OmniView {
   settings() {
     const p = this.eng.p;
     const d = dialog(`<div class="dlg om-set">
-      <h2>Réglages de la harpe</h2>
+      <h2>Réglages de l’Omnichord</h2>
       <label class="check"><input type="checkbox" name="light" ${p.light ? 'checked' : ''}> Mode léger (téléphone) : moins de calcul, évite les craquements — un peu plus de délai</label>
       <label class="check"><input type="checkbox" name="classic" ${p.classic ? 'checked' : ''}> Batterie « Classic » (sons de rythme de l’OM-84, analogiques et plus doux)</label>
       <label class="check"><input type="checkbox" name="flip" ${this.flip ? 'checked' : ''}> Strumplate : aigus en haut (par défaut, les graves sont en haut et on gratte vers soi)</label>
@@ -448,7 +448,7 @@ export class OmniView {
     d.el.addEventListener('change', (e) => {
       const n = e.target.name;
       if (n === 'classic') this.eng.set('classic', e.target.checked);
-      if (n === 'light') { this.eng.p.light = e.target.checked; this.save(); toast('Pris en compte en rouvrant la harpe', 3000); }
+      if (n === 'light') { this.eng.p.light = e.target.checked; this.save(); toast('Pris en compte en rouvrant l’Omnichord', 3000); }
       if (n === 'flip') { this.flip = e.target.checked; try { localStorage.setItem('mmx-omni-flip', this.flip ? '1' : '0'); } catch { /* */ } this.renderStrings(); }
       if (n === 'transpose' || n === 'tune') this.eng.set(n, +e.target.value);
       this.save(); this.paintPanel(); this.renderStringLabels();

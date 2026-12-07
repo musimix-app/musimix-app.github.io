@@ -57,6 +57,7 @@ const PATHS = {
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" class="f"/>',
   drum: '<ellipse cx="12" cy="9" rx="8" ry="3"/><path d="M4 9v6c0 1.7 3.6 3 8 3s8-1.3 8-3V9"/><path d="M15 3l-2 5M9 3l2 5"/>',
   bass: '<path d="M14 4l6 6"/><path d="M17 7l-8.5 8.5a3 3 0 1 1-2-2L15 5"/><circle cx="7.5" cy="16.5" r="1"/>',
+  omnichord: '<circle class="f" cx="7.2" cy="18" r="2.8"/><path d="M9.8 18V4.5h8.4V16"/><path d="M12 8h4M12 10.7h4M12 13.4h4" stroke-width="1.3"/>',
   pad: '<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><path d="M3 19h18" opacity=".5"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
   infinity: '<path d="M12 12c-2-3-3.5-4.5-5.5-4.5a4.5 4.5 0 0 0 0 9c2 0 3.5-1.5 5.5-4.5s3.5-4.5 5.5-4.5a4.5 4.5 0 0 1 0 9c-2 0-3.5-1.5-5.5-4.5z"/><circle cx="17.5" cy="12" r="1.6" fill="#F09595" stroke="none"/>',

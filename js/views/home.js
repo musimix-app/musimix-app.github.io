@@ -7,7 +7,7 @@ const TILES = [
   { act: 'library', icon: 'lyrics', t: 'Bibliothèque', d: 'Tes morceaux : paroles, accords et pistes séparées.', c: 'amber', big: true },
   { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', c: 'piano', big: true },
   { act: 'looper', icon: 'infinity', t: 'Looper', d: 'Joue, superpose tes couches : MusiMix cale le tempo et t’accompagne.', c: 'looper', big: true },
-  { act: 'harpe', icon: 'pad', t: 'Harpe à accords', d: 'Façon Omnichord : boutons d’accords, plaque à gratter, rythmes.', c: 'pink', big: true, admin: true }, // réservé à Gabriel (06/12/2026)
+  { act: 'harpe', icon: 'omnichord', t: 'Omnichord', d: 'Boutons d’accords, plaque à gratter, rythmes.', c: 'pink', big: true, admin: true }, // réservé à Gabriel (06/12/2026)
   { act: 'compo', icon: 'sparkle', t: 'Composer', d: 'Une grille d’accords, avec suggestions et écoute.', c: 'blue' },
   { act: 'journal', icon: 'metro', t: 'Journal de pratique', d: 'Ton temps de jeu, tes progrès, les morceaux à revoir.', c: 'amber', admin: true, off: true }, // mis de côté (04/12/2026) : enlever « off: true » pour le remettre
   { act: 'setlists', icon: 'list', t: 'Setlists', d: 'Enchaîne tes morceaux pour un concert ou une répét.', c: 'pink' },
