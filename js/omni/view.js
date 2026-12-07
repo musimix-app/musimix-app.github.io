@@ -387,7 +387,7 @@ export class OmniView {
       else if (d >= th) g = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'add9' : 'sus4') : dy < 0 ? 'maj7' : 'm7';
       if (g !== (cur.gest || null)) {
         cur.gest = g;
-        if (cur.b) { if (g) cur.b.dataset.g = TYPES[g].sfx; else delete cur.b.dataset.g; }
+        if (cur.b) { const base = this.entryChord({ ...cur, gest: null }); if (g && base) cur.b.dataset.g = chordName({ pc: base.pc, type: g }); else delete cur.b.dataset.g; }
         this.updateChord();
       }
     };
