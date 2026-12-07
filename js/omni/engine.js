@@ -263,6 +263,9 @@ export class OmniEngine extends EventTarget {
   }
 
   _env(g, t, amp, att = 0.003) {
+    // niveau « de repos » = niveau de la note (et pas 1, la valeur par défaut) : si une commande arrive
+    // en retard sur le calcul du son (téléphone, accords en fond), la note ne peut plus partir 20 fois trop fort
+    g.gain.value = amp;
     g.gain.cancelScheduledValues(t);
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(amp, t + att);
@@ -377,6 +380,7 @@ export class OmniEngine extends EventTarget {
     if (!inst || !inst.zones.length) return null;
     const env = this.ctx.createGain(); env.connect(dest);
     const amp = 0.55;
+    env.gain.value = amp;
     env.gain.setValueAtTime(amp, t);
     const v = inst.noteOn(this.ctx, env, m, 0.7, t);
     if (!v) return null;
@@ -412,6 +416,7 @@ export class OmniEngine extends EventTarget {
     const pk = c.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 1050; pk.Q.value = 1.4; pk.gain.value = 7;
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 140;
     const env = c.createGain(); const amp = 0.34;
+    env.gain.value = amp;
     env.gain.setValueAtTime(amp, t);
     s.connect(pk).connect(hp).connect(env).connect(dest); s.start(t);
     return { env, amp, natural: true, tMul: 0.6, stopAt: (w) => { try { s.stop(w); } catch { /* */ } } };
