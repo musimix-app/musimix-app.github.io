@@ -2749,3 +2749,13 @@ dialog.fx-dialog[open] { display: flex; }
 .om-pb.next { animation: omNext .8s ease-in-out infinite alternate; }
 @keyframes omNext { from { box-shadow: 0 4px 0 #b3ad9d, 0 0 0 0 var(--om-acc); } to { box-shadow: 0 4px 0 #b3ad9d, 0 0 0 3px color-mix(in srgb, var(--om-acc) 70%, transparent); } }
 @media (max-width: 760px) { .om-sb-vol { display: none; } }
+.om-sb-mix { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 8px; border-radius: 10px; border: 1px solid #d0cabb; background: #fbfaf6; color: var(--om-ink); cursor: pointer; }
+.om-sb-mix .i { width: 19px; height: 19px; }
+.om-sb-mix small { font: 700 9.5px/1 var(--font-ui); color: #6c675c; }
+.om-mixdlg .om-mx { display: grid; grid-template-columns: 10px minmax(80px, 1fr) minmax(90px, 2fr) 36px 36px; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
+.om-mixdlg .om-mx i { width: 10px; height: 10px; border-radius: 50%; }
+.om-mixdlg .om-mx b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.om-mixdlg .om-mx input { width: 100%; }
+.om-mixdlg .om-mx button { height: 32px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2); font-weight: 800; cursor: pointer; }
+.om-mixdlg .om-mx button[data-k="mute"].on { background: #d2401f; border-color: #d2401f; color: #fff; }
+.om-mixdlg .om-mx button[data-k="solo"].on { background: var(--amber); border-color: var(--amber); color: #1d1408; }

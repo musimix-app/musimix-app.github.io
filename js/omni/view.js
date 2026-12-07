@@ -584,6 +584,7 @@ export class OmniView {
         <div class="om-sb-mid"><b>${esc(song.title || 'Morceau')}</b><input type="range" data-sb="pos" min="0" max="${Math.max(1, song.duration || 1)}" step="0.1" value="0" aria-label="Position"></div>
         <span class="om-sb-time" data-sb="time">0:00</span>
         <label class="om-sb-vol" title="Volume du morceau"><small>Vol.</small><input type="range" data-sb="vol" min="0" max="1.5" step="0.05" value="${this.eng.p.palSongVol ?? 1}"></label>
+        <button class="om-sb-mix" data-sb="mix" aria-label="Réglage des pistes"><svg class="i mix-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M12 3v18M18 3v18"/><circle cx="6" cy="14" r="3" fill="var(--pink)"/><circle cx="12" cy="8" r="3" fill="var(--amber)"/><circle cx="18" cy="16" r="3" fill="var(--cyan)"/></svg><small>Pistes</small></button>
         <button class="om-sb-x" data-sb="close" aria-label="Fermer le morceau">${icon('close')}</button>
       </div>
       <div class="om-sb-body" data-sb="body">${song.doc?.lines?.length ? renderSheet(song.doc) : '<p class="note">Pas de paroles pour ce morceau.</p>'}</div>`;
@@ -594,6 +595,7 @@ export class OmniView {
       if (!sv.ready) { toast('Chargement du morceau…', 1500); return; }
       await eng.ensureContext(); eng.toggle();
     });
+    q('mix').addEventListener('click', () => this.songMixer());
     q('close').addEventListener('click', () => { this.closeSong(); this.eng.p.palSong = null; this.save(); });
     const pos = q('pos');
     pos.addEventListener('input', () => { eng.seek(+pos.value); sv.i = -2; this.songTime(+pos.value); });
@@ -630,6 +632,37 @@ export class OmniView {
       sv.ready = true;
     } catch (err) { toast(`Morceau illisible : ${err.message}`, 4000); }
     if (!stems.length) toast('Ce morceau n’a pas de son : seules les paroles s’affichent', 3500);
+  }
+
+  /** Réglage des pistes du morceau (volume, couper, solo), gardé dans le mixage du morceau. */
+  async songMixer() {
+    const sv = this.sv;
+    if (!sv) return;
+    const [{ STEM_KINDS, sortStems }, { isEmptyStem }, { db }] = await Promise.all([import('../songs.js'), import('../levels.js'), import('../db.js')]);
+    const song = sv.song;
+    song.mix ||= {};
+    const stems = sortStems(song.stems || []).filter((st) => !isEmptyStem(st));
+    if (!stems.length) { toast('Ce morceau n’a pas de pistes'); return; }
+    const m = (st) => (song.mix[st.id] ||= { vol: 1, mute: false, solo: false, pan: 0 });
+    const d = dialog(`<div class="dlg om-mixdlg"><h2>Pistes du morceau</h2>
+      ${stems.map((st) => `<div class="om-mx" data-id="${esc(st.id)}">
+        <i style="background:${STEM_KINDS[st.kind]?.color || 'var(--c-other)'}"></i><b>${esc(st.label)}</b>
+        <input type="range" min="0" max="1.5" step="0.05" value="${m(st).vol ?? 1}" aria-label="Volume ${esc(st.label)}">
+        <button type="button" data-k="solo" class="${m(st).solo ? 'on' : ''}">S</button>
+        <button type="button" data-k="mute" class="${m(st).mute ? 'on' : ''}">M</button></div>`).join('')}
+      <p class="note">M = couper la piste · S = n’écouter qu’elle. Le réglage est gardé pour ce morceau.</p>
+      <div class="actions"><button class="btn primary" data-close="">OK</button></div></div>`);
+    let dirty = false;
+    d.el.querySelectorAll('.om-mx').forEach((row) => {
+      const st = stems.find((x) => x.id === row.dataset.id);
+      row.querySelector('input').addEventListener('input', (e) => { m(st).vol = +e.target.value; sv.eng.setTrack(st.id, { vol: m(st).vol }); dirty = true; });
+      row.querySelectorAll('button[data-k]').forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.k; m(st)[k] = !m(st)[k]; b.classList.toggle('on', m(st)[k]);
+        sv.eng.setTrack(st.id, { [k]: m(st)[k] }); dirty = true;
+      }));
+    });
+    await d.done;
+    if (dirty) db.putSong(song).catch(() => {});
   }
 
   closeSong(silent = false) {
