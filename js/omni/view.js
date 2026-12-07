@@ -438,6 +438,7 @@ export class OmniView {
     const p = this.eng.p;
     const d = dialog(`<div class="dlg om-set">
       <h2>Réglages de la harpe</h2>
+      <label class="check"><input type="checkbox" name="light" ${p.light ? 'checked' : ''}> Mode léger (téléphone) : moins de calcul, évite les craquements — un peu plus de délai</label>
       <label class="check"><input type="checkbox" name="classic" ${p.classic ? 'checked' : ''}> Batterie « Classic » (sons de rythme de l’OM-84, analogiques et plus doux)</label>
       <label class="check"><input type="checkbox" name="flip" ${this.flip ? 'checked' : ''}> Strumplate : aigus en haut (par défaut, les graves sont en haut et on gratte vers soi)</label>
       <label>Transposition <select name="transpose">${Array.from({ length: 13 }, (_, i) => i - 6).map((v) => `<option value="${v}" ${v === p.transpose ? 'selected' : ''}>${v > 0 ? '+' : ''}${v} demi-ton${Math.abs(v) > 1 ? 's' : ''}</option>`).join('')}</select></label>
@@ -447,6 +448,7 @@ export class OmniView {
     d.el.addEventListener('change', (e) => {
       const n = e.target.name;
       if (n === 'classic') this.eng.set('classic', e.target.checked);
+      if (n === 'light') { this.eng.p.light = e.target.checked; this.save(); toast('Pris en compte en rouvrant la harpe', 3000); }
       if (n === 'flip') { this.flip = e.target.checked; try { localStorage.setItem('mmx-omni-flip', this.flip ? '1' : '0'); } catch { /* */ } this.renderStrings(); }
       if (n === 'transpose' || n === 'tune') this.eng.set(n, +e.target.value);
       this.save(); this.paintPanel(); this.renderStringLabels();

@@ -80,6 +80,8 @@ export class OmniEngine extends EventTarget {
       master: 0.7, sustain: 0.8, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0.0, chordVol: 0.0,
       voice: 'omni1', rhythm: 'rock1', auto: false, hold: true, syncStart: true, keyboard: false,
       classic: false, transpose: 0, tune: 0, octave: 0, reverb: 0.18,
+      // mode léger : téléphones (moins de calcul, plus de marge → pas de craquements)
+      light: /Android|iPhone|iPod/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) < 600,
     };
     this.chord = null;
     this.zones = new Map(); // corde → voix
@@ -90,7 +92,8 @@ export class OmniEngine extends EventTarget {
   async init() {
     if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AC({ latencyHint: 'interactive' });
+    // mode léger : tampon audio plus grand (~40 ms) — le téléphone a le temps de calculer, plus de craquements
+    try { this.ctx = new AC({ latencyHint: this.p.light ? 0.04 : 'interactive' }); } catch { this.ctx = new AC({ latencyHint: this.p.light ? 'balanced' : 'interactive' }); }
     const c = this.ctx;
     this.out = c.createGain();
     const lim = c.createDynamicsCompressor();
@@ -99,7 +102,7 @@ export class OmniEngine extends EventTarget {
     const clip = c.createWaveShaper();
     const N = 4096, cv = new Float32Array(N);
     for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x); cv[i] = Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25)); }
-    clip.curve = cv; clip.oversample = '4x';
+    clip.curve = cv; clip.oversample = this.p.light ? 'none' : '4x';
     this.fx = new FxChain(c, { info: () => ({ bpm: this.bpm }) });
     this.out.connect(this.fx.input);
     this.fx.output.connect(lim).connect(clip).connect(c.destination);
@@ -216,6 +219,7 @@ export class OmniEngine extends EventTarget {
     const old = this.zones.get(i);
     if (old) for (const v of old) this._release(v, t, 0.012);
     const vs = this._voiceNotes(m, t, hold);
+    this.zones.delete(i); // réinsertion : l'ordre de la Map = de la plus ancienne à la plus récente
     this.zones.set(i, vs);
     this.dispatchEvent(new CustomEvent('note', { detail: { i, m } }));
   }
@@ -452,7 +456,7 @@ export class OmniEngine extends EventTarget {
     const amp = 0.06;
     this._env(env, t, amp, 0.14);
     const oscs = [];
-    const dets = octave ? [[-7, 1], [7, 1], [0, 2]] : [[-8, 1], [0, 1], [8, 1]];
+    const dets = this.p.light ? (octave ? [[-7, 1], [0, 2]] : [[-8, 1], [8, 1]]) : octave ? [[-7, 1], [7, 1], [0, 2]] : [[-8, 1], [0, 1], [8, 1]];
     for (const [d, mul] of dets) {
       const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * mul; o.detune.value = d;
       const g = c.createGain(); g.gain.value = mul > 1 ? 0.6 : 1;
