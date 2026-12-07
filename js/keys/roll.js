@@ -47,7 +47,8 @@ export class KeysRoll {
     this._rangeMode = mode; this._rangeNotes = notes;
     notes = notes || this._rangeNotes || [];
     let lo = 21, hi = 108;
-    if (mode === '61') { lo = 36; hi = 96; } else if (mode === '76') { lo = 28; hi = 103; } else if (mode === 'auto' && notes.length) {
+    if (typeof mode === 'string' && mode.startsWith('2oct:')) { lo = Math.max(21, Math.min(84, +mode.slice(5) || 48)); hi = lo + 24; }
+    else if (mode === '61') { lo = 36; hi = 96; } else if (mode === '76') { lo = 28; hi = 103; } else if (mode === 'auto' && notes.length) {
       let a = 127, b = 0;
       for (const n of notes) { if (n.hand === 'X') continue; if (n.pitch < a) a = n.pitch; if (n.pitch > b) b = n.pitch; }
       // écran étroit (téléphone en portrait) : juste la plage du morceau, au moins deux octaves
@@ -78,6 +79,8 @@ export class KeysRoll {
     const W = this.W, H = this.H;
     this.kbH = Math.round(Math.min(160, Math.max(78, H * 0.2, W / 52 * 4.6)));
     this.kbH = Math.min(this.kbH, Math.round(H * 0.3));
+    // petit clavier (2 octaves, pour jouer au doigt) : touches plus hautes
+    if (this.hi - this.lo <= 36) this.kbH = Math.round(Math.max(this.kbH, Math.min(H * 0.42, 300)));
     this.hitY = H - this.kbH - 6;
     const whites = [];
     for (let p = this.lo; p <= this.hi; p++) if (!isBlack(p)) whites.push(p);

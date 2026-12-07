@@ -29,7 +29,7 @@ const store = {
 const DEFAULTS = {
   sectAuto: true, sectStart: 0.6,
   mode: 'listen', wait: false, rate: 1, look: 3.2, labels: 'c', range: 'auto', tol: 'normal', latency: 0,
-  liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false, freeAudio: null,
+  freeKeys: '88', freeLo: 48, liveSound: true, noteNames: false, chordsMode: 'auto', fx: 'auto', liveInst: 'grand', liveVol: 0.9, hearMine: 0.35, metronome: false, metroVol: 0.5, velCurve: 'normal', master: 0.9, showPedal: true, autoFinger: true, staff: false, freeAudio: null,
   guideMute: false, audioIn: false, inVol: 1, inDevice: '', audioNotes: false, noteSens: 0.5,
 };
 
@@ -719,6 +719,18 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (keep.length) box.querySelector('[data-f="notes"]').textContent = [...new Set(keep.map((n) => FR_NOTES[n % 12]))].join(' · ');
   }
 
+  /** Jeu libre : tout le clavier, ou 2 octaves (jouables au doigt sur tablette). */
+  function freeRange() {
+    const small = S.freeKeys === '2oct';
+    roll.setRange(small ? `2oct:${S.freeLo || 48}` : S.range === 'auto' ? '88' : S.range, []);
+    roll._bg = null;
+    const box = $('#free', root); if (!box) return;
+    box.querySelector('[data-f="k88"]')?.classList.toggle('on', !small);
+    box.querySelector('[data-f="k2"]')?.classList.toggle('on', small);
+    for (const k of ['dn', 'up', 'oct']) { const b = box.querySelector(`[data-f="${k}"]`); if (b) b.hidden = !small; }
+    const o = box.querySelector('[data-f="oct"]'); if (o) o.textContent = `${noteLabel(roll.lo)}–${noteLabel(roll.hi)}`;
+  }
+
   async function startFree() {
     await audio().catch(() => {});
     if (transport) { transport.pause(); synth?.stopAll(); }
@@ -729,14 +741,14 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     el.title.textContent = 'Jeu libre';
     el.artist.textContent = 'Joue : les notes montent et l’accord s’affiche';
     $('.chord', root).hidden = true; el.lyrics.hidden = true; el.hud.hidden = true;
-    roll.setRange(S.range === 'auto' ? '88' : S.range, []);
+    freeRange();
     let box = $('#free', root);
     if (!box) {
       box = document.createElement('div');
       box.id = 'free'; box.className = 'idle';
       box.innerHTML = `<div class="fc"><b data-f="chord">Joue un accord</b><span data-f="fr"></span><em data-f="notes"></em><span class="flv" data-f="lv" hidden><i></i></span></div>
         <div class="fh" data-f="hist"></div>
-        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><label class="fsens" data-f="sens" title="Sensibilité de l’écoute : plus à droite, plus de notes dans les accords">Sensibilité <input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-f="sensv"></label><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
+        <div class="fa"><button class="btn small ghost ear" data-f="ear" title="Reconnaître l’accord dans le son (piano branché en audio, Zoom R20, micro)">🎤 Écouter le son</button><label class="fsens" data-f="sens" title="Sensibilité de l’écoute : plus à droite, plus de notes dans les accords">Sensibilité <input type="range" min="0" max="100" value="${Math.round(S.noteSens * 100)}" data-f="sensv"></label><span class="fkeys"><button class="btn small ghost" data-f="k88" title="Tout le clavier">88 touches</button><button class="btn small ghost" data-f="k2" title="Petit clavier, plus facile au doigt">2 octaves</button><button class="btn small ghost" data-f="dn" aria-label="Octave plus grave">‹</button><b data-f="oct"></b><button class="btn small ghost" data-f="up" aria-label="Octave plus aiguë">›</button></span><button class="btn small ghost" data-f="clear">Effacer</button><button class="btn small ghost" data-f="quit">Quitter le jeu libre</button></div>`;
       el.stage.appendChild(box);
       box.addEventListener('input', (e) => {
         if (e.target.dataset.f !== 'sensv') return;
@@ -746,12 +758,15 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       box.addEventListener('click', (e) => {
         const f = e.target.closest('[data-f]')?.dataset.f;
         if (f === 'clear') { chordHist.length = 0; trails.length = 0; shownChord = null; box.querySelector('[data-f="hist"]').innerHTML = ''; box.querySelector('[data-f="chord"]').textContent = 'Joue un accord'; box.querySelector('[data-f="fr"]').textContent = ''; }
+        if (f === 'k88' || f === 'k2') { S.freeKeys = f === 'k2' ? '2oct' : '88'; saveSettings(); freeRange(); }
+        if (f === 'dn' || f === 'up') { S.freeLo = Math.max(24, Math.min(84, (S.freeLo || 48) + (f === 'up' ? 12 : -12))); saveSettings(); freeRange(); }
         if (f === 'quit') stopFree(true);
         if (f === 'sens' || f === 'sensv') return;
         if (f === 'ear') { const on = !listener; freeListen(on); if (on !== !!noteIn) audioNotes(on); }
       });
     }
     box.hidden = false;
+    freeRange();
     // à l'oreille : choix gardé ; la première fois, automatique s'il n'y a pas de clavier MIDI ou si l'entrée audio est allumée
     const ear = S.freeAudio ?? (!midi.devices.length || !!audioIn?.on);
     if (ear) { freeListen(true); if (!noteIn) audioNotes(true); }
