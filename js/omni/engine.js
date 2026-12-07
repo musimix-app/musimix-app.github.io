@@ -27,11 +27,11 @@ export const VOICES = [
   { id: 'harp', gain: 1.8, label: 'harp', main: 'bank:harp', sub: 'strings', note: 'Harpe de concert' },
   { id: 'celeste', gain: 0.85, label: 'celeste', main: 'celeste', sub: 'strings', note: 'Célesta, doux et cristallin' },
   { id: 'piano', gain: 2.1, label: 'a.piano', main: 'bank:grand', sub: 'strings', note: 'Piano à queue' },
-  { id: 'guitar', gain: 2.3, label: 'guitar', main: 'bank:steel', sub: 'strings8', note: 'Guitare folk (cordes acier)' },
-  { id: 'fmpiano', gain: 1.25, label: 'FM piano', main: 'bank:dx', sub: 'pad', note: 'Piano électrique FM des années 80' },
+  { id: 'nylon', gain: 2.3, label: 'nylon', main: 'bank:nylon', sub: 'strings', note: 'Guitare classique (cordes nylon)' },
+  { id: 'folk', gain: 2.3, label: 'folk', main: 'bank:steel', sub: 'strings8', note: 'Guitare folk (cordes acier)' },
   { id: 'organ', gain: 1.7, label: 'organ', main: 'bank:organ', sub: 'strings8', note: 'Orgue Hammond' },
   { id: 'vibes', gain: 1.2, label: 'vibes', main: 'bank:vibes', sub: 'strings', note: 'Vibraphone : tape plutôt que glisser' },
-  { id: 'banjo', gain: 1.8, label: 'banjo', main: 'banjo', sub: 'strings', note: 'Banjo 5 cordes : tape vite à plusieurs doigts' },
+  { id: 'yamaha', gain: 2.1, label: 'yamaha', main: 'bank:grand', sub: 'strings', note: 'Piano à queue Yamaha C5' },
 ];
 
 export const RHYTHMS = [
