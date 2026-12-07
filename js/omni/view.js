@@ -722,10 +722,11 @@ export class OmniView {
     const d = dialog(`<div class="dlg om-set">
       <h2>Réglages de l’Omnichord</h2>
       <label class="check"><input type="checkbox" name="light" ${p.light ? 'checked' : ''}> Mode léger (téléphone) : moins de calcul, évite les craquements — un peu plus de délai</label>
-      <label class="check"><input type="checkbox" name="classic" ${p.classic ? 'checked' : ''}> Batterie « Classic » (sons de rythme de l’OM-84, analogiques et plus doux)</label>
+      <label class="check"><input type="checkbox" name="classic" ${p.classic ? 'checked' : ''}> Batterie « Classic » : la vraie boîte à rythmes de l’OM-84 (enregistrée)</label>
       <label class="check"><input type="checkbox" name="flip" ${this.flip ? 'checked' : ''}> Strumplate : aigus en haut (par défaut, les graves sont en haut et on gratte vers soi)</label>
       <label>Transposition <select name="transpose">${Array.from({ length: 13 }, (_, i) => i - 6).map((v) => `<option value="${v}" ${v === p.transpose ? 'selected' : ''}>${v > 0 ? '+' : ''}${v} demi-ton${Math.abs(v) > 1 ? 's' : ''}</option>`).join('')}</select></label>
       <label>Accordage (La) <select name="tune">${Array.from({ length: 13 }, (_, i) => i - 6).map((v) => `<option value="${v}" ${v === p.tune ? 'selected' : ''}>${440 + v} Hz</option>`).join('')}</select></label>
+      <p class="note">Sons omni1, omni2, basse du rythme et batterie Classic : vrais enregistrements d’un OM-84 par Benjamin Dehli (<a href="https://github.com/benjamindehli/omni-84" target="_blank" rel="noopener">Omni-84</a>, licence GPL 3.0), utilisés avec son accord. Merci Benjamin !</p>
       <p class="note">${esc(VOICES.find((v) => v.id === p.voice).note)}. Tape ou glisse sur la strumplate ; doigt posé = la note tient. Instant OFF coupe tout (en Sync Start).</p>
       <div class="actions"><button class="btn primary" data-close="">OK</button></div></div>`);
     d.el.addEventListener('change', (e) => {

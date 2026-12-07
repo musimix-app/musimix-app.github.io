@@ -1,0 +1,15 @@
+Sons de l'Omnichord (fichiers om84-*.ogg et om84-*.json)
+=========================================================
+
+Ces sons viennent d'Omni-84, la banque d'échantillons du Suzuki Omnichord OM-84 System Two
+enregistrée par Benjamin Dehli (Dehli Musikk) :
+  https://github.com/benjamindehli/omni-84
+  https://store.dehlimusikk.no/l/omni-84
+
+Licence : GNU General Public License v3.0 (texte complet : OMNI84-GPL-3.0.txt).
+Utilisés dans MusiMix avec l'accord de Benjamin Dehli (courriel du 7 décembre 2026).
+
+Modifications faites pour MusiMix : conversion en Ogg Opus mono (80 kb/s pour les cordes,
+64 kb/s pour la basse, 96 kb/s pour la batterie), silence de fin coupé, fondu de 5 ms,
+notes regroupées dans un fichier par voix. Script : tools/om84-pack.py.
+Le code de MusiMix qui les joue est public : https://github.com/musimix-app/musimix-app.github.io

@@ -22,8 +22,8 @@ export const TYPES = {
 export const chordName = (c) => (c ? ROOTS[ROOT_PC.indexOf(c.pc)] + TYPES[c.type].sfx : '');
 
 export const VOICES = [
-  { id: 'omni1', label: 'omni1', main: 'pulse', sub: 'tremolo', note: 'Mellow Pulse + Tremolo Pulse : le son culte de l’OM-84' },
-  { id: 'omni2', label: 'omni2', main: 'pulse', sub: 'strings', note: 'Mellow Pulse + cordes synthé' },
+  { id: 'omni1', label: 'omni1', main: 'pulse', sub: 'tremolo', note: 'Le vrai son de l’OM-84 enregistré : Main = Voice2 (mellow), Sub = Voice1 (tremolo)' },
+  { id: 'omni2', label: 'omni2', main: 'pulse', sub: 'strings', note: 'Vrai OM-84 Voice2 (mellow) + cordes synthé' },
   { id: 'harp', gain: 1.8, label: 'harp', main: 'bank:harp', sub: 'strings', note: 'Harpe de concert' },
   { id: 'celeste', gain: 0.85, label: 'celeste', main: 'celeste', sub: 'strings', note: 'Célesta, doux et cristallin' },
   { id: 'eguitar', gain: 2.3, subGain: 1.6, label: 'e.guitar', main: 'bank:eguitar', sub: 'bank:distguitar', note: 'Guitare électrique : Main = son clair, Sub = saturé (dose le crunch pour le blues ou le rock)' },
@@ -33,6 +33,9 @@ export const VOICES = [
   { id: 'vibes', gain: 1.2, label: 'vibes', main: 'bank:vibes', sub: 'strings', note: 'Vibraphone : tape plutôt que glisser' },
   { id: 'yamaha', gain: 2.1, label: 'yamaha', main: 'bank:grand', sub: 'strings', note: 'Piano à queue Yamaha C5' },
 ];
+
+// batterie de l'OM-84 (notes de l'échantillonneur Omni-84)
+const OM84_DRUM = { kick: [36, 37, 38], snare: [48, 47], ghost: [43, 44], hat: [49, 50], hatF: [51], hatO: [53, 54], rim: [45, 46], clave: [55, 56], tamb: [52] };
 
 export const RHYTHMS = [
   { id: 'rock1', label: 'rock1' }, { id: 'rock2', label: 'rock2' }, { id: 'slowrock', label: 'slow rock' },
@@ -121,6 +124,7 @@ export class OmniEngine extends EventTarget {
     this.bank = sharedBank();
     this._applyFx(); this._applyVols();
     this.setVoice(this.p.voice);
+    for (const id of ['om84-v2', 'om84-v1', 'om84-bass', 'om84-drums']) this.bank.load(id);
     c.resume?.();
   }
 
@@ -240,7 +244,7 @@ export class OmniEngine extends EventTarget {
     // voix principale
     if (this.p.main > 0.001) {
       let n = null;
-      if (v.main === 'pulse') n = this._omni(m, t, this.bus.main, 'v2');
+      if (v.main === 'pulse') n = this._om84('om84-v2', m, t, this.bus.main, 0.3, 'v2') || this._omni(m, t, this.bus.main, 'v2');
       else if (v.main === 'celeste') n = this._celeste(m, t, this.bus.main);
       else if (v.main === 'banjo') n = this._banjo(m, t, this.bus.main);
       else n = this._sample(v.main.slice(5), m, t, this.bus.main);
@@ -249,7 +253,7 @@ export class OmniEngine extends EventTarget {
     // voix secondaire
     if (this.p.sub > 0.001) {
       let n = null;
-      if (sub === 'tremolo') n = this._omni(m, t, this.trem, 'v1');
+      if (sub === 'tremolo') n = this._om84('om84-v1', m, t, this.bus.sub, 0.235, 'v1') || this._omni(m, t, this.trem, 'v1');
       else if (sub === 'strings') n = this._strings(m, t, this.bus.sub, false);
       else if (sub === 'strings8') n = this._strings(m, t, this.bus.sub, true);
       else if (sub === 'pad') n = this._pad(m, t, this.bus.sub);
@@ -258,7 +262,7 @@ export class OmniEngine extends EventTarget {
     }
     // OM-84 : la note dure pareil que le doigt reste posé ou non
     if (v.main === 'pulse') hold = false;
-    for (const n of out) { n.t0 = t; n.att ??= 0.004; if (v.main === 'pulse') n.natural = false; n.held = hold; if (!hold) this._decay(n, t); else this._holdEnv(n, t); }
+    for (const n of out) { n.t0 = t; n.att ??= 0.004; if (v.main === 'pulse' && !n.natT) n.natural = false; n.held = hold; if (!hold) this._decay(n, t); else this._holdEnv(n, t); }
     return out;
   }
 
@@ -290,6 +294,7 @@ export class OmniEngine extends EventTarget {
     // échantillons qui s'éteignent d'eux-mêmes (piano, harpe…) : on ne raccourcit que si le Sustain est plus court
     const T = this.T60 * (n.tMul || 1);
     if (n.natural && this.p.sustain > 0.9) return;
+    if (n.natT && T >= n.natT * 0.95) return; // vrai OM-84 : il s'éteint déjà tout seul à ce rythme
     const g = n.env.gain;
     const ts = Math.max(t, (n.t0 ?? t) + (n.att || 0));
     const base = fresh ? n.amp : this._rampFrom(n, ts); // après un doigt posé : on repart du niveau actuel
@@ -385,6 +390,38 @@ export class OmniEngine extends EventTarget {
     const v = inst.noteOn(this.ctx, env, m, 0.7, t);
     if (!v) return null;
     return { env, amp, natural: !inst.sustain, tMul: inst.sustain ? 1 : 1.4, stopAt: (w) => { try { v.src.stop(w); } catch { /* */ } } };
+  }
+
+  /** Coup bref d'OM-84 (basse du rythme, batterie) : l'enregistrement tel quel ; len > 0 = tenue plus longue (coupée après). */
+  _om84Hit(id, m, t, dest, amp, len = 0) {
+    const inst = this.bank.get(id);
+    if (!inst || !inst.zones.length) return null;
+    const c = this.ctx;
+    const env = c.createGain(); env.connect(dest);
+    env.gain.value = amp; env.gain.setValueAtTime(amp, t);
+    const v = inst.noteOn(c, env, m, 1, t);
+    if (!v) { env.disconnect(); return null; }
+    if (this.p.tune && id !== 'om84-drums') v.src.detune.value = 1200 * Math.log2(this.a4 / 440);
+    v.src.onended = () => { try { env.disconnect(); } catch { /* */ } };
+    if (len) { env.gain.setTargetAtTime(0, t + len, 0.02); try { v.src.stop(t + len + 0.2); } catch { /* */ } }
+    return { env, amp, t0: t, att: 0.001, stopAt: (w) => { try { v.src.stop(w); } catch { /* */ } } };
+  }
+
+  /** Vraie note d'OM-84 (enregistrement) ; null tant que la banque n'est pas chargée → son recréé. */
+  _om84(id, m, t, dest, amp, tab) {
+    const inst = this.bank.get(id);
+    if (!inst || !inst.zones.length) return null;
+    const c = this.ctx;
+    const env = c.createGain(); env.connect(dest);
+    env.gain.value = amp;
+    env.gain.setValueAtTime(amp, t);
+    const v = inst.noteOn(c, env, m, 1, t);
+    if (!v) return null;
+    if (this.p.tune) v.src.detune.value = 1200 * Math.log2(this.a4 / 440); // réglage fin (La = 440 + tune Hz)
+    v.src.onended = () => { try { env.disconnect(); } catch { /* */ } };
+    const k = this._nearest(OM84[tab], m);
+    const natT = OM84['t' + tab]?.[k] || 4.7;
+    return { env, amp, att: 0.001, natT, tMul: natT / 4.7, stopAt: (w) => { try { v.src.stop(w); } catch { /* */ } } };
   }
 
   /** Célesta : barre frappée (fondamentale + partiels aigus brefs) + petit choc de marteau. */
@@ -505,6 +542,7 @@ export class OmniEngine extends EventTarget {
   /** Basse : spectre mesuré ; tenue en manuel (+13 dB / une note d'accord), pincée en auto (−20 dB à 0,42 s, coupée à 0,48 s). */
   _bassNote(m, t, sustain, dur = 0.4, long = false) {
     if (m == null) return null;
+    if (!sustain) { const r = this._om84Hit('om84-bass', m, t, this.bus.bass, 0.63, long ? Math.max(0.6, dur) : 0); if (r) return r; }
     const c = this.ctx, w = this._tableWave('bass', OM84.bass);
     const o = c.createOscillator(); o.setPeriodicWave(w.wave); o.frequency.value = mtof(m, this.a4);
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = sustain ? 900 : 2500; lp.Q.value = 0.5;
@@ -586,6 +624,9 @@ export class OmniEngine extends EventTarget {
   drum(name, t = this.ctx.currentTime, vel = 1, dest = this.bus.drums) {
     const c = this.ctx, cl = this.p.classic;
     const out = c.createGain(); out.gain.value = vel * (cl ? 1.8 : 1); out.connect(dest);
+    // Classic = la vraie boîte à rythmes de l'OM-84 (enregistrée)
+    const real = cl && OM84_DRUM[name];
+    if (real && this._om84Hit('om84-drums', real[(this._rr = (this._rr || 0) + 1) % real.length], t, out, 1.75)) return;
     const noise = (dur, type, f, q, a, decay, hp) => {
       const s = c.createBufferSource(); s.buffer = this.noise; s.playbackRate.value = 0.9 + Math.random() * 0.2;
       const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;

@@ -63,7 +63,15 @@ export const DRUM_KITS = [
 
 export const CREDITS = 'Piano : Salamander Grand Piano V3 (Yamaha C5), Alexander Holm, CC BY 3.0. Guitares, basse, cordes, vents et cuivres : tonejs-instruments (Université de l’Iowa, Karoryfer, VSCO 2 Community), CC BY 3.0. Autres sons : MusyngKite (gleitz/midi-js-soundfonts), CC BY-SA 3.0. Batteries : Tone.js.';
 
-const BY_ID = Object.fromEntries([...INSTRUMENTS, ...DRUM_KITS].map((i) => [i.id, i]));
+// Omnichord OM-84 : vrais enregistrements de Benjamin Dehli (Omni-84, licence GPL 3.0, avec son accord) —
+// cordes Voice1 (tremolo) / Voice2 (mellow), basse et batterie. Utilisés seulement par l'Omnichord.
+export const OMNI84 = [
+  { id: 'om84-v1', name: 'OM-84 Voice1', files: ['om84-v1'] },
+  { id: 'om84-v2', name: 'OM-84 Voice2', files: ['om84-v2'] },
+  { id: 'om84-bass', name: 'OM-84 basse', files: ['om84-bass'] },
+  { id: 'om84-drums', name: 'OM-84 batterie', files: ['om84-drums'] },
+];
+const BY_ID = Object.fromEntries([...INSTRUMENTS, ...DRUM_KITS, ...OMNI84].map((i) => [i.id, i]));
 
 /** Instrument de la banque le plus proche d'un programme General MIDI. */
 export function instrumentForProgram(p = 0) {
