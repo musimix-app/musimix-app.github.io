@@ -237,7 +237,7 @@ class App extends EventTarget {
       this.view = new LooperView(this);
       document.title = 'Looper · MusiMix';
       await this.view.open();
-    } else if (name === 'harpe' && this.isAdmin) { // réservé à l'admin
+    } else if (name === 'harpe') { // ouvert à tous depuis le 07/12/2026
       const { OmniView } = await import('./omni/view.js');
       this.view = new OmniView(this);
       document.title = 'Omnichord · MusiMix';
