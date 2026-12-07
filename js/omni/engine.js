@@ -26,7 +26,7 @@ export const VOICES = [
   { id: 'omni2', label: 'omni2', main: 'pulse', sub: 'strings', note: 'Mellow Pulse + cordes synthé' },
   { id: 'harp', gain: 1.8, label: 'harp', main: 'bank:harp', sub: 'strings', note: 'Harpe de concert' },
   { id: 'celeste', gain: 0.85, label: 'celeste', main: 'celeste', sub: 'strings', note: 'Célesta, doux et cristallin' },
-  { id: 'piano', gain: 2.1, label: 'a.piano', main: 'bank:grand', sub: 'strings', note: 'Piano à queue' },
+  { id: 'eguitar', gain: 2.3, subGain: 1.6, label: 'e.guitar', main: 'bank:eguitar', sub: 'bank:distguitar', note: 'Guitare électrique : Main = son clair, Sub = saturé (dose le crunch pour le blues ou le rock)' },
   { id: 'nylon', gain: 2.3, label: 'nylon', main: 'bank:nylon', sub: 'strings', note: 'Guitare classique (cordes nylon)' },
   { id: 'folk', gain: 2.3, label: 'folk', main: 'bank:steel', sub: 'strings8', note: 'Guitare folk (cordes acier)' },
   { id: 'organ', gain: 1.7, label: 'organ', main: 'bank:organ', sub: 'strings8', note: 'Orgue Hammond' },
@@ -144,7 +144,7 @@ export class OmniEngine extends EventTarget {
     const t = this.ctx.currentTime, s = (g, v) => g.gain.setTargetAtTime(v, t, 0.02);
     s(this.out, this.p.master ** 1.5 * 0.95);
     s(this.bus.main, this.p.main ** 1.4 * (this.voice?.gain || 1));
-    s(this.bus.sub, this.p.sub ** 1.4);
+    s(this.bus.sub, this.p.sub ** 1.4 * (this.voice?.subGain || 1));
     s(this.bus.kb, Math.max(this.p.main, this.p.sub) ** 1.4);
     s(this.bus.chord, this.p.chordVol ** 1.5 * 0.9);
     s(this.bus.bass, this.p.chordVol ** 1.5 * 1.1);
@@ -160,10 +160,10 @@ export class OmniEngine extends EventTarget {
     const v = VOICES.find((x) => x.id === id) || VOICES[0];
     this.voice = v;
     if (this.bus) this._applyVols();
-    if (v.main.startsWith('bank:')) {
-      const b = v.main.slice(5);
-      this.loadingVoice = !this.bank.ready(b);
-      this.bank.load(b).then(() => { this.loadingVoice = false; this.dispatchEvent(new Event('loaded')); });
+    const banks = [v.main, v.sub].filter((x) => x?.startsWith('bank:')).map((x) => x.slice(5));
+    if (banks.length) {
+      this.loadingVoice = banks.some((b) => !this.bank.ready(b));
+      Promise.all(banks.map((b) => this.bank.load(b))).then(() => { this.loadingVoice = false; this.dispatchEvent(new Event('loaded')); });
     }
   }
 
@@ -253,6 +253,7 @@ export class OmniEngine extends EventTarget {
       else if (sub === 'strings') n = this._strings(m, t, this.bus.sub, false);
       else if (sub === 'strings8') n = this._strings(m, t, this.bus.sub, true);
       else if (sub === 'pad') n = this._pad(m, t, this.bus.sub);
+      else if (sub.startsWith('bank:')) n = this._sample(sub.slice(5), m, t, this.bus.sub);
       if (n) out.push(n);
     }
     // OM-84 : la note dure pareil que le doigt reste posé ou non
