@@ -14,6 +14,22 @@ const KB_DRUMS = ['kick', 'snare', 'hat', 'hatO', 'clap', 'tomH', 'tomL', 'cymba
 const KB_DRUM_LBL = { clave: 'Claves', rim: 'Rim', tomF: 'Tom basse', kick: 'Gr. caisse', snare: 'Caisse cl.', hat: 'Charley', hatO: 'Charley ouv.', clap: 'Clap', tomH: 'Tom aigu', tomL: 'Tom grave', cymbal: 'Cymbale', P: 'P · accord.', T: 'T · transp.', down: '↓', up: '↑' };
 const PLATE_DRUMS = ['kick', 'kick', 'snare', 'snare', 'rim', 'clap', 'hat', 'hatO', 'tomF', 'tomL', 'tomH', 'clave', 'cymbal'];
 
+/** Nom d'accord (« Am7 », « F#sus4 »…) → bouton de palette { pc, type }. */
+function palOf(name, parseChord) {
+  const c = parseChord(name);
+  if (!c) return null;
+  const I = new Set((c.intervals || []).map((x) => ((x % 12) + 12) % 12));
+  let type = 'M';
+  if (I.has(3) && I.has(6)) type = 'dim';
+  else if (I.has(4) && I.has(8)) type = 'aug';
+  else if (!I.has(3) && !I.has(4) && I.has(5)) type = 'sus4';
+  else if (I.has(3) || c.minor) type = I.has(10) ? 'm7' : 'm';
+  else if (I.has(11)) type = 'maj7';
+  else if (I.has(10)) type = '7';
+  else if (I.has(2)) type = 'add9';
+  return { pc: c.root, type };
+}
+
 export class OmniView {
   constructor(app) {
     this.app = app;
@@ -70,6 +86,7 @@ export class OmniView {
         <div class="om-left">
           <div class="om-mods" data-r="mods"></div>
           <div class="om-chords" data-r="chords"></div>
+          <div class="om-songbox" data-r="songbox" hidden></div>
         </div>
         <div class="om-right">
           <div class="om-plate" data-r="plate"><div class="om-strings" data-r="strings"></div><span class="om-plate-lbl">STRUMPLATE</span></div>
@@ -110,9 +127,14 @@ export class OmniView {
     this.eng.addEventListener('rhythm', () => this.paintPanel());
     this.eng.addEventListener('loaded', () => this.paintPanel());
     this.paintPanel();
+    // morceau gardé de la dernière fois (palette « depuis un morceau »)
+    if (this.eng.p.palSong) {
+      import('../db.js').then(({ db }) => db.getSong(this.eng.p.palSong)).then((s) => { if (s && this.el?.isConnected) this.openSong(s); }).catch(() => {});
+    }
   }
 
   close() {
+    this.closeSong(true);
     try { this.eng.stopRhythm(); this.eng.ctx?.close(); } catch { /* */ }
     this.save();
   }
@@ -187,6 +209,7 @@ export class OmniView {
         h += btn(2, c, `<i>${KB_DRUM_LBL[KB_DRUMS[c]]}</i>`, 'kb-drum');
       }
       box.innerHTML = h;
+      this.showSongBox();
       return;
     }
     box.classList.toggle('pal', this.layout === 'pal');
@@ -195,8 +218,11 @@ export class OmniView {
       box.innerHTML = pal.length
         ? pal.map((c, i) => `<button class="om-cb om-pb ${c.type === 'm' || c.type === 'm7' ? 'r1' : c.type === 'M' || c.type === 'maj7' || c.type === 'add9' || c.type === 'sus4' ? 'r0' : 'r2'}" data-pal="${i}"><b>${chordName(c)}</b>${this.palEdit ? '<em class="om-del" data-del="1">✕</em>' : ''}</button>`).join('')
         : '<p class="om-palempty">Ta palette est vide : « ＋ Ajouter » un accord, ou « Depuis un morceau… » pour reprendre les accords d’une chanson.</p>';
+      this.showSongBox();
+      this.sv && (this.sv.i = -2) && this.songTime(this.sv.eng.currentTime);
       return;
     }
+    this.showSongBox();
     let h = '';
     for (let r = 0; r < 3; r++) for (let c = 0; c < 12; c++) {
       const lbl = r === 0 ? `<b>${ROOTS[c]}</b>` : `<b>${ROOTS[c]}</b><i>${r === 1 ? 'm' : '7'}</i>`;
@@ -525,25 +551,136 @@ export class OmniView {
     const names = uniqueChords(song.doc || { lines: [] }, (n) => n, song.detectedChords || []);
     const out = [];
     for (const n of names) {
-      const c = parseChord(n);
-      if (!c) continue;
-      const I = new Set((c.intervals || []).map((x) => ((x % 12) + 12) % 12));
-      let type = 'M';
-      if (I.has(3) && I.has(6)) type = 'dim';
-      else if (I.has(4) && I.has(8)) type = 'aug';
-      else if (!I.has(3) && !I.has(4) && I.has(5)) type = 'sus4';
-      else if (I.has(3) || c.minor) type = I.has(10) ? 'm7' : 'm';
-      else if (I.has(11)) type = 'maj7';
-      else if (I.has(10)) type = '7';
-      else if (I.has(2)) type = 'add9';
-      if (!out.some((x) => x.pc === c.root && x.type === type)) out.push({ pc: c.root, type });
+      const pc = palOf(n, parseChord);
+      if (!pc) continue;
+      if (!out.some((x) => x.pc === pc.pc && x.type === pc.type)) out.push(pc);
       if (out.length >= 16) break;
     }
     if (!out.length) { toast('Pas d’accords lisibles dans ce morceau', 3000); return; }
     this.eng.p.palette = out;
     this.layout = 'pal'; try { localStorage.setItem('mmx-omni-layout', 'pal'); } catch { /* */ }
     this.save(); this.renderMods(); this.renderChords();
-    toast(`${out.length} accords de « ${song.title} » dans ta palette`, 3000);
+    toast(`${out.length} accords de « ${song.title} » dans ta palette · ▶ pour jouer avec le morceau`, 4000);
+    this.eng.p.palSong = song.id; this.save();
+    this.openSong(song);
+  }
+
+  // ───────────────────────────── le morceau sous la palette ──
+  // lecture du morceau (ses pistes, son mixage), paroles et accords qui défilent,
+  // et le bouton de l'accord du moment qui s'allume dans la palette (le suivant clignote)
+  async openSong(song) {
+    this.closeSong(true);
+    const [{ Engine }, { renderSheet }, { chordTimeline }, { parseChord }, { db }] = await Promise.all([
+      import('../engine.js'), import('../render.js'), import('../sheet.js'), import('../theory.js'), import('../db.js')]);
+    const eng = new Engine();
+    const tl = chordTimeline(song.doc || { lines: [] }, song.duration, song.detectedChords || [])
+      .filter((c) => c.t != null).sort((a, b) => a.t - b.t)
+      .map((c) => ({ ...c, pal: palOf(c.name, parseChord) }));
+    const sv = { song, eng, tl, i: -2, line: null, ready: false };
+    this.sv = sv;
+    const box = this.el.querySelector('[data-r="songbox"]');
+    box.innerHTML = `<div class="om-sb-bar">
+        <button class="om-sb-play" data-sb="play" aria-label="Lecture">${icon('play')}</button>
+        <div class="om-sb-mid"><b>${esc(song.title || 'Morceau')}</b><input type="range" data-sb="pos" min="0" max="${Math.max(1, song.duration || 1)}" step="0.1" value="0" aria-label="Position"></div>
+        <span class="om-sb-time" data-sb="time">0:00</span>
+        <label class="om-sb-vol" title="Volume du morceau"><small>Vol.</small><input type="range" data-sb="vol" min="0" max="1.5" step="0.05" value="${this.eng.p.palSongVol ?? 1}"></label>
+        <button class="om-sb-x" data-sb="close" aria-label="Fermer le morceau">${icon('close')}</button>
+      </div>
+      <div class="om-sb-body" data-sb="body">${song.doc?.lines?.length ? renderSheet(song.doc) : '<p class="note">Pas de paroles pour ce morceau.</p>'}</div>`;
+    this.showSongBox();
+    const q = (k) => box.querySelector(`[data-sb="${k}"]`);
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    q('play').addEventListener('click', async () => {
+      if (!sv.ready) { toast('Chargement du morceau…', 1500); return; }
+      await eng.ensureContext(); eng.toggle();
+    });
+    q('close').addEventListener('click', () => { this.closeSong(); this.eng.p.palSong = null; this.save(); });
+    const pos = q('pos');
+    pos.addEventListener('input', () => { eng.seek(+pos.value); sv.i = -2; this.songTime(+pos.value); });
+    q('vol').addEventListener('input', (e) => { eng.setMaster(+e.target.value); this.eng.p.palSongVol = +e.target.value; this.save(); });
+    // toucher une ligne : la lecture repart de là
+    q('body').addEventListener('click', (e) => {
+      const ln = e.target.closest('.ln'); if (!ln) return;
+      const li = +ln.dataset.li;
+      const t = ln.dataset.s != null ? +ln.dataset.s : tl.find((c) => c.li === li)?.t;
+      if (t == null) return;
+      eng.seek(Math.max(0, t - 0.3)); sv.i = -2; this.songTime(t);
+    });
+    const paint = () => { q('play').innerHTML = icon(eng.playing ? 'pause' : 'play'); };
+    eng.addEventListener('play', paint); eng.addEventListener('pause', paint); eng.addEventListener('ended', paint);
+    eng.addEventListener('time', (e) => {
+      const t = e.detail;
+      if (document.activeElement !== pos) pos.value = t;
+      q('time').textContent = fmt(t);
+      this.songTime(t);
+    });
+    // pistes du morceau, avec le mixage enregistré
+    const stems = [];
+    for (const st of song.stems || []) {
+      const blob = st.url ? null : await db.getBlob(st.blobId);
+      if (!blob && !st.url) continue;
+      const m = song.mix?.[st.id] || {};
+      stems.push({ id: st.id, kind: st.kind, label: st.label, blob, url: st.url, vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo, pan: m.pan || 0 });
+    }
+    if (this.sv !== sv) return;
+    try {
+      await eng.load(stems, { duration: song.duration });
+      eng.setMaster(this.eng.p.palSongVol ?? 1);
+      if (!song.duration && eng.duration) pos.max = eng.duration;
+      sv.ready = true;
+    } catch (err) { toast(`Morceau illisible : ${err.message}`, 4000); }
+    if (!stems.length) toast('Ce morceau n’a pas de son : seules les paroles s’affichent', 3500);
+  }
+
+  closeSong(silent = false) {
+    const sv = this.sv;
+    if (!sv) return;
+    this.sv = null;
+    try { sv.eng.pause(); sv.eng.unload(); sv.eng.ctx?.close(); } catch { /* */ }
+    const box = this.el?.querySelector('[data-r="songbox"]');
+    if (box) box.innerHTML = '';
+    this.el?.querySelectorAll('.om-pb.now, .om-pb.next').forEach((b) => b.classList.remove('now', 'next'));
+    this.showSongBox();
+    void silent;
+  }
+
+  showSongBox() {
+    const box = this.el?.querySelector('[data-r="songbox"]');
+    if (!box) return;
+    const on = !!this.sv && this.layout === 'pal' && !this.eng.p.keyboard;
+    box.hidden = !on;
+    this.el.querySelector('.om-left')?.classList.toggle('with-song', on);
+    if (!on && this.sv?.eng.playing) this.sv.eng.pause();
+  }
+
+  songTime(t) {
+    const sv = this.sv;
+    if (!sv || !sv.tl.length) return;
+    let lo = 0, hi = sv.tl.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (sv.tl[m].t <= t + 0.06) lo = m + 1; else hi = m; }
+    const i = lo - 1;
+    if (i === sv.i) return;
+    sv.i = i;
+    const pal = this.eng.p.palette;
+    const idx = (c) => (c?.pal ? pal.findIndex((x) => x.pc === c.pal.pc && x.type === c.pal.type) : -1);
+    const cur = sv.tl[i];
+    let next = null;
+    for (let k = i + 1; k < sv.tl.length; k++) if (idx(sv.tl[k]) !== idx(cur)) { next = sv.tl[k]; break; }
+    const btns = this.el.querySelectorAll('.om-pb');
+    btns.forEach((b) => b.classList.remove('now', 'next'));
+    if (cur) btns[idx(cur)]?.classList.add('now');
+    if (next && (next.t - t) < 4) btns[idx(next)]?.classList.add('next');
+    const body = this.el.querySelector('[data-sb="body"]');
+    if (!body) return;
+    body.querySelectorAll('.c.cur').forEach((c) => c.classList.remove('cur'));
+    if (!cur) return;
+    body.querySelector(`.c[data-li="${cur.li}"][data-ci="${cur.ci}"], .cbar[data-li="${cur.li}"][data-ci="${cur.ci}"]`)?.classList.add('cur');
+    if (sv.line !== cur.li) {
+      sv.line = cur.li;
+      body.querySelectorAll('.ln.now').forEach((l) => l.classList.remove('now'));
+      const ln = body.querySelector(`.ln[data-li="${cur.li}"]`);
+      if (ln) { ln.classList.add('now'); body.scrollTo({ top: Math.max(0, ln.offsetTop - body.clientHeight * 0.3), behavior: 'smooth' }); }
+    }
   }
 
   // ───────────────────────────── réglages ──
