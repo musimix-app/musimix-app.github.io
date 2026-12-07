@@ -23,7 +23,9 @@ export class OmniView {
     this.rset = RHYTHMS.findIndex((v) => v.id === this.eng.p.rhythm) >= 5 ? 1 : 0;
     this.pressed = new Map(); // pointerId → { row, col }
     this.order = [];
-    this.mod = null; // type choisi par la barre d'aide (maj7, sus4…)
+    this.eng.p.palette ||= [];
+    this.layout = localStorage.getItem('mmx-omni-layout') === 'pal' ? 'pal' : 'grid'; // grille d'accords ou palette perso
+    this.palEdit = false;
     this.flip = localStorage.getItem('mmx-omni-flip') === '1';
   }
 
@@ -71,7 +73,7 @@ export class OmniView {
       const changed = phone !== this.phone || portrait !== this.portrait;
       this.phone = phone; this.portrait = portrait;
       el.classList.toggle('phone', phone); el.classList.toggle('portrait', portrait);
-      if (changed && this.eng) { this.renderChords(); this.paintChord?.(); }
+      if (changed && this.eng) { this.renderChords(); this.renderMods?.(); this.paintChord?.(); }
     };
     fit();
     this._onResize = fit;
@@ -171,6 +173,14 @@ export class OmniView {
       box.innerHTML = h;
       return;
     }
+    box.classList.toggle('pal', this.layout === 'pal');
+    if (this.layout === 'pal') {
+      const pal = p.palette;
+      box.innerHTML = pal.length
+        ? pal.map((c, i) => `<button class="om-cb om-pb ${c.type === 'm' || c.type === 'm7' ? 'r1' : c.type === 'M' || c.type === 'maj7' || c.type === 'add9' || c.type === 'sus4' ? 'r0' : 'r2'}" data-pal="${i}"><b>${chordName(c)}</b>${this.palEdit ? '<em class="om-del" data-del="1">✕</em>' : ''}</button>`).join('')
+        : '<p class="om-palempty">Ta palette est vide : « ＋ Ajouter » un accord, ou « Depuis un morceau… » pour reprendre les accords d’une chanson.</p>';
+      return;
+    }
     let h = '';
     for (let r = 0; r < 3; r++) for (let c = 0; c < 12; c++) {
       const lbl = r === 0 ? `<b>${ROOTS[c]}</b>` : `<b>${ROOTS[c]}</b><i>${r === 1 ? 'm' : '7'}</i>`;
@@ -182,17 +192,29 @@ export class OmniView {
   renderMods() {
     const box = this.el.querySelector('[data-r="mods"]');
     if (this.eng.p.keyboard) { box.innerHTML = '<span class="om-modnote">Mode clavier : rangée du milieu = touches blanches, en haut = touches noires, en bas = batterie. ↑ ↓ = octave ; P ou T + ↑ ↓ = accordage, transposition.</span>'; return; }
-    const m = ['maj7', 'm7', 'dim', 'aug', 'sus4', 'add9'];
-    box.innerHTML = `<span class="om-modnote">Accords à plusieurs boutons (Maj + 7 = maj7…) ou en un toucher :</span>${m.map((t) => `<button class="om-mod${this.mod === t ? ' on' : ''}" data-mod="${t}">${t}</button>`).join('')}`;
+    const tabs = `<span class="om-tabs"><button data-lay="grid" class="${this.layout === 'grid' ? 'on' : ''}">Grille</button><button data-lay="pal" class="${this.layout === 'pal' ? 'on' : ''}">Ma palette</button></span>`;
+    box.innerHTML = this.layout === 'grid'
+      ? `${tabs}<span class="om-gest">${this.phone ? '' : 'Glisse sur un accord : '}<b>↑</b>maj7 <b>↓</b>m7 <b>←</b>sus4 <b>→</b>add9</span>`
+      : `${tabs}<button class="om-mod" data-pa="add" aria-label="Ajouter un accord">＋${this.phone ? '' : ' Ajouter'}</button><button class="om-mod" data-pa="song">${this.phone ? 'Morceau…' : 'Depuis un morceau…'}</button>${this.eng.p.palette.length ? `<button class="om-mod${this.palEdit ? ' on' : ''}" data-pa="edit" aria-label="Modifier la palette">${this.palEdit ? 'OK' : this.phone ? '✎' : 'Modifier'}</button>` : ''}`;
+  }
+
+  /** Accord d'un doigt posé (bouton de grille ou de palette), avec le type choisi en glissant. */
+  entryChord(x) {
+    const base = x.pal != null ? this.eng.p.palette[x.pal] : { pc: ROOT_PC[x.col], type: ['M', 'm', '7'][x.row] };
+    if (!base) return null;
+    return x.gest ? { pc: base.pc, type: x.gest } : { pc: base.pc, type: base.type };
   }
 
   resolveChord() {
-    const list = [...this.pressed.values()].filter((x) => x.row != null);
-    if (!list.length) return null;
+    const all = [...this.pressed.values()];
+    if (!all.length) return null;
+    const lastAny = all[all.length - 1];
+    if (lastAny.gest || lastAny.pal != null) return this.entryChord(lastAny);
+    const list = all.filter((x) => x.row != null && !x.gest);
+    if (!list.length) return this.entryChord(lastAny);
     const has = (r, c) => list.some((x) => x.row === r && x.col === c);
     const cols = [...new Set(list.map((x) => x.col))];
     const last = list[list.length - 1];
-    if (this.mod) return { pc: ROOT_PC[last.col], type: this.mod };
     if (cols.length === 1) {
       const c = cols[0];
       const M = has(0, c), mi = has(1, c), s7 = has(2, c);
@@ -315,39 +337,61 @@ export class OmniView {
       const kn = e.target.closest('.om-knob'); if (!kn) return;
       e.preventDefault(); const k = kn.dataset.k; eng.set(k, Math.max(0, Math.min(1, eng.p[k] - Math.sign(e.deltaY) * 0.03))); this.paintPanel(); this.save();
     }, { passive: false });
-    // aides accords
+    // grille / palette
     el.querySelector('[data-r="mods"]').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-mod]'); if (!b) return;
-      this.mod = this.mod === b.dataset.mod ? null : b.dataset.mod;
-      this.renderMods();
-      if (this.pressed.size) this.updateChord();
+      const t = e.target.closest('[data-lay]');
+      if (t) { this.layout = t.dataset.lay; this.palEdit = false; try { localStorage.setItem('mmx-omni-layout', this.layout); } catch { /* */ } this.pressed.clear(); this.renderMods(); this.renderChords(); return; }
+      const a = e.target.closest('[data-pa]')?.dataset.pa;
+      if (a === 'add') this.palAdd();
+      else if (a === 'song') this.palFromSong();
+      else if (a === 'edit') { this.palEdit = !this.palEdit; this.renderMods(); this.renderChords(); }
     });
     // boutons d'accords (multi-touche)
     const chords = el.querySelector('[data-r="chords"]');
     chords.addEventListener('pointerdown', (e) => {
+      const pb = e.target.closest('.om-pb[data-pal]');
+      if (pb && !eng.p.keyboard) {
+        e.preventDefault();
+        const i = +pb.dataset.pal;
+        if (this.palEdit) { if (e.target.closest('[data-del]')) { eng.p.palette.splice(i, 1); this.save(); this.renderChords(); this.renderMods(); } return; }
+        this.pressed.set(e.pointerId, { pal: i, x0: e.clientX, y0: e.clientY, b: pb });
+        pb.classList.add('down');
+        this.updateChord();
+        return;
+      }
       const b = e.target.closest('.om-cb[data-row]'); if (!b) return;
       e.preventDefault();
       try { b.releasePointerCapture?.(e.pointerId); } catch { /* */ }
       const row = +b.dataset.row, col = +b.dataset.col;
       if (eng.p.keyboard) return this.kbDown(e.pointerId, row, col, b);
-      this.pressed.set(e.pointerId, { row, col });
+      this.pressed.set(e.pointerId, { row, col, x0: e.clientX, y0: e.clientY, b });
       this.updateChord();
     });
     const upChord = (e) => {
       if (!this.pressed.has(e.pointerId) && !this.kbHeld?.has(e.pointerId)) return;
       if (eng.p.keyboard) return this.kbUp(e.pointerId);
+      const x = this.pressed.get(e.pointerId);
+      if (x?.b) { delete x.b.dataset.g; x.b.classList.remove('down'); }
       this.pressed.delete(e.pointerId);
       this.updateChord();
     };
     for (const ev of ['pointerup', 'pointercancel']) window.addEventListener(ev, upChord);
-    // glisser d'un bouton à l'autre : nouvel accord
-    chords.addEventListener('pointermove', (e) => {
-      if (!this.pressed.has(e.pointerId) || eng.p.keyboard) return;
-      const b = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.om-cb[data-row]');
-      if (!b) return;
-      const cur = this.pressed.get(e.pointerId), row = +b.dataset.row, col = +b.dataset.col;
-      if (cur.row !== row || cur.col !== col) { this.pressed.set(e.pointerId, { row, col }); this.updateChord(); }
-    });
+    // glisser sur un accord : ↑ maj7, ↓ m7, ← sus4, → add9 (revenir au centre annule)
+    this._onGest = (e) => {
+      const cur = this.pressed.get(e.pointerId);
+      if (!cur || eng.p.keyboard) return;
+      const dx = e.clientX - cur.x0, dy = e.clientY - cur.y0, d = Math.hypot(dx, dy);
+      const th = this.phone ? 18 : 24;
+      let g = cur.gest || null;
+      if (d < th * 0.5) g = null;
+      else if (d >= th) g = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'add9' : 'sus4') : dy < 0 ? 'maj7' : 'm7';
+      if (g !== (cur.gest || null)) {
+        cur.gest = g;
+        if (cur.b) { if (g) cur.b.dataset.g = TYPES[g].sfx; else delete cur.b.dataset.g; }
+        this.updateChord();
+      }
+    };
+    window.addEventListener('pointermove', this._onGest);
     // strumplate
     const plate = el.querySelector('[data-r="plate"]');
     this.fingers = new Map();
@@ -389,7 +433,7 @@ export class OmniView {
     };
     document.addEventListener('keydown', this._onKey);
     const close0 = this.close.bind(this);
-    this.close = () => { removeEventListener('resize', this._onResize); document.removeEventListener('keydown', this._onKey); for (const ev of ['pointerup', 'pointercancel']) window.removeEventListener(ev, upChord); close0(); };
+    this.close = () => { removeEventListener('pointermove', this._onGest); removeEventListener('resize', this._onResize); document.removeEventListener('keydown', this._onKey); for (const ev of ['pointerup', 'pointercancel']) window.removeEventListener(ev, upChord); close0(); };
   }
 
   hint() {
@@ -431,6 +475,59 @@ export class OmniView {
     this.kbHeld.delete(pid);
     h.b?.classList.remove('down');
     if (h.m != null) this.eng.keyOff(h.m);
+  }
+
+  // ───────────────────────────── palette ──
+  palAdd() {
+    const order = ROOT_PC.map((pc, i) => [pc, ROOTS[i]]).sort((a, b) => a[0] - b[0]);
+    const tl = { M: 'majeur', m: 'mineur', 7: '7', maj7: 'maj7', m7: 'm7', dim: 'dim', aug: 'aug', sus4: 'sus4', add9: 'add9' };
+    const d = dialog(`<div class="dlg om-set"><h2>Ajouter un accord</h2>
+      <label>Note <select name="pc">${order.map(([pc, n]) => `<option value="${pc}">${n}</option>`).join('')}</select></label>
+      <label>Type <select name="type">${Object.keys(TYPES).map((t) => `<option value="${t}">${tl[t]}</option>`).join('')}</select></label>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Ajouter</button></div></div>`);
+    d.done.then((v) => {
+      if (v !== 'ok') return;
+      const pc = +d.el.querySelector('[name="pc"]').value, type = d.el.querySelector('[name="type"]').value;
+      const pal = this.eng.p.palette;
+      if (pal.length >= 16) { toast('16 accords maximum dans la palette', 2500); return; }
+      if (!pal.some((c) => c.pc === pc && c.type === type)) pal.push({ pc, type });
+      this.save(); this.renderChords(); this.renderMods();
+    });
+  }
+
+  async palFromSong() {
+    const { db } = await import('../db.js');
+    const songs = (await db.allSongs()).filter((s) => s.doc?.lines?.length || s.detectedChords?.length).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    if (!songs.length) { toast('Aucun morceau avec des accords dans ta bibliothèque', 3000); return; }
+    const d = dialog(`<div class="dlg om-set"><h2>Accords d’un morceau</h2><p class="note">La palette prendra les accords du morceau choisi (16 au plus).</p>
+      <div class="om-songs">${songs.map((s) => `<button class="om-song" data-close="${esc(s.id)}">${esc(s.title || 'Sans titre')}${s.artist ? `<small>${esc(s.artist)}</small>` : ''}</button>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button></div></div>`);
+    const id = await d.done;
+    const song = songs.find((s) => s.id === id);
+    if (!song) return;
+    const [{ uniqueChords }, { parseChord }] = await Promise.all([import('../render.js'), import('../theory.js')]);
+    const names = uniqueChords(song.doc || { lines: [] }, (n) => n, song.detectedChords || []);
+    const out = [];
+    for (const n of names) {
+      const c = parseChord(n);
+      if (!c) continue;
+      const I = new Set((c.intervals || []).map((x) => ((x % 12) + 12) % 12));
+      let type = 'M';
+      if (I.has(3) && I.has(6)) type = 'dim';
+      else if (I.has(4) && I.has(8)) type = 'aug';
+      else if (!I.has(3) && !I.has(4) && I.has(5)) type = 'sus4';
+      else if (I.has(3) || c.minor) type = I.has(10) ? 'm7' : 'm';
+      else if (I.has(11)) type = 'maj7';
+      else if (I.has(10)) type = '7';
+      else if (I.has(2)) type = 'add9';
+      if (!out.some((x) => x.pc === c.root && x.type === type)) out.push({ pc: c.root, type });
+      if (out.length >= 16) break;
+    }
+    if (!out.length) { toast('Pas d’accords lisibles dans ce morceau', 3000); return; }
+    this.eng.p.palette = out;
+    this.layout = 'pal'; try { localStorage.setItem('mmx-omni-layout', 'pal'); } catch { /* */ }
+    this.save(); this.renderMods(); this.renderChords();
+    toast(`${out.length} accords de « ${song.title} » dans ta palette`, 3000);
   }
 
   // ───────────────────────────── réglages ──

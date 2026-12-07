@@ -2700,3 +2700,25 @@ dialog.fx-dialog[open] { display: flex; }
 .omni-view.phone:not(.portrait) .om-off { height: 40px; }
 .omni-view.phone:not(.portrait) .om-mods { min-height: 30px; }
 .omni-view.phone:not(.portrait) .om-mod { height: 28px; }
+/* Omnichord : grille / palette, glisser pour changer de type */
+.om-tabs { display: inline-flex; flex: none; background: #d6d1c3; border-radius: 999px; padding: 3px; gap: 2px; }
+.om-tabs button { border: 0; background: transparent; border-radius: 999px; height: 28px; padding: 0 12px; font: 700 13px var(--font-ui); color: #5d584d; cursor: pointer; }
+.om-tabs button.on { background: #fbfaf6; color: var(--om-ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.om-gest { font-size: 12.5px; color: #6c675c; white-space: nowrap; }
+.om-gest b { color: var(--om-ink); font-weight: 800; margin-left: 4px; }
+.omni-view.phone .om-gest { display: inline; font-size: 11.5px; }
+.om-cb[data-g] { position: relative; }
+.om-cb[data-g]::after { content: attr(data-g); position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: var(--om-acc); color: #1d1408; font: 800 12px/1 var(--font-ui); padding: 4px 7px; border-radius: 7px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.25); pointer-events: none; z-index: 2; }
+.omni-view .om-chords.pal, .omni-view.phone .om-chords.pal, .omni-view.phone.portrait .om-chords.pal { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(64px, 104px); grid-auto-flow: row; align-content: start; overflow-y: auto; }
+.omni-view.phone.portrait .om-chords.pal { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(56px, 1fr); }
+.om-pb { position: relative; font-size: 22px; }
+.om-pb b { font-weight: 800; }
+.om-del { position: absolute; top: 4px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: #d2401f; color: #fff; font: 800 14px/26px var(--font-ui); font-style: normal; text-align: center; }
+.om-palempty { grid-column: 1 / -1; color: #6c675c; font-size: 14.5px; line-height: 1.5; padding: 12px 4px; }
+.om-songs { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; margin: 8px 0; }
+.om-song { text-align: left; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); border-radius: 10px; padding: 10px 12px; font: 600 15px var(--font-ui); cursor: pointer; display: grid; gap: 2px; }
+.om-song small { font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
+.omni-view.phone .om-mods { flex-wrap: wrap; overflow: visible; gap: 5px; }
+.omni-view.phone .om-tabs button { padding: 0 10px; font-size: 12.5px; }
+.omni-view.phone .om-gest b { margin-left: 3px; }
+.omni-view.phone.portrait .om-gest { font-size: 11px; white-space: normal; }
