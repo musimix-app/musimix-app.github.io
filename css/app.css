@@ -2573,6 +2573,7 @@ dialog.fx-dialog[open] { display: flex; }
 @keyframes omBeat1 { from { background: var(--om-led); box-shadow: 0 0 12px var(--om-led); } to { background: #9d988b; } }
 
 .om-panel { flex: none; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: stretch; padding: 6px 12px 10px; border-bottom: 2px solid #c9c4b5; overflow-x: auto; }
+.om-panel.one-line { flex-wrap: nowrap; justify-content: space-between; gap: 6px 10px; overflow: hidden; }
 .om-g { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .om-g h4 { margin: 0; font: 800 10px/1 var(--font-ui); letter-spacing: .12em; color: #6c675c; }
 .om-row { display: flex; gap: 6px; align-items: flex-start; }

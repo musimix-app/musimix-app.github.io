@@ -29,6 +29,20 @@ export class OmniView {
     this.flip = localStorage.getItem('mmx-omni-flip') === '1';
   }
 
+  /** Tablette / ordinateur : toutes les commandes du haut sur une seule ligne (réduites juste ce qu'il faut). */
+  fitPanel() {
+    const p = this.el?.querySelector('[data-r="panel"]');
+    if (!p) return;
+    p.style.zoom = '';
+    p.classList.toggle('one-line', !this.phone);
+    if (this.phone) return;
+    for (let i = 0; i < 2; i++) {
+      const need = p.scrollWidth, have = p.clientWidth;
+      if (need <= have + 1) break;
+      p.style.zoom = String(Math.max(0.55, (parseFloat(p.style.zoom) || 1) * have / need).toFixed(3));
+    }
+  }
+
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.eng.p)); } catch { /* */ } }
 
   async open() {
@@ -74,11 +88,13 @@ export class OmniView {
       this.phone = phone; this.portrait = portrait;
       el.classList.toggle('phone', phone); el.classList.toggle('portrait', portrait);
       if (changed && this.eng) { this.renderChords(); this.renderMods?.(); this.paintChord?.(); }
+      this.fitPanel();
     };
     fit();
     this._onResize = fit;
     addEventListener('resize', fit);
     this.renderPanel(); this.renderChords(); this.renderStrings(); this.renderMods();
+    this.fitPanel();
     this.bind();
     // l'audio ne démarre qu'après un premier toucher (règle des navigateurs)
     const start = async () => {
