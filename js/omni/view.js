@@ -284,7 +284,7 @@ export class OmniView {
   paintChord() {
     const ch = this.eng.chord;
     this.el.querySelector('[data-r="chord"]').textContent = ch ? chordName(ch) : '—';
-    this.el.querySelectorAll('.om-cb').forEach((b) => b.classList.toggle('down', [...this.pressed.values()].some((x) => x.row === +b.dataset.row && x.col === +b.dataset.col)));
+    this.el.querySelectorAll('.om-cb').forEach((b) => b.classList.toggle('down', [...this.pressed.values()].some((x) => (x.pal != null ? b.dataset.pal != null && x.pal === +b.dataset.pal : b.dataset.row != null && x.row === +b.dataset.row && x.col === +b.dataset.col))));
     this.renderStringLabels();
   }
 
