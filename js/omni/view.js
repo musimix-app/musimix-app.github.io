@@ -421,7 +421,7 @@ export class OmniView {
     // glisser sur un accord : ↑ maj7, ↓ m7, ← sus4, → add9 (revenir au centre annule)
     this._onGest = (e) => {
       const cur = this.pressed.get(e.pointerId);
-      if (!cur || eng.p.keyboard) return;
+      if (!cur || eng.p.keyboard || cur.pal != null) return; // pas de glisser dans « Ma palette » : l'accord reste celui du bouton
       const dx = e.clientX - cur.x0, dy = e.clientY - cur.y0, d = Math.hypot(dx, dy);
       const th = this.phone ? 18 : 24;
       let g = cur.gest || null;
