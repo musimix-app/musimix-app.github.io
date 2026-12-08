@@ -2125,7 +2125,8 @@ export class PlayerView {
       <small class="note" data-r="mon-note"></small>
       <div class="tm-row">${multi ? `<label>Entrée écoutée <select class="sel-sm" data-r="mon-ch">${names.map((n, i) => `<option value="${i}" ${i === ch ? 'selected' : ''}>${i + 1} · ${esc(n)}</option>`).join('')}</select></label>` : ''}
         <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button><button type="button" class="btn small ghost" data-r="mon-beep">🔊 Bip test</button>${multi ? '<button type="button" class="btn small ghost" data-r="mon-fix">🔄 Retrouver le son de la R20</button>' : ''}</div>
-      <small class="note mon-diag" data-r="mon-diag"></small></div>`;
+      <small class="note mon-diag" data-r="mon-diag"></small>
+      <small class="note">Pour t’entendre sans aucun retard, avec les effets de la R20 : <a href="guide-r20.html">guide des réglages son de la R20</a>.</small></div>`;
   }
 
   bindMonitorBlock(root, multi) {
