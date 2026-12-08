@@ -26,6 +26,8 @@ export class Monitor {
       const st = await this.na.Inputs.start({});
       rate = st?.rate;
       this.channels = st?.channels || 2;
+      // niveaux de toutes les entrées : pour dire où arrive vraiment la voix si l'entrée écoutée est muette
+      this.offLv = this.na.Inputs.onLevels((lv) => { const p = lv.peak || []; this.lvAll = p.map((v, i) => Math.max(v || 0, (this.lvAll?.[i] || 0) * 0.9)); });
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     // même fréquence que la carte son : pas de rééchantillonnage, son intact
@@ -98,7 +100,12 @@ export class Monitor {
     const pkOf = (an) => { if (!an) return 0; const b = new Float32Array(512); an.getFloatTimeDomainData(b); let p = 0; for (const v of b) p = Math.max(p, Math.abs(v)); return p; };
     const inLv = o.native ? (this.inPk || 0) : pkOf(this.an);
     this.outPk = Math.max(pkOf(this.anOut), (this.outPk || 0) * 0.9);
-    return `${src} · ${got} (niveau ${db(inLv)}) · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
+    let hint = '';
+    if (o.native && this.lvAll) {
+      const lv = this.lvAll.map((v, i) => [v, i]).filter(([v]) => v > 0.003).sort((a, b) => b[0] - a[0]);
+      hint = lv.length ? ` · signal sur ${lv.slice(0, 3).map(([v, i]) => `entrée ${i + 1} (${db(v)})`).join(', ')}` : ' · aucune entrée ne reçoit de son';
+    }
+    return `${src} · ${got} (niveau ${db(inLv)})${hint} · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
   }
 
   /** Petit bip par la sortie de l'écoute : pour vérifier qu'on l'entend bien là où on écoute. */
@@ -141,6 +148,7 @@ export class Monitor {
   async stop() {
     this.on = false;
     try { this.off?.(); } catch { /* */ }
+    try { this.offLv?.(); } catch { /* */ }
     try { this.src?.disconnect(); } catch { /* */ }
     this.stream?.getTracks().forEach((t) => t.stop());
     try { this.chain?.destroy(); } catch { /* */ }
