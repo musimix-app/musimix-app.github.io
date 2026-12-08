@@ -36,6 +36,7 @@ export class Monitor {
     this.out = this.ctx.createGain();
     this.an = this.ctx.createAnalyser(); this.an.fftSize = 512;
     this.out.connect(this.ctx.destination);
+    this.anOut = this.ctx.createAnalyser(); this.anOut.fftSize = 512; this.out.connect(this.anOut);
     this.chain = new FxChain(this.ctx, { worklet, info: o.info, wetOnly: this.mode === 'wet', onLatency: (l) => { this.fxLat = l; } }).set(this.fx);
     this.chain.output.connect(this.out);
     if (o.native) await this._listen();
@@ -69,6 +70,8 @@ export class Monitor {
     const c = this.ctx;
     if (!c || !this.on) return;
     this.pkts = (this.pkts || 0) + 1;
+    let pk = 0; for (let i = 0; i < x.length; i += 4) { const v = Math.abs(x[i]); if (v > pk) pk = v; }
+    this.inPk = Math.max(pk, (this.inPk || 0) * 0.97);
     const b = c.createBuffer(1, x.length, rate || c.sampleRate);
     b.copyToChannel(x, 0);
     const s = c.createBufferSource();
@@ -91,7 +94,11 @@ export class Monitor {
     const ch = Math.min(o.channel ?? 0, (this.channels || 8) - 1);
     const src = o.native ? `carte son : entrée ${ch + 1} sur ${this.channels || '?'}` : 'micro du navigateur';
     const got = o.native ? (this.pkts ? 'son reçu' : 'AUCUN son reçu de la carte') : (this.stream?.active ? 'micro ouvert' : 'micro fermé');
-    return `${src} · ${got} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
+    const db = (v) => (v > 0.00003 ? `${Math.round(20 * Math.log10(v))} dB` : 'silence');
+    const pkOf = (an) => { if (!an) return 0; const b = new Float32Array(512); an.getFloatTimeDomainData(b); let p = 0; for (const v of b) p = Math.max(p, Math.abs(v)); return p; };
+    const inLv = o.native ? (this.inPk || 0) : pkOf(this.an);
+    this.outPk = Math.max(pkOf(this.anOut), (this.outPk || 0) * 0.9);
+    return `${src} · ${got} (niveau ${db(inLv)}) · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
   }
 
   /** Petit bip par la sortie de l'écoute : pour vérifier qu'on l'entend bien là où on écoute. */
