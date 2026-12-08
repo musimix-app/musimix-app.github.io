@@ -2123,7 +2123,7 @@ export class PlayerView {
       <span class="seg" data-r="mon-seg"><button type="button" data-mon="off">Non</button><button type="button" data-mon="wet">Effets seulement</button><button type="button" data-mon="full">Voix traitée</button></span>
       <small class="note" data-r="mon-note"></small>
       <div class="tm-row">${multi ? `<label>Entrée écoutée <select class="sel-sm" data-r="mon-ch">${names.map((n, i) => `<option value="${i}" ${i === ch ? 'selected' : ''}>${i + 1} · ${esc(n)}</option>`).join('')}</select></label>` : ''}
-        <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button><button type="button" class="btn small ghost" data-r="mon-beep">🔊 Bip test</button></div>
+        <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button><button type="button" class="btn small ghost" data-r="mon-beep">🔊 Bip test</button>${multi ? '<button type="button" class="btn small ghost" data-r="mon-fix">🔄 Retrouver le son de la R20</button>' : ''}</div>
       <small class="note mon-diag" data-r="mon-diag"></small></div>`;
   }
 
@@ -2158,6 +2158,21 @@ export class PlayerView {
     root.querySelector('[data-r="mon-beep"]')?.addEventListener('click', async () => {
       if (!this.monitor) { await this.startMonitor('full', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) }); paint(); }
       this.monitor?.beep();
+    });
+    // la R20 envoie du silence (réglage d'ouverture qui ne laisse rien passer) : on la rouvre en essayant
+    // chaque réglage pendant que l'on chante, et on garde le premier où il y a du son
+    root.querySelector('[data-r="mon-fix"]')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      const mode = this.monitor?.mode === 'wet' ? 'wet' : 'full';
+      toast('Chante ou joue sans t’arrêter quelques secondes…', 6000);
+      this.stopMonitor();
+      try {
+        await this._na.Inputs.stop();
+        const st = await this._na.Inputs.start();
+        toast(st.silent ? 'Toujours aucun son de la R20 : débranche le câble USB, éteins et rallume la R20 (déjà en Multitrack), rebranche-la' : `Son retrouvé : ${st.channels} entrées à ${Math.round(st.rate / 100) / 10} kHz`, 7000);
+      } catch (err) { toast(`R20 : ${err.message || err}`, 6000); }
+      await this.startMonitor(mode, { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) });
+      paint(); btn.disabled = false;
     });
     const lv = root.querySelector('[data-r="mon-lv"]');
     const dg = root.querySelector('[data-r="mon-diag"]');
