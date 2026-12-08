@@ -68,6 +68,7 @@ export class Monitor {
   _push(x, rate) {
     const c = this.ctx;
     if (!c || !this.on) return;
+    this.pkts = (this.pkts || 0) + 1;
     const b = c.createBuffer(1, x.length, rate || c.sampleRate);
     b.copyToChannel(x, 0);
     const s = c.createBufferSource();
@@ -82,6 +83,23 @@ export class Monitor {
     } else if (this.next > t + this.jit + 0.08) this.next = t + this.jit; // trop d'avance accumulée : on rattrape
     s.start(this.next);
     this.next += x.length / b.sampleRate;
+  }
+
+  /** État pour le dépannage : d'où vient le son, combien de voies, s'il arrive. */
+  diag() {
+    const o = this.o;
+    const ch = Math.min(o.channel ?? 0, (this.channels || 8) - 1);
+    const src = o.native ? `carte son : entrée ${ch + 1} sur ${this.channels || '?'}` : 'micro du navigateur';
+    const got = o.native ? (this.pkts ? 'son reçu' : 'AUCUN son reçu de la carte') : (this.stream?.active ? 'micro ouvert' : 'micro fermé');
+    return `${src} · ${got} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
+  }
+
+  /** Petit bip par la sortie de l'écoute : pour vérifier qu'on l'entend bien là où on écoute. */
+  beep() {
+    const c = this.ctx; if (!c) return;
+    const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.3, c.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.4);
+    o.connect(g); g.connect(this.out); o.start(); o.stop(c.currentTime + 0.45);
   }
 
   setMode(mode) {

@@ -2123,7 +2123,8 @@ export class PlayerView {
       <span class="seg" data-r="mon-seg"><button type="button" data-mon="off">Non</button><button type="button" data-mon="wet">Effets seulement</button><button type="button" data-mon="full">Voix traitée</button></span>
       <small class="note" data-r="mon-note"></small>
       <div class="tm-row">${multi ? `<label>Entrée écoutée <select class="sel-sm" data-r="mon-ch">${names.map((n, i) => `<option value="${i}" ${i === ch ? 'selected' : ''}>${i + 1} · ${esc(n)}</option>`).join('')}</select></label>` : ''}
-        <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button></div></div>`;
+        <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button><button type="button" class="btn small ghost" data-r="mon-beep">🔊 Bip test</button></div>
+      <small class="note mon-diag" data-r="mon-diag"></small></div>`;
   }
 
   bindMonitorBlock(root, multi) {
@@ -2154,9 +2155,16 @@ export class PlayerView {
       paint(); this.monitorBadge();
       this.liveFxPanel(paint);
     });
+    root.querySelector('[data-r="mon-beep"]')?.addEventListener('click', async () => {
+      if (!this.monitor) { await this.startMonitor('full', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) }); paint(); }
+      this.monitor?.beep();
+    });
     const lv = root.querySelector('[data-r="mon-lv"]');
+    const dg = root.querySelector('[data-r="mon-diag"]');
+    let lastDg = 0;
     const tick = () => {
       if (!root.isConnected) return;
+      if (dg && performance.now() - lastDg > 500) { lastDg = performance.now(); dg.textContent = this.monitor ? `État : ${this.monitor.diag()}` : ''; }
       lv.style.width = `${Math.min(100, (this.monitor?.inputLevel || 0) * 140)}%`;
       if (this.monitor && (this._latShown !== this.monitor.latencyMs)) { this._latShown = this.monitor.latencyMs; paint(); }
       requestAnimationFrame(tick);
