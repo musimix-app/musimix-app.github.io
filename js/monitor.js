@@ -56,8 +56,10 @@ export class Monitor {
   }
 
   async _listen() {
+    // R20 en Stereo Mix (2 voies) : on écoute le mélange gauche + droite, où se trouve la voix
     const ch = Math.min(this.o.channel ?? 0, (this.channels || 8) - 1);
-    this.off = await this.na.Inputs.listen([ch], (x, rate) => this._push(x, rate));
+    const chs = (this.channels || 8) <= 2 ? [0, 1].slice(0, this.channels || 2) : [ch];
+    this.off = await this.na.Inputs.listen(chs, (x, rate) => this._push(x, rate));
     this.inLat = 0.025;
   }
 

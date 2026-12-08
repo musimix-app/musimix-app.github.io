@@ -80,7 +80,8 @@ export const Inputs = {
       try {
         const info = await call('info');
         const want = Math.max(0, ...(info.devices || []).filter((d) => d.usb).flatMap((d) => d.channelCounts || []));
-        if (want > (this.state.channels || 0)) { await this.stop(); return this.start(opts); }
+        // dans les deux sens : 8 voies lues sur une R20 en Stereo Mix (2 voies) = silence ; 2 voies sur une R20 en Multitrack = entrées 1-2 seulement
+        if (want && want !== (this.state.channels || 0)) { await this.stop(); return this.start(opts); }
       } catch { /* */ }
       return this.state;
     }
