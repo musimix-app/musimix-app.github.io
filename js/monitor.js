@@ -43,16 +43,27 @@ export class Monitor {
     this.anOut = this.ctx.createAnalyser(); this.anOut.fftSize = 512; this.out.connect(this.anOut);
     this.chain = new FxChain(this.ctx, { worklet, info: o.info, wetOnly: this.mode === 'wet', onLatency: (l) => { this.fxLat = l; } }).set(this.fx);
     this.chain.output.connect(this.out);
+    // gain d'entrée automatique : une voix qui arrive faible (R20 en Stereo Mix, curseurs bas) est remontée
+    // vers un niveau de travail (crêtes vers −12 dB), pour que les effets s'entendent
+    this.pre = this.ctx.createGain(); this.pre.connect(this.chain.input); this.autoG = 1;
     if (o.native) await this._listen();
     else {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: o.micId ? { ideal: o.micId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0 } });
       this.src = this.ctx.createMediaStreamSource(this.stream);
-      this.src.connect(this.chain.input);
+      this.src.connect(this.pre);
       this.src.connect(this.an);
       const ts = this.stream.getAudioTracks()[0]?.getSettings?.() || {};
       this.inLat = typeof ts.latency === 'number' && ts.latency > 0 && ts.latency < 0.3 ? ts.latency : 0.012;
     }
     this.on = true;
+    this._ag = setInterval(() => {
+      const pk = this.o.native ? (this.inPk || 0) : this.inputLevel;
+      if (pk < 0.004) return; // silence : on ne touche à rien
+      const want = Math.max(1, Math.min(24, 0.25 / pk));
+      // monte doucement, redescend vite (pas de larsen ni de saturation)
+      this.autoG = want < this.autoG ? want : this.autoG + (want - this.autoG) * 0.15;
+      try { this.pre.gain.setTargetAtTime(this.autoG, this.ctx.currentTime, 0.08); } catch { /* */ }
+    }, 200);
   }
 
   async _listen() {
@@ -82,7 +93,7 @@ export class Monitor {
     b.copyToChannel(x, 0);
     const s = c.createBufferSource();
     s.buffer = b;
-    s.connect(this.chain.input);
+    s.connect(this.pre);
     s.connect(this.an);
     const t = c.currentTime;
     if (!this.next || this.next < t + 0.004) {
@@ -111,7 +122,7 @@ export class Monitor {
     }
     const st = this.st || {};
     const tech = o.native ? ` · [${st.rate || '?'} Hz, ${st.float ? 'float' : '16 bits'}, source ${st.source ?? 'défaut'}${st.silent ? ', aucun réglage n’a donné de son' : ''}${st.tried ? `, essai ${st.tried.channels}v/${st.tried.rate}` : ''}, appareil ${st.device || '?'}, USB : ${this.devs || 'aucune'}, module v${this.ver ?? '?'}]` : '';
-    return `${src} · ${got} (niveau ${db(inLv)})${hint}${tech} · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
+    return `${src} · ${got} (niveau ${db(inLv)})${hint}${tech} · gain auto +${Math.round(20 * Math.log10(this.autoG || 1))} dB · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
   }
 
   /** Petit bip par la sortie de l'écoute : pour vérifier qu'on l'entend bien là où on écoute. */
@@ -155,6 +166,7 @@ export class Monitor {
     this.on = false;
     try { this.off?.(); } catch { /* */ }
     try { this.offLv?.(); } catch { /* */ }
+    clearInterval(this._ag);
     try { this.src?.disconnect(); } catch { /* */ }
     this.stream?.getTracks().forEach((t) => t.stop());
     try { this.chain?.destroy(); } catch { /* */ }
