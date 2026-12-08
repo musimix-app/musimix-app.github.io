@@ -2246,6 +2246,8 @@ export class PlayerView {
         return;
       }
     }
+    // les entrées ont pu être rouvertes (R20 repassée en Multitrack) : l'écoute avec effets se rebranche
+    if (multi && this.monitor?.o.native) await this.monitor.restart();
     const s = this.song;
     const restore = { rate: s.prefs.rate || 1 };
     for (const st of s.stems) {

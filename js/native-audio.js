@@ -44,7 +44,8 @@ async function startSmart() {
   const rs = [...new Set([...(rates.length ? rates : [44100, 48000]).sort((a, b) => (a === 44100 ? -1 : b === 44100 ? 1 : a - b)), 44100, 48000])];
   const maxCh = Math.max(2, ...(usb.channelCounts || []));
   const tries = [];
-  if (saved && saved.dev === usb.name) tries.push({ rate: saved.rate, channels: saved.channels, ...(saved.source != null ? { source: saved.source } : {}) });
+  // un réglage retenu en Stereo Mix (2 voies) ne doit pas brider la R20 repassée en Multitrack (8 voies)
+  if (saved && saved.dev === usb.name && (saved.channels || 2) >= maxCh) tries.push({ rate: saved.rate, channels: saved.channels, ...(saved.source != null ? { source: saved.source } : {}) });
   // d'abord toujours le son brut (aucun traitement), à toutes les fréquences et voies
   for (const ch of [...new Set([maxCh, 2])]) for (const r of rs) tries.push({ rate: r, channels: ch });
   // autres sources (6 = reconnaissance vocale, 1 = micro) : seulement pour les 8 voies du Multitrack, en dernier recours
@@ -74,7 +75,15 @@ export const Inputs = {
   async info() { return call('info'); },
   async start(opts = {}) {
     bind();
-    if (this.state) return this.state;
+    if (this.state) {
+      // flux ouvert quand la R20 était en Stereo Mix, puis passée en Multitrack : on le rouvre avec toutes ses voies
+      try {
+        const info = await call('info');
+        const want = Math.max(0, ...(info.devices || []).filter((d) => d.usb).flatMap((d) => d.channelCounts || []));
+        if (want > (this.state.channels || 0)) { await this.stop(); return this.start(opts); }
+      } catch { /* */ }
+      return this.state;
+    }
     if (Object.keys(opts).length) { this.state = await call('start', opts); return this.state; }
     this.state = await startSmart();
     return this.state;
