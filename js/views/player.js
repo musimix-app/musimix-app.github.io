@@ -304,6 +304,12 @@ export class PlayerView {
     this.frame(true);
   }
 
+  /** « Capo 4 » en tête des paroles et de la grille (les accords affichés sont les formes à jouer avec le capo). */
+  capoNote() {
+    const c = this.song.prefs.capo;
+    return c ? `<p class="capo-note" data-act="key">Capo ${c}<small> · formes à jouer capo sur la ${c}<sup>e</sup> case</small></p>` : '';
+  }
+
   renderKeyChip() {
     const d = this.display;
     const p = this.song.prefs;
@@ -325,7 +331,7 @@ export class PlayerView {
     this.applyWrittenBars(off);
     this.vdoc = this.viewDoc(off);
     this.timeline = chordTimeline(this.vdoc, s.duration || this.engine.duration, s.detectedChords, this.marksDoc());
-    if (this.vdocFromScore) this.timeline.forEach((c) => { c.fixed = true; });
+    if (this.vdocFromScore || this.vdocFromDetect) this.timeline.forEach((c) => { c.fixed = true; });
     // un accord écrit au-dessus d'un mot tombe sur le mot, pas forcément sur le changement joué :
     // s'il existe tout près le même accord entendu dans l'audio, on prend le moment entendu
     if (s.detectedChords?.length) {
@@ -401,7 +407,7 @@ export class PlayerView {
     this.hasTimedChords = this.timeline.some((c) => c.t != null);
     const hasLines = this.vdoc.lines.some((l) => l.type === 'lyric' || l.type === 'chords');
     if (hasLines) {
-      this.$lyrics.innerHTML = renderSheet(this.vdoc, { display: this.display });
+      this.$lyrics.innerHTML = this.capoNote() + renderSheet(this.vdoc, { display: this.display });
     } else if (this.timeline.length) {
       // pas de paroles : on affiche la suite d'accords détectés
       this.$lyrics.innerHTML = `<div class="sheet"><p class="ln section">Accords détectés</p>${chunk(this.timeline, 4).map((g) => `<p class="ln chords-only">${g.map((c) => `<span class="cbar" data-t="${c.t}">${esc(this.display(c.name))}</span>`).join('')}</p>`).join('')}
@@ -637,7 +643,7 @@ export class PlayerView {
       row.push(`<div class="mbar${ch.length ? '' : ' nochg'}" data-t="${bars[k].toFixed(3)}" data-i="${this.bars.length - 1}">${lyrMode !== 'off' ? `<span class="ly">${esc(ly)}</span>` : ''}<span class="chs">${inner}</span><span class="n">${k + 1}</span></div>`);
     }
     flush(); if (secOpen) html += '</section>';
-    G.innerHTML = `${tools}<div class="gridx ly-${lyrMode}">${html}</div>`;
+    G.innerHTML = `${tools}${this.capoNote()}<div class="gridx ly-${lyrMode}">${html}</div>`;
     this.barEls = [...G.querySelectorAll('.mbar')];
     this.curBar = -2;
   }
@@ -1786,17 +1792,27 @@ export class PlayerView {
    */
   viewDoc(off) {
     const s = this.song, sc = s.score;
-    this.vdocFromScore = false; this.scoreChordsWeak = false;
-    if (!sc?.chords?.length || sc.useChords === false || this.editing?.on) return s.doc;
+    this.vdocFromScore = false; this.scoreChordsWeak = false; this.vdocFromDetect = false;
+    if (this.editing?.on) return s.doc;
+    let src = null;
+    if (sc?.chords?.length && sc.useChords !== false) src = sc.chords;
+    else {
+      // pas de grille écrite sur les paroles : on y pose les accords trouvés à l'écoute (ceux de la vue Grille)
+      const nTxt = s.doc.lines.reduce((n, l) => n + (l.type === 'lyric' ? (l.chords?.length || 0) : 0), 0);
+      const det = (s.detectedChords || []).filter((d) => d.name && d.name !== 'N' && d.e - d.s >= 0.35);
+      if (nTxt || det.length < 2) return s.doc;
+      src = []; for (const d of det) { if (src.length && src[src.length - 1].name === d.name) continue; src.push({ t: d.s, name: d.name }); }
+      this.vdocFromDetect = true;
+    }
     const lines = s.doc.lines.map((l) => ({ ...l, chords: l.type === 'lyric' ? [] : l.chords }));
     const lyr = []; lines.forEach((l, i) => { if (l.type === 'lyric' && l.s != null) lyr.push(i); });
-    if (lyr.length < 2) return s.doc;
+    if (lyr.length < 2) { this.vdocFromDetect = false; return s.doc; }
     // les lignes d'accords seules (intro, solo) sont remplacées par celles de la partition
     for (let i = lines.length - 1; i >= 0; i--) if (lines[i].type === 'chords') lines.splice(i, 1);
     const L = []; lines.forEach((l, i) => { if (l.type === 'lyric' && l.s != null) L.push(i); });
     const endOf = (k) => { const l = lines[L[k]]; const we = l.words?.length ? (l.words[l.words.length - 1].e ?? l.words[l.words.length - 1].s + 0.5) : (l.e ?? l.s + 3); return Math.min(we + 0.6, lines[L[k + 1]]?.s ?? Infinity); };
     const gaps = new Map(); // index de ligne de paroles → accords joués juste avant
-    for (const c0 of sc.chords) {
+    for (const c0 of src) {
       const t = c0.t + off;
       let k = -1; for (let j = 0; j < L.length; j++) if (lines[L[j]].s - 0.35 <= t) k = j; else break;
       if (k < 0 || t > endOf(k)) { const nk = k + 1; if (!gaps.has(nk)) gaps.set(nk, []); gaps.get(nk).push({ name: c0.name, t, fixed: true }); continue; }
@@ -1812,7 +1828,7 @@ export class PlayerView {
     // (partition sans grille, mal calée, ou seulement quelques accords), on garde les accords du texte
     const nText = s.doc.lines.reduce((n, l) => n + (l.type === 'lyric' ? (l.chords?.length || 0) : 0), 0);
     const nPlaced = L.reduce((n, i) => n + lines[i].chords.length, 0);
-    if (nText >= 4 && nPlaced < nText * 0.6) { this.scoreChordsWeak = true; return s.doc; }
+    if (!this.vdocFromDetect && nText >= 4 && nPlaced < nText * 0.6) { this.scoreChordsWeak = true; return s.doc; }
     this.scoreChordsWeak = false;
     // lignes d'accords entre les phrases (après le titre de partie s'il y en a un)
     [...gaps.keys()].sort((a, b) => b - a).forEach((k) => {
@@ -1826,7 +1842,7 @@ export class PlayerView {
       }
       lines.splice(at, 0, { type: 'chords', text: '', chords: cs.map((c, i) => ({ ...c, pos: i })) });
     });
-    this.vdocFromScore = true;
+    this.vdocFromScore = !this.vdocFromDetect;
     return { ...s.doc, lines };
   }
 
