@@ -1818,7 +1818,16 @@ export class PlayerView {
       if (k < 0 || t > endOf(k)) { const nk = k + 1; if (!gaps.has(nk)) gaps.set(nk, []); gaps.get(nk).push({ name: c0.name, t, fixed: true }); continue; }
       const l = lines[L[k]], toks = tokenize(l.text);
       let pos = 0;
-      if (l.words?.length === toks.length) { let w = 0; for (let i = 0; i < toks.length; i++) if (l.words[i].s - 0.12 <= t) w = i; pos = toks[w].start; }
+      if (l.words?.length === toks.length) {
+        // mot dont le début est le plus proche du changement d'accord (un accord joué un peu avant la syllabe va sur elle)
+        let w = 0, best = Infinity;
+        for (let i = 0; i < toks.length; i++) {
+          const d = l.words[i].s - t; // > 0 : le mot commence après l'accord
+          const cost = d >= 0 ? d * 1.6 : -d; // on préfère un peu le mot qui suit (anticipation), sans aller trop loin
+          if (d <= 0.6 && cost < best) { best = cost; w = i; }
+        }
+        pos = toks[w].start;
+      }
       else { const f = Math.max(0, Math.min(1, (t - l.s) / Math.max(0.5, (l.e ?? l.s + 3) - l.s))); pos = Math.round(f * l.text.length); }
       const ch = l.chords, last = ch[ch.length - 1];
       if (last && last.pos >= pos) { if (last.t + 0.25 > t) { last.name = c0.name; continue; } pos = Math.min(l.text.length, last.pos + 1); }
