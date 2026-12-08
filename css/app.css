@@ -2766,3 +2766,6 @@ dialog.fx-dialog[open] { display: flex; }
 
 /* Capo en tête des paroles et de la grille */
 .capo-note{display:inline-flex;align-items:baseline;gap:6px;margin:0 0 14px;padding:5px 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--amber,#e8a20c) 55%,transparent);background:color-mix(in srgb,var(--amber,#e8a20c) 12%,transparent);color:var(--amber,#c98a00);font-weight:700;font-size:15px;cursor:pointer}.capo-note small{font-weight:500;color:var(--ink-2,#777);font-size:12.5px}
+.mon-badge [data-mb="mode"] { background: rgba(255,255,255,.12); }
+.t-quick .mon-q .mq-i { font-size: 18px; line-height: 1; }
+.t-quick .mon-q.on { color: var(--amber); }

@@ -253,6 +253,7 @@ export class PlayerView {
             <button class="icon-btn q-only" data-act="key" aria-label="Transposer" title="Transposer">${icon('sync')}<small class="ql" data-r="q-key">Transposer</small></button>
             <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse"><b class="rv">1×</b><small class="ql">Vitesse</small></button>
             <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}<small class="ql">Enregistrer</small></button>
+            <button class="icon-btn mon-q" data-act="mon" aria-label="M’entendre avec effets" title="M’entendre au micro avec effets, sans enregistrer"><span class="mq-i">🎧</span><small class="ql">Effets micro</small></button>
             <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
             <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}<small class="ql">Boucle</small></button>
           </div>
@@ -2120,7 +2121,7 @@ export class PlayerView {
     let ch = +(localStorage.getItem('mmx-mon-ch') ?? -1);
     if (multi && !(ch >= 0)) { ch = names.findIndex((n) => /voix|micro|chant|mic/i.test(n)); if (ch < 0) ch = 4; }
     return `<div class="take-mon"><div class="tm-h"><b>🎧 Écoute avec effets</b><span class="rec-meter tm-lv"><span data-r="mon-lv"></span></span></div>
-      <span class="seg" data-r="mon-seg"><button type="button" data-mon="off">Non</button><button type="button" data-mon="wet">Effets seulement</button><button type="button" data-mon="full">Voix traitée</button></span>
+      <span class="seg" data-r="mon-seg"><button type="button" data-mon="off">Non</button><button type="button" data-mon="wet">Belle voix · sans retard</button><button type="button" data-mon="full">Studio · avec retard</button></span>
       <small class="note" data-r="mon-note"></small>
       <div class="tm-row">${multi ? `<label>Entrée écoutée <select class="sel-sm" data-r="mon-ch">${names.map((n, i) => `<option value="${i}" ${i === ch ? 'selected' : ''}>${i + 1} · ${esc(n)}</option>`).join('')}</select></label>` : ''}
         <button type="button" class="btn small" data-r="mon-fx">${icon('sparkle')} Régler les effets…</button><button type="button" class="btn small ghost" data-r="mon-beep">🔊 Bip test</button>${multi ? '<button type="button" class="btn small ghost" data-r="mon-fix">🔄 Retrouver le son de la R20</button>' : ''}</div>
@@ -2135,8 +2136,8 @@ export class PlayerView {
       const m = this.monitor?.mode || 'off';
       seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mon === m));
       const lat = this.monitor ? ` Retard estimé : <b>${this.monitor.latencyMs} ms</b>.` : '';
-      note.innerHTML = m === 'wet' ? `Ta voix directe passe par la R20, sans retard (garde son retour casque) ; MusiMix ajoute réverbe, écho, harmonie, doubleur.${lat}`
-        : m === 'full' ? `Tu entends ta voix entièrement traitée (égaliseur, compresseur, autotune…). Baisse le retour direct du micro sur la R20 pour ne pas t’entendre deux fois.${lat}`
+      note.innerHTML = m === 'wet' ? `<b>Belle voix :</b> pour chanter. Ta voix directe passe par la R20 sans retard (laisse son « Direct Monitor » sur On) ; MusiMix ajoute réverbe, écho, doubleur, harmonie. L’égaliseur, le compresseur et l’autotune ne s’entendent pas ici, mais ils seront sur ta prise si tu enregistres.${lat}`
+        : m === 'full' ? `<b>Studio :</b> pour régler et tester tous les effets (autotune, égaliseur, nettoyage…) avec un petit retard. Coupe le « Direct Monitor » de la R20 pour ne pas t’entendre deux fois. Les réglages s’appliquent à ta prise, modifiables après.${lat}`
           : 'Entends ton micro avec les effets, même avant d’enregistrer. La prise est gardée sans effets : ils sont rejoués à la lecture, modifiables après coup.';
     };
     seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
@@ -2151,7 +2152,6 @@ export class PlayerView {
     root.querySelector('[data-r="mon-fx"]').addEventListener('click', async () => {
       // pour régler, on entend tout (autotune, égaliseur, compresseur…), même avec un petit retard
       if (!this.monitor) await this.startMonitor('full', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) });
-      else if (this.monitor.mode === 'wet' && this.needsFull(this.song.liveFx)) this.monitor.setMode('full');
       paint(); this.monitorBadge();
       this.liveFxPanel(paint);
     });
@@ -2205,6 +2205,7 @@ export class PlayerView {
 
   stopMonitor() {
     const had = !!this.monitor;
+    this.el?.querySelector('.mon-q')?.classList.remove('on');
     this.monitor?.stop();
     this.monitor = null;
     if (had) this.engine?.refreshOutput();
@@ -2218,12 +2219,29 @@ export class PlayerView {
     if (!b) {
       b = document.createElement('div');
       b.className = 'mon-badge';
-      b.innerHTML = `<button data-mb="fx">🎧 <b>Effets en direct</b> <small data-r="mb-mode"></small></button><button data-mb="off" aria-label="Arrêter l’écoute avec effets">${icon('close')}</button>`;
+      b.innerHTML = `<button data-mb="fx">🎧 <b>Effets en direct</b></button><button data-mb="mode" title="Changer de mode"><small data-r="mb-mode"></small> ⇄</button><button data-mb="off" aria-label="Arrêter l’écoute avec effets">${icon('close')}</button>`;
       b.querySelector('[data-mb="fx"]').addEventListener('click', () => this.liveFxPanel());
+      b.querySelector('[data-mb="mode"]').addEventListener('click', () => {
+        if (!this.monitor) return;
+        const m = this.monitor.mode === 'full' ? 'wet' : 'full';
+        this.monitor.setMode(m); this.monitorBadge();
+        toast(m === 'full' ? 'Studio : tous les effets, avec un petit retard (coupe le Direct Monitor de la R20)' : 'Belle voix : sans retard, réverbe et écho par-dessus ta voix directe (Direct Monitor de la R20 sur On)', 5000);
+      });
       b.querySelector('[data-mb="off"]').addEventListener('click', () => this.stopMonitor());
       this.el.appendChild(b);
     }
-    b.querySelector('[data-r="mb-mode"]').textContent = this.monitor?.mode === 'full' ? 'voix traitée' : 'effets seulement';
+    b.querySelector('[data-r="mb-mode"]').textContent = this.monitor?.mode === 'full' ? 'studio' : 'belle voix';
+    this.el.querySelector('.mon-q')?.classList.toggle('on', !!this.monitor);
+  }
+
+  /** Bouton 🎧 de la barre : s'entendre avec effets « Belle voix » en un toucher, sans enregistrer (99 % du temps). */
+  async quickMonitor() {
+    if (this.monitor) { this.liveFxPanel(); return; }
+    const multi = !!this._na?.nativeAudio();
+    let ch = +(localStorage.getItem('mmx-mon-ch') ?? -1);
+    if (multi && !(ch >= 0)) { const names = this._na.inputNames(8); ch = names.findIndex((n) => /voix|micro|chant|mic/i.test(n)); if (ch < 0) ch = 4; }
+    await this.startMonitor('wet', { multi, channel: Math.max(0, ch) });
+    if (this.monitor) toast('🎧 Belle voix : tu t’entends avec réverbe, sans retard. Touche « Effets en direct » pour changer d’effet ou passer en Studio.', 5000);
   }
 
   /** Des effets qu'on n'entend pas en « Effets seulement » (autotune, égaliseur, compresseur, saturation…) ? */
@@ -2243,7 +2261,7 @@ export class PlayerView {
       apply: (fx) => {
         s.liveFx = JSON.parse(JSON.stringify(fx));
         // un préréglage avec autotune, égaliseur… ne s'entend qu'en « Voix traitée » : on y passe tout seul
-        if (this.monitor?.mode === 'wet' && this.needsFull(fx)) { this.monitor.setMode('full'); this.monitorBadge(); paint?.(); toast('Écoute passée en « Voix traitée » pour entendre tous les effets (baisse le retour direct du micro sur la R20)', 5000); }
+        if (this.monitor?.mode === 'wet' && this.needsFull(fx) && !this._hintFull) { this._hintFull = true; toast('En « Belle voix », autotune, égaliseur et compresseur ne s’entendent pas (ils seront sur ta prise). Pour les tester : mode « Studio ».', 6000); }
         this.monitor?.setFx(fx); this.saveSong();
       },
       chain: () => this.monitor?.chain,
@@ -3412,6 +3430,7 @@ export class PlayerView {
       case 'part': this.setPartView(b.dataset.v); break;
       case 'diag': import('../diag.js').then((m) => m.diagDialog(this.app)); break;
       case 'rec': if (this.take) this.stopTake(); else this.takeDialog(); break;
+      case 'mon': this.quickMonitor(); break;
       case 'capo+': p.capo = Math.min(11, (p.capo || 0) + 1); this.updateOptionOutputs(); this.refreshChords(); this.saveSong(); break;
       case 'rate-': case 'rate+': {
         p.rate = Math.round(Math.max(0.5, Math.min(1.5, p.rate + (a === 'rate+' ? 0.05 : -0.05))) * 100) / 100;
