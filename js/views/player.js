@@ -2148,8 +2148,11 @@ export class PlayerView {
       if (this.monitor) { const m = this.monitor.mode; this.stopMonitor(); await this.startMonitor(m, { multi, channel: +e.target.value }); paint(); }
     });
     root.querySelector('[data-r="mon-fx"]').addEventListener('click', async () => {
-      if (!this.monitor) { await this.startMonitor('wet', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) }); paint(); }
-      this.liveFxPanel();
+      // pour régler, on entend tout (autotune, égaliseur, compresseur…), même avec un petit retard
+      if (!this.monitor) await this.startMonitor('full', { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) });
+      else if (this.monitor.mode === 'wet' && this.needsFull(this.song.liveFx)) this.monitor.setMode('full');
+      paint(); this.monitorBadge();
+      this.liveFxPanel(paint);
     });
     const lv = root.querySelector('[data-r="mon-lv"]');
     const tick = () => {
@@ -2200,14 +2203,26 @@ export class PlayerView {
     b.querySelector('[data-r="mb-mode"]').textContent = this.monitor?.mode === 'full' ? 'voix traitée' : 'effets seulement';
   }
 
-  liveFxPanel() {
+  /** Des effets qu'on n'entend pas en « Effets seulement » (autotune, égaliseur, compresseur, saturation…) ? */
+  needsFull(fx) {
+    if (!fx || fx.on === false) return false;
+    const on = (k) => fx[k] && fx[k].on;
+    return ['tune', 'gate', 'deess', 'eq', 'comp', 'sat', 'width'].some(on);
+  }
+
+  liveFxPanel(paint) {
     const mon = this.monitor;
     if (!mon) return;
     const s = this.song;
     openFxPanelFor(this, {
       label: 'Micro', kind: 'take', color: '#e5484d', live: { latency: () => this.monitor?.latencyMs ?? 0 },
       fx: s.liveFx,
-      apply: (fx) => { s.liveFx = JSON.parse(JSON.stringify(fx)); this.monitor?.setFx(fx); this.saveSong(); },
+      apply: (fx) => {
+        s.liveFx = JSON.parse(JSON.stringify(fx));
+        // un préréglage avec autotune, égaliseur… ne s'entend qu'en « Voix traitée » : on y passe tout seul
+        if (this.monitor?.mode === 'wet' && this.needsFull(fx)) { this.monitor.setMode('full'); this.monitorBadge(); paint?.(); toast('Écoute passée en « Voix traitée » pour entendre tous les effets (baisse le retour direct du micro sur la R20)', 5000); }
+        this.monitor?.setFx(fx); this.saveSong();
+      },
       chain: () => this.monitor?.chain,
     });
   }
