@@ -2228,12 +2228,23 @@ export class PlayerView {
   }
 
   async startTake(opts) {
-    const multi = opts.inputs?.length && this._na?.nativeAudio();
-    const rec = multi ? new this._na.NativeTake(this.engine, opts.inputs) : new TakeRecorder(this.engine, { micId: (await this.app.prefs())?.micId || null, lagMs: (await this.app.prefs())?.takeLagMs || 0 });
+    let multi = opts.inputs?.length && this._na?.nativeAudio();
+    const pr = await this.app.prefs();
+    let rec = multi ? new this._na.NativeTake(this.engine, opts.inputs) : new TakeRecorder(this.engine, { micId: pr?.micId || null, lagMs: pr?.takeLagMs || 0 });
     try { await rec.open(); } catch (err) {
       rec.cancel();
-      toast(multi ? `Entrées de la carte son : ${err.message}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
-      return;
+      // R20 en « Stereo Mix » (2 entrées) : au lieu de refuser, on enregistre le mélange stéréo en une seule piste
+      if (multi && /n’a que/.test(err.message || '')) {
+        rec = new TakeRecorder(this.engine, { micId: pr?.micId || null, lagMs: pr?.takeLagMs || 0 });
+        try {
+          await rec.open();
+          multi = false; opts = { ...opts, inputs: [] };
+          toast('R20 en Stereo Mix : prise en une seule piste (mélange de la R20). Pour une piste par entrée, passe-la en Multitrack.', 6000);
+        } catch (e2) { rec.cancel(); toast(`Micro inaccessible : ${e2.message}`, 6000); return; }
+      } else {
+        toast(multi ? `Entrées de la carte son : ${err.message}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
+        return;
+      }
     }
     const s = this.song;
     const restore = { rate: s.prefs.rate || 1 };
