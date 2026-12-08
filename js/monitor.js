@@ -26,6 +26,8 @@ export class Monitor {
       const st = await this.na.Inputs.start({});
       rate = st?.rate;
       this.channels = st?.channels || 2;
+      this.st = st;
+      this.na.Inputs.info().then((i) => { this.ver = i.ver; this.devs = (i.devices || []).filter((d) => d.usb).map((d) => `${d.name} ${Math.max(0, ...(d.channelCounts || []))}v`).join(', '); }).catch(() => {});
       // niveaux de toutes les entrées : pour dire où arrive vraiment la voix si l'entrée écoutée est muette
       this.offLv = this.na.Inputs.onLevels((lv) => { const p = lv.peak || []; this.lvAll = p.map((v, i) => Math.max(v || 0, (this.lvAll?.[i] || 0) * 0.9)); });
     }
@@ -105,7 +107,9 @@ export class Monitor {
       const lv = this.lvAll.map((v, i) => [v, i]).filter(([v]) => v > 0.003).sort((a, b) => b[0] - a[0]);
       hint = lv.length ? ` · signal sur ${lv.slice(0, 3).map(([v, i]) => `entrée ${i + 1} (${db(v)})`).join(', ')}` : ' · aucune entrée ne reçoit de son';
     }
-    return `${src} · ${got} (niveau ${db(inLv)})${hint} · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
+    const st = this.st || {};
+    const tech = o.native ? ` · [${st.rate || '?'} Hz, ${st.float ? 'float' : '16 bits'}, source ${st.source ?? 'défaut'}${st.silent ? ', aucun réglage n’a donné de son' : ''}${st.tried ? `, essai ${st.tried.channels}v/${st.tried.rate}` : ''}, appareil ${st.device || '?'}, USB : ${this.devs || 'aucune'}, module v${this.ver ?? '?'}]` : '';
+    return `${src} · ${got} (niveau ${db(inLv)})${hint}${tech} · sortie effets ${db(this.outPk)} · effets ${this.chain?.worklet ? 'complets' : 'sans autotune'} · ${this.ctx?.state || '?'}`;
   }
 
   /** Petit bip par la sortie de l'écoute : pour vérifier qu'on l'entend bien là où on écoute. */
