@@ -894,9 +894,9 @@ class App extends EventTarget {
       <details${install || (st.state === 'offline' && /Windows NT/.test(navigator.userAgent) && !/Mobile|Android/.test(navigator.userAgent)) ? ' open' : ''}><summary><b>Installer le Studio sur le PC (une seule fois)</b></summary>
         <p style="margin-top:10px"><a class="btn small" href="downloads/musimix-studio.zip" download>${icon('download')} Télécharger MusiMix Studio (Windows)</a></p>
         <ol style="padding-left:1.2em;color:var(--ink-2);display:grid;gap:6px;margin-top:10px">
-          <li>Décompresse <b>musimix-studio.zip</b> sur ton PC (par exemple dans Documents).</li>
+          <li>Clic droit sur <b>musimix-studio.zip</b> → <b>Extraire tout…</b> (par exemple dans Documents). Ne lance rien directement depuis le .zip.</li>
           <li>Double-clic sur <b>Installer.bat</b> (10 à 20 minutes : Python, modèles d’IA).</li>
-          <li>Ensuite, double-clic sur <b>MusiMix Studio.bat</b> pour le lancer. Il affiche l’adresse à utiliser sur ton téléphone.</li>
+          <li>Ensuite, double-clic sur <b>MusiMix Studio.bat</b>, dans le même dossier, pour le lancer. Il affiche l’adresse à utiliser sur ton téléphone.</li>
         </ol>
         ${onHttps ? '<p class="note">Sur téléphone, une petite fenêtre du Studio s’ouvre pendant la préparation : laisse-la ouverte.</p>' : ''}
       </details>
