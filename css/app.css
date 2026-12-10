@@ -2776,3 +2776,11 @@ dialog.fx-dialog[open] { display: flex; }
 .player.fullstage.prompter .fs-now { font-size: clamp(40px, 7vw, 90px); }
 .player.fullstage.prompter .fs-next { font-size: clamp(20px, 3vw, 36px); }
 .player.fullstage.prompter .lyrics { padding-top: calc(8vh + clamp(40px, 7vw, 90px)); }
+/* Lecteur : Jouer (épuré) / Travailler (tout) */
+.player .work-tg { border: 1px solid var(--line); border-radius: 999px; padding: 4px; display: inline-flex; gap: 2px; background: var(--card, transparent); font: 600 13px var(--font-ui); cursor: pointer; }
+.player .work-tg span { padding: 4px 10px; border-radius: 999px; color: var(--ink-3); }
+.player.play-mode .work-tg .w-play, .player.work .work-tg .w-work { background: var(--ink); color: var(--bg); }
+.player.play-mode .rec-btn, .player.play-mode .mon-q, .player.play-mode [data-r="mix-sec"] .mixer, .player.play-mode .impro-panel { display: none !important; }
+.player.play-mode [data-r="mix-sec"] .presets { margin-top: 4px; }
+@media (max-width: 700px) { .player .work-tg span { padding: 4px 7px; font-size: 12px; } }
+.player.play-mode [data-r="mix-sec"] .mix-export, .player.play-mode [data-r="mix-sec"] .mix-note, .player.play-mode [data-r="mix-sec"] h3 .btn { display: none !important; }

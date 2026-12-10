@@ -147,7 +147,7 @@ export class PlayerView {
   build() {
     const s = this.song;
     const el = document.createElement('section');
-    el.className = 'view player';
+    el.className = 'view player' + (localStorage.getItem('mmx-work') === '1' ? ' work' : ' play-mode');
     el.innerHTML = `
       <header class="topbar">
         <button class="icon-btn" data-act="back" aria-label="Retour à la bibliothèque">${icon('back')}</button>
@@ -165,6 +165,7 @@ export class PlayerView {
           ${this.app.isAdmin ? `<button class="icon-btn mel-btn" data-act="melody" aria-label="Mélodie du chant" title="Mélodie du chant : courbe de la voix, chanter avec le micro">♪</button>` : ''}
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
+          <button class="work-tg" data-act="work" title="Jouer : écran épuré · Travailler : mixage détaillé, enregistrement, effets micro"><span class="w-play">Jouer</span><span class="w-work">Travailler</span></button>
           <button class="icon-btn" data-act="menu" aria-label="Plus d’actions">${icon('more')}</button>
         </div>
       </header>
@@ -2076,6 +2077,7 @@ export class PlayerView {
 
   // ---------- Enregistrer sa prise ----------
   takeDialog(preset = {}) {
+    if (this.el.classList.contains('play-mode')) { this.el.classList.remove('play-mode'); this.el.classList.add('work'); } // enregistrer = travailler (bouton REC visible pour arrêter)
     if (!this.engine.tracks?.length) { toast('Ajoute d’abord l’audio du morceau'); return; }
     const NA = this._na; // module des entrées séparées (appli Android), chargé à l'avance
     const multi = !!NA?.nativeAudio() && this.app.isAdmin;
@@ -3479,6 +3481,13 @@ export class PlayerView {
       case 'diag': import('../diag.js').then((m) => m.diagDialog(this.app)); break;
       case 'rec': if (this.take) this.stopTake(); else this.takeDialog(); break;
       case 'mon': this.quickMonitor(); break;
+      case 'work': {
+        const w = !this.el.classList.contains('work');
+        this.el.classList.toggle('work', w); this.el.classList.toggle('play-mode', !w);
+        try { localStorage.setItem('mmx-work', w ? '1' : '0'); } catch { /* */ }
+        toast(w ? 'Travailler : mixage détaillé, enregistrement et effets micro' : 'Jouer : écran épuré pour jouer et chanter', 3000);
+        break;
+      }
       case 'capo+': p.capo = Math.min(11, (p.capo || 0) + 1); this.updateOptionOutputs(); this.refreshChords(); this.saveSong(); break;
       case 'rate-': case 'rate+': {
         p.rate = Math.round(Math.max(0.5, Math.min(1.5, p.rate + (a === 'rate+' ? 0.05 : -0.05))) * 100) / 100;
