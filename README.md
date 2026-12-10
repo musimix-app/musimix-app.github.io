@@ -27,3 +27,7 @@ Fichiers de l'ancienne version à supprimer : `chords.js`, `chords-db.json`, `ch
 | `js/studio.js` | connexion au Studio (direct ou par fenêtre depuis un téléphone) |
 | `sw.js`, `manifest.webmanifest` | appli installable et hors ligne |
 | `downloads/musimix-studio.zip` | le Studio à télécharger depuis l'appli (Réglages → Studio) |
+
+## Tests
+
+Avant chaque publication : `python3 tests/smoke.py` (Chrome + `pip install playwright`). Il vérifie les parcours clés (démo, lecteur Jouer / Travailler, prompteur R20, import de prises R20, export projet R20, Omnichord, Piano, Ma Zoom R20, guide R20) et échoue à la moindre erreur JavaScript.

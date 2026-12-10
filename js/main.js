@@ -801,6 +801,28 @@ class App extends EventTarget {
     }
   }
 
+  /** Tout ce qui concerne la Zoom R20, au même endroit, dans l'ordre de la méthode conseillée. */
+  r20Dialog() {
+    const native = window.Capacitor?.isNativePlatform?.() && this.isAdmin;
+    const d = dialog(`<div class="dlg r20-d"><h2>Ma Zoom R20</h2>
+      <h3 class="prep-h">Chanter et enregistrer sur la R20 (conseillé)</h3>
+      <ol class="r20-steps">
+        <li><b>Exporter le morceau :</b> dans le morceau, menu ⋯ → <i>Exporter pour Zoom R20</i>, option « Projet R20 prêt à ouvrir ». Copie le dossier .zprj sur la carte SD.</li>
+        <li><b>Chanter :</b> la R20 joue le morceau et enregistre ; la tablette ou le téléphone affiche les paroles avec menu ⋯ → <i>Prompteur pour la R20</i> (son coupé, touche une ligne pour t’y recaler).</li>
+        <li><b>Récupérer tes prises :</b> menu ⋯ → <i>Importer mes prises de la R20</i>, choisis les fichiers REC… du projet : elles arrivent dans le mixage, calées au début.</li>
+      </ol>
+      <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="guide-r20.html">${icon('info')} Guide des réglages son (voix, guitare, piano)</a></div>
+      <h3 class="prep-h">R20 branchée en USB à la tablette</h3>
+      <p class="note">Pour écouter et piloter : Stereo Mix pour que la tablette entende ton micro ; Direct Monitor sur On pour t’entendre sans retard. En Multitrack, ta tablette ne reçoit pas les entrées séparées.</p>
+      <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-x="diag">${icon('tuner')} Tester mon matériel</button>${native ? `<button class="btn" data-x="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
+      <div class="actions"><button class="btn primary" data-close="">Fermer</button></div></div>`);
+    d.el.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
+      if (x === 'inputs') import('./native-audio.js').then((m) => m.inputsDialog());
+    });
+  }
+
   async loadDemo() {
     toast('Chargement de la démo…');
     try {
@@ -946,7 +968,7 @@ class App extends EventTarget {
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="${APK_URL}" target="_blank" rel="noopener">${icon('download')} ${window.Capacitor?.isNativePlatform?.() ? 'Mettre à jour l’appli' : 'Télécharger l’appli (.apk)'}</a><button class="btn ghost" data-act="apk-copy">Copier le lien</button></div></div>
         <div class="group"><h2>Matériel</h2>
           <p class="note">Zoom R20, clavier MIDI, micro : vérifie ce que l’appareil voit, choisis le micro utilisé par MusiMix et copie un rapport en cas de souci.</p>
-          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button><a class="btn" href="guide-r20.html">${icon('mix')} Guide des réglages son de la R20</a>${window.Capacitor?.isNativePlatform?.() && this.isAdmin ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
+          <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">${this.isAdmin ? `<button class="btn primary" data-act="myr20">${icon('mix')} Ma Zoom R20</button>` : `<a class="btn" href="guide-r20.html">${icon('info')} Guide son de la R20</a>`}<button class="btn" data-act="diag">${icon('tuner')} Tester mon matériel</button>${window.Capacitor?.isNativePlatform?.() && this.isAdmin ? `<button class="btn" data-act="inputs">${icon('mix')} Entrées de la R20 (vumètres)</button>` : ''}</div>
         </div>
         <div class="group"><h2>Stockage</h2>
           <p class="note">${est ? `${fmtBytes(est.usage)} utilisés sur cet appareil.` : ''} Les morceaux restent sur l’appareil, même hors ligne. Sans synchronisation : menu d’un morceau → Télécharger le pack, puis l’ouvrir dans MusiMix sur l’autre appareil.</p>
@@ -1017,6 +1039,7 @@ class App extends EventTarget {
       if (a === 'gconnect') { try { await sy.connect(); } catch (err) { toast(err.message, 6000); el.querySelector('[data-r="gid"]').open = true; } }
       if (a === 'gsync') sy.run();
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
+      if (a === 'myr20') this.r20Dialog();
       if (a === 'inputs') import('./native-audio.js').then((m) => m.inputsDialog());
       if (a === 'guests') this.guestsDialog();
       if (a === 'apk-copy') { try { await navigator.clipboard.writeText(APK_URL); toast('Lien de l’appli copié'); } catch { toast(APK_URL, 8000); } }

@@ -2784,3 +2784,4 @@ dialog.fx-dialog[open] { display: flex; }
 .player.play-mode [data-r="mix-sec"] .presets { margin-top: 4px; }
 @media (max-width: 700px) { .player .work-tg span { padding: 4px 7px; font-size: 12px; } }
 .player.play-mode [data-r="mix-sec"] .mix-export, .player.play-mode [data-r="mix-sec"] .mix-note, .player.play-mode [data-r="mix-sec"] h3 .btn { display: none !important; }
+.r20-d .r20-steps { padding-left: 20px; margin: 6px 0 12px; } .r20-d .r20-steps li { margin: 8px 0; line-height: 1.45; }
