@@ -3219,6 +3219,10 @@ export class PlayerView {
         clearTimeout(this._fsTap);
         if (this._fsLast && performance.now() - this._fsLast < 320) { this._fsLast = 0; this.exitFullStage(); return; }
         this._fsLast = performance.now();
+        // prompteur : toucher une ligne = s'y recaler (et lancer) ; ailleurs = lecture / pause, sans attente
+        const ln = this.prompter && e.target.closest('.ln[data-s]');
+        if (ln) { const t = +ln.dataset.s; this._fsTap = setTimeout(() => { if (!this.fullStage) return; this.engine.seek(Math.max(0, t - 0.3)); if (!this.engine.playing) this.engine.play(); }, 330); return; }
+        if (this.prompter) { this._fsTap = setTimeout(() => { if (!this.fullStage) return; if (this.engine.playing) this.engine.pause(); else this.engine.play(); }, 330); return; }
         this._fsTap = setTimeout(() => { if (this.fullStage) this.togglePlay(); }, 330);
         return;
       }
@@ -3492,6 +3496,7 @@ export class PlayerView {
           { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.prepDialog() },
           { head: 'Jouer et apprendre' },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
+          { icon: 'rec', label: 'Prompteur pour la R20 (son coupé)', action: () => this.enterFullStage({ prompter: true }) },
           this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           this.learn && { icon: 'lyrics', label: this.learn.bandOn ? '✓ Mélodie du chant' : 'Mélodie du chant', action: () => this.learn.toggleBand() },
           this.learn && { icon: 'sparkle', label: 'Ma tonalité de voix…', action: () => this.learn.voiceDialog() },
@@ -3710,10 +3715,18 @@ export class PlayerView {
   }
 
   /** Scène plein écran : paroles et accords en très grand, sans aucun bouton. */
-  enterFullStage() {
+  enterFullStage({ prompter = false } = {}) {
     if (this.editing.on) this.editing.toggle(false);
+    // Prompteur : tu chantes sur la R20, la tablette ou le téléphone affiche seulement (son coupé)
+    this.prompter = prompter;
+    this.el.classList.toggle('prompter', prompter);
+    if (prompter) {
+      this._prMaster = this.engine.master ?? 1;
+      this.engine.setMaster(0);
+      toast('Prompteur : son coupé. Touche l’écran en même temps que PLAY / REC de la R20. Touche une ligne pour t’y recaler ; double-toucher pour sortir.', 7000);
+    }
     this._modeBeforeFs = this.mode;
-    this.setMode('stage', false);
+    this.setMode(this.prompter ? 'lyrics' : 'stage', false); // prompteur : toutes les lignes qui défilent, touchables
     this.fullStage = true;
     this.el.classList.add('fullstage');
     this.el.requestFullscreen?.().catch(() => {});
@@ -3727,10 +3740,11 @@ export class PlayerView {
   exitFullStage() {
     if (!this.fullStage) return;
     this.fullStage = false;
+    if (this.prompter) { this.prompter = false; this.el?.classList.remove('prompter'); this.engine.setMaster(this._prMaster ?? 1); }
     this.el?.classList.remove('fullstage');
     document.removeEventListener('fullscreenchange', this._onFs);
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-    if (this._modeBeforeFs && this._modeBeforeFs !== 'stage') this.setMode(this._modeBeforeFs, false);
+    if (this._modeBeforeFs && this._modeBeforeFs !== this.mode) this.setMode(this._modeBeforeFs, false);
     if (!this.engine.playing) this.releaseWake();
   }
 

@@ -2769,3 +2769,10 @@ dialog.fx-dialog[open] { display: flex; }
 .mon-badge [data-mb="mode"] { background: rgba(255,255,255,.12); }
 .t-quick .mon-q .mq-i { font-size: 18px; line-height: 1; }
 .t-quick .mon-q.on { color: var(--amber); }
+/* Prompteur R20 : paroles et accords en grand, son coupé */
+.player.fullstage.prompter .lyrics { font-size: clamp(26px, 4.2vw, 46px); line-height: 1.35; padding: 8vh 5vw 40vh; }
+.player.fullstage.prompter .lyrics .ln.lyric { cursor: pointer; }
+.player.fullstage.prompter .fs-hint::before { content: "🎙 Prompteur, son coupé · toucher une ligne : s’y recaler · "; }
+.player.fullstage.prompter .fs-now { font-size: clamp(40px, 7vw, 90px); }
+.player.fullstage.prompter .fs-next { font-size: clamp(20px, 3vw, 36px); }
+.player.fullstage.prompter .lyrics { padding-top: calc(8vh + clamp(40px, 7vw, 90px)); }
