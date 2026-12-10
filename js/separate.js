@@ -72,8 +72,8 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
   if (!blob) throw new Error('Pas de fichier audio à séparer');
 
   // Studio joignable (PC) : c'est lui qui sépare, quelle que soit la qualité demandée (plus rapide et plus propre).
-  // (le Pro reste dans l'appli tant que le Studio n'a pas les mêmes modèles : la qualité d'abord)
-  if (studio && quality !== 'expert' && studioReady(studio)) {
+  // Pro : seulement si le Studio a les mêmes modèles (version 1.1+), sinon il reste dans l'appli (la qualité d'abord)
+  if (studio && (quality !== 'expert' || studio.info?.pro) && studioReady(studio)) {
     const r = await separateWithStudio(studio, song, src, blob, { quality, keep, onProgress, signal });
     if (r) return r;
     onProgress({ progress: 0, message: 'Studio injoignable : séparation dans l’appli' });
@@ -168,7 +168,8 @@ const STUDIO_KINDS = { vocals: 'vocals', drums: 'drums', bass: 'bass', guitar: '
 async function separateWithStudio(studio, song, src, blob, { quality, keep, onProgress, signal }) {
   onProgress({ progress: 0.01, message: 'Envoi au Studio (PC)…' });
   const file = new File([blob], src.name || 'morceau', { type: blob.type || 'audio/mpeg' });
-  const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : 'best' };
+  const pro = !!studio.info?.pro;
+  const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : quality === 'expert' && pro ? 'pro' : 'best' };
   let zip;
   try {
     if (studio.mode === 'bridge') await studio.openBridge();
@@ -188,11 +189,13 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
     const f = byName.get(name);
     if (!kind || !f) continue;
     const b = await f.blob();
-    out.push({ kind, blob: b.type ? b : new Blob([b], { type: 'audio/mpeg' }), name: `${k}.mp3` });
+    const ext = (name.split('.').pop() || 'mp3').toLowerCase();
+    const type = { opus: 'audio/ogg; codecs=opus', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac' }[ext] || 'audio/mpeg';
+    out.push({ kind, blob: new Blob([b], { type }), name: `${k}.${ext}` });
   }
   if (!out.length) throw new Error('Le Studio n’a renvoyé aucune piste séparée.');
   const fresh = await db.getSong(song.id);
-  await addSeparatedStems(fresh, out, src.id, `studio: ${meta.analysis?.notes?.match(/Séparation : ([^·]+)/)?.[1]?.trim() || 'Roformer + Demucs'}`, { keep, quality: 'other' });
+  await addSeparatedStems(fresh, out, src.id, `studio${pro && fields.quality !== 'fast' ? ' roformer' : ''}: ${meta.analysis?.notes?.match(/Séparation : ([^·]+)/)?.[1]?.trim() || 'Roformer + Demucs'}`, { keep, quality: !pro ? 'other' : fields.quality === 'pro' ? 'expert' : fields.quality });
   await db.putSong(fresh);
   return fresh;
 }

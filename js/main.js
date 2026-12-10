@@ -509,7 +509,7 @@ class App extends EventTarget {
       ${lrcText ? `<p class="note">✓ <b>${esc(lrcName)}</b> : servira à caler les paroles sur l’audio (accords gardés).</p>` : ''}
       <div class="two">
         <label class="field">Langue<select name="lang"><option value="">Détection auto</option><option value="fr">Français</option><option value="en">Anglais</option><option value="pt">Portugais</option><option value="es">Espagnol</option><option value="it">Italien</option><option value="de">Allemand</option></select></label>
-        <label class="field">Séparation<select name="quality"><option value="best">6 pistes, qualité max</option><option value="fast">4 pistes, plus rapide</option><option value="voice">Voix + instrumental</option></select></label>
+        <label class="field">Séparation<select name="quality">${st.info?.pro ? '<option value="pro" selected>6 pistes, Pro (le plus propre)</option>' : ''}<option value="best">6 pistes, qualité max</option><option value="fast">4 pistes, plus rapide</option><option value="voice">Voix + instrumental</option></select></label>
       </div>
       <div class="actions">
         <button class="btn ghost" value="raw" data-raw>Ajouter sans préparer</button>
@@ -666,7 +666,7 @@ class App extends EventTarget {
       el.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
       const on = f.separate.checked;
       const box = el.querySelector('[data-r="info"]');
-      const studioOn = on && quality !== 'expert' && viaStudio();
+      const studioOn = on && (quality !== 'expert' || !!st.info?.pro) && viaStudio();
       el.querySelector('[data-r="where"]').innerHTML = studioOn
         ? 'La séparation est faite par <b>MusiMix Studio</b> sur ton PC ; le reste ici. Le morceau d’origine reste disponible dans le mixage.'
         : 'Directement dans ce navigateur. Le morceau d’origine reste disponible dans le mixage.';
@@ -675,7 +675,10 @@ class App extends EventTarget {
       box.hidden = !on;
       if (!on) return;
       if (studioOn) {
-        box.innerHTML = `<b>Par le Studio de ton PC</b>${st.info?.gpu ? ` (carte graphique ${esc(st.info.gpu)})` : ''} : voix séparée par Roformer, puis 6 pistes avec Demucs. Quelques minutes, au lieu de très long ici. La nouvelle version s’ajoute, rien n’est effacé.${st.mode === 'bridge' ? ' Une petite fenêtre du Studio va s’ouvrir : laisse-la ouverte.' : ''}`;
+        const how = !st.info?.pro ? 'voix séparée par Roformer, puis 6 pistes avec Demucs'
+          : quality === 'expert' ? 'mêmes modèles que le Pro (Roformer 6 pistes + 2e modèle pour la voix, 4 passages), pistes en Opus 256 kb/s'
+          : quality === 'fast' ? 'Demucs, rapide' : 'Roformer 6 pistes + 2e modèle pour la voix, 1 passage';
+        box.innerHTML = `<b>Par le Studio de ton PC</b>${st.info?.gpu ? ` (carte graphique ${esc(st.info.gpu)})` : ''} : ${how}. La nouvelle version s’ajoute, rien n’est effacé.${st.mode === 'bridge' ? ' Une petite fenêtre du Studio va s’ouvrir : laisse-la ouverte.' : ''}`;
         return;
       }
       try {
@@ -719,7 +722,7 @@ class App extends EventTarget {
       if (e.target.closest('[data-go]')) {
         e.preventDefault();
         // sur téléphone, la fenêtre du Studio doit s'ouvrir pendant le clic (sinon le navigateur la bloque)
-        if (f.separate.checked && quality !== 'expert' && st.mode === 'bridge') st.openBridge().catch(() => {});
+        if (f.separate.checked && (quality !== 'expert' || st.info?.pro) && st.mode === 'bridge') st.openBridge().catch(() => {});
         let sheet = f.sheet.value, lrc = f.lrc.value;
         // un LRC collé par erreur dans « Ta grille » est reconnu
         if (!lrc.trim() && looksLikeLRC(sheet)) { lrc = sheet; sheet = ''; }
