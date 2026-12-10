@@ -806,7 +806,7 @@ class App extends EventTarget {
     try {
       const base = new URL('./', location.href);
       const [voc, inst] = await Promise.all(['vocals.mp3', 'instrumental.mp3'].map(async (n) => {
-        const r = await fetch(new URL(n, base));
+        const r = await fetch(new URL('demo/' + n, base));
         if (!r.ok) throw new Error('Fichiers de démo introuvables');
         return new File([await r.blob()], n, { type: 'audio/mpeg' });
       }));
@@ -867,7 +867,7 @@ class App extends EventTarget {
         <input type="url" data-r="url" value="${esc(st.url)}" placeholder="192.168.1.20"></label>
       <div class="actions" style="justify-content:flex-start"><button class="btn small" data-test>Tester la connexion</button></div>
       <details><summary><b>Installer le Studio sur le PC (une seule fois)</b></summary>
-        <p style="margin-top:10px"><a class="btn small" href="musimix-studio.zip" download>${icon('download')} Télécharger MusiMix Studio (Windows)</a></p>
+        <p style="margin-top:10px"><a class="btn small" href="downloads/musimix-studio.zip" download>${icon('download')} Télécharger MusiMix Studio (Windows)</a></p>
         <ol style="padding-left:1.2em;color:var(--ink-2);display:grid;gap:6px;margin-top:10px">
           <li>Décompresse <b>musimix-studio.zip</b> sur ton PC (par exemple dans Documents).</li>
           <li>Double-clic sur <b>Installer.bat</b> (10 à 20 minutes : Python, modèles d’IA).</li>

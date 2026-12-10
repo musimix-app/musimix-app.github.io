@@ -7,7 +7,7 @@ Fonctionne sur PC, tablette et téléphone, et hors ligne une fois ouvert.
 ## Déployer
 
 Copier tout le contenu de ce dossier dans `musimix/` du dépôt `gabrieltimer.github.io`
-(garder `vocals.mp3` et `instrumental.mp3` déjà présents : ce sont les pistes de la démo).
+(garder `demo/vocals.mp3` et `demo/instrumental.mp3` : ce sont les pistes de la démo).
 
 Fichiers de l'ancienne version à supprimer : `chords.js`, `chords-db.json`, `chords-db-piano.json`,
 `service-worker.js`, `manifest.json`, `musimix-studio.html`, `{title Eu}.txt`, `tools/`, `icon-*.png`
@@ -26,4 +26,4 @@ Fichiers de l'ancienne version à supprimer : `chords.js`, `chords-db.json`, `ch
 | `js/print.js` | export PDF |
 | `js/studio.js` | connexion au Studio (direct ou par fenêtre depuis un téléphone) |
 | `sw.js`, `manifest.webmanifest` | appli installable et hors ligne |
-| `musimix-studio.zip` | le Studio à télécharger depuis l'appli (Réglages → Studio) |
+| `downloads/musimix-studio.zip` | le Studio à télécharger depuis l'appli (Réglages → Studio) |
