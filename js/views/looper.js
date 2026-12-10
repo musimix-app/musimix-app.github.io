@@ -201,7 +201,17 @@ export class LooperView {
       // les noms réels des micros n'apparaissent qu'après l'autorisation
       if (!hasNativeInputs() && !this._relisted) { this._relisted = true; this.inputs = await listInputs(); }
       this.eng.btSeen = this.inputs.some((i) => i.bt) || !!this.eng.inputHandle?.bt || !!this.eng.inputHandle?.note;
-      if (this.eng.releaseMic && !this.eng.recording) { this.eng.idleMic(1500); if (!silent) setTimeout(() => toast('Écouteurs Bluetooth : le micro ne s’ouvre que pendant l’enregistrement, pour garder un bon son', 5000), 1600); }
+      if (this.eng.releaseMic && !this.eng.recording) {
+        this.eng.idleMic(1500);
+        // navigateur Android + écouteurs Bluetooth : le micro met les écouteurs en mode « appel » (clic irrégulier,
+        // son haché). L'appli Android enregistre sans ce mode : on la propose (une fois par session)
+        const andWeb = /Android/i.test(navigator.userAgent) && !hasNativeInputs();
+        let shown = false; try { shown = !!sessionStorage.getItem('mmx-bt-app'); } catch { /* */ }
+        if (andWeb && !shown) {
+          try { sessionStorage.setItem('mmx-bt-app', '1'); } catch { /* */ }
+          setTimeout(() => dialog(`<div class="dlg"><h2>Écouteurs Bluetooth</h2><p>Dans le navigateur, Android met tes écouteurs en mode « appel » dès que le micro s’ouvre : le métronome devient irrégulier et le son est haché dans les écouteurs. Tes prises, elles, restent propres.</p><p><b>L’appli MusiMix pour Android</b> enregistre avec le micro du téléphone sans ce mode : clic régulier et bon son dans les écouteurs.</p><div class="actions"><button class="btn ghost" data-close="">Plus tard</button><a class="btn primary" href="https://github.com/musimix-app/musimix-app.github.io/releases/download/android/MusiMix.apk" target="_blank" rel="noopener">Télécharger l’appli</a></div></div>`), 1600);
+        } else if (!silent) setTimeout(() => toast('Écouteurs Bluetooth : le micro ne s’ouvre que pendant l’enregistrement, pour garder un bon son', 5000), 1600);
+      }
     } catch (err) { console.warn('[looper] entrée', err); toast(/permission|NotAllowed/i.test(err?.name + err?.message) ? 'Le micro n’est pas autorisé : autorise-le dans les réglages du navigateur' : 'Entrée impossible à ouvrir : touche-la à nouveau', 5000); }
     this.renderInputs();
   }
