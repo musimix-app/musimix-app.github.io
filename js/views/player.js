@@ -1843,6 +1843,20 @@ export class PlayerView {
     const nPlaced = L.reduce((n, i) => n + lines[i].chords.length, 0);
     if (!this.vdocFromDetect && nText >= 4 && nPlaced < nText * 0.6) { this.scoreChordsWeak = true; return s.doc; }
     this.scoreChordsWeak = false;
+    // accord joué juste avant une phrase (jusqu'à 1,5 s avant le premier mot) : posé sur le premier mot,
+    // pas sur une ligne d'accords à part au-dessus (il paraissait « trop haut »)
+    for (const [nk, cs] of gaps) {
+      const l = lines[L[nk]];
+      const c = cs[cs.length - 1];
+      if (!l || !c) continue;
+      const s0 = l.words?.[0]?.s ?? l.s;
+      if (s0 - c.t > 1.5) continue;
+      const p0 = tokenize(l.text)[0]?.start ?? 0;
+      if (l.chords.length && l.chords[0].pos <= p0) continue; // le premier mot a déjà son accord
+      l.chords.unshift({ ...c, pos: p0 });
+      cs.pop();
+      if (!cs.length) gaps.delete(nk);
+    }
     // lignes d'accords entre les phrases (après le titre de partie s'il y en a un)
     [...gaps.keys()].sort((a, b) => b - a).forEach((k) => {
       const cs = gaps.get(k);
