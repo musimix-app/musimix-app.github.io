@@ -881,7 +881,7 @@ class App extends EventTarget {
     });
   }
 
-  studioDialog() {
+  studioDialog({ install = false } = {}) {
     const st = this.studio;
     const onHttps = location.protocol === 'https:';
     const d = dialog(`<div class="dlg">
@@ -891,7 +891,7 @@ class App extends EventTarget {
       <label class="field">Adresse du Studio <span class="hint">sur le PC : localhost ; sur téléphone ou tablette : l’adresse affichée par le Studio</span>
         <input type="url" data-r="url" value="${esc(st.url)}" placeholder="192.168.1.20"></label>
       <div class="actions" style="justify-content:flex-start"><button class="btn small" data-test>Tester la connexion</button></div>
-      <details><summary><b>Installer le Studio sur le PC (une seule fois)</b></summary>
+      <details${install || (st.state === 'offline' && /Windows NT/.test(navigator.userAgent) && !/Mobile|Android/.test(navigator.userAgent)) ? ' open' : ''}><summary><b>Installer le Studio sur le PC (une seule fois)</b></summary>
         <p style="margin-top:10px"><a class="btn small" href="downloads/musimix-studio.zip" download>${icon('download')} Télécharger MusiMix Studio (Windows)</a></p>
         <ol style="padding-left:1.2em;color:var(--ink-2);display:grid;gap:6px;margin-top:10px">
           <li>Décompresse <b>musimix-studio.zip</b> sur ton PC (par exemple dans Documents).</li>

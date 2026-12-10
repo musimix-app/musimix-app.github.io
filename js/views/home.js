@@ -54,6 +54,7 @@ export class HomeView {
           <p>Qu’est-ce qu’on joue aujourd’hui ?</p>
         </div>
         <div data-r="resume"></div>
+        <div data-r="studio-offer"></div>
         <nav class="home-grid" aria-label="Raccourcis">
           ${ordered(TILES.filter((x) => !x.off && ((x.act !== 'piano' && !x.admin) || this.app.isAdmin))).map((x) => `
             <button class="home-tile c-${x.c}${x.big ? ' big' : ''}" data-act="${x.act}">
@@ -117,7 +118,35 @@ export class HomeView {
     p.title = sy.message || (sy.state === 'reconnect' ? 'Touche pour reprendre la synchro' : 'Synchronisation Google Drive');
   }
 
+  // Sur un PC Windows où le Studio n'a jamais répondu : proposer de l'installer (une carte discrète).
+  renderStudioOffer() {
+    const box = this.el.querySelector('[data-r="studio-offer"]');
+    if (!box) return;
+    const ua = navigator.userAgent;
+    const pc = /Windows NT/.test(ua) && !/Mobile|Android/.test(ua) && !window.Capacitor?.isNativePlatform?.();
+    const st = this.app.studio.state;
+    let later = 0; try { if (st === 'online') localStorage.setItem('mmx-studio-seen', '1'); later = +(localStorage.getItem('mmx-studio-offer') || 0); } catch { /* */ }
+    let seen = false; try { seen = !!localStorage.getItem('mmx-studio-seen'); } catch { /* */ }
+    const show = pc && st === 'offline' && !seen && Date.now() > later;
+    if (!show) { box.innerHTML = ''; return; }
+    if (box.firstChild) return;
+    box.innerHTML = `<div class="studio-offer">
+      <span class="so-ico">${icon('download')}</span>
+      <div class="so-txt"><b>Tu es sur un PC : installe MusiMix Studio</b><small>Séparation voix / instruments de meilleure qualité, paroles calées mot à mot, accords et tempo, préparés automatiquement par ton PC.</small></div>
+      <div class="so-act"><button class="btn primary small" data-so="install">Installer</button><button class="linklike" data-so="later">Plus tard</button><button class="linklike" data-so="never">Ne plus proposer</button></div>
+    </div>`;
+    box.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-so]')?.dataset.so;
+      if (!a) return;
+      e.stopPropagation();
+      if (a === 'install') { this.app.studioDialog({ install: true }); return; }
+      try { localStorage.setItem('mmx-studio-offer', String(a === 'never' ? 8.64e15 : Date.now() + 14 * 86400_000)); } catch { /* */ }
+      box.innerHTML = '';
+    });
+  }
+
   renderStudio() {
+    this.renderStudioOffer();
     const p = this.el.querySelector('[data-act="studio"]');
     const st = this.app.studio.state;
     p.className = 'studio-pill ' + st;
