@@ -8,6 +8,9 @@
 import { db } from './db.js';
 
 const DEFAULT_URL = 'http://localhost:8765';
+/** Dernière version du Studio publiée sur le site (téléchargement et mise à jour depuis l'appli). */
+export const STUDIO_LATEST = '1.2.0';
+export const newer = (a = '0', b = '0') => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
 export class Studio extends EventTarget {
   constructor() {
@@ -137,6 +140,18 @@ export class Studio extends EventTarget {
     const name = decodeURIComponent((r.headers.get('content-disposition') || '').match(/filename\*?=(?:UTF-8'')?"?([^";]+)/)?.[1] || 'pack.zip');
     return new File([await r.blob()], name, { type: 'application/zip' });
   }
+
+  /** Réglages du PC (Studio 1.2+, seulement depuis le PC du Studio). */
+  async control(path, fields = {}) {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    const r = await fetchT(this.url + path, { method: 'POST', body: fd }, 120000);
+    if (!r.ok) throw new Error(await errText(r));
+    return r.json();
+  }
+  setAutostart(on) { return this.control('/api/autostart', { on: on ? '1' : '0' }); }
+  update() { return this.control('/api/update'); }
+  get canControl() { return this.mode === 'direct' && this.state === 'online' && !!this.info?.control && /localhost|127\.0\.0\.1/.test(this.url); }
 
   async list() {
     if (this.mode === 'bridge') return this.bridge.call('list');

@@ -2,7 +2,7 @@
 
 import { db, persistStorage, storageEstimate } from './db.js';
 import { Engine } from './engine.js';
-import { Studio } from './studio.js';
+import { Studio , studioInstallable, STUDIO_LATEST, newer } from './studio.js';
 import { Sync, DEFAULT_CLIENT_ID } from './sync.js';
 import { QUALITIES, modelInfo, isMobileDevice, isPhone } from './separate.js';
 import { prepareSong } from './prepare.js';
@@ -900,11 +900,13 @@ class App extends EventTarget {
 
   studioDialog({ install = false } = {}) {
     const st = this.studio;
+    const winPc = studioInstallable();
     const onHttps = location.protocol === 'https:';
     const d = dialog(`<div class="dlg">
       <h2>MusiMix Studio</h2>
       <p>Le Studio est un petit programme pour ton PC. Il prépare chaque morceau tout seul : séparation voix et instruments (moteur d’Ultimate Vocal Remover + Demucs), paroles synchronisées mot à mot, accords, tempo.</p>
       <div class="callout" data-r="state"></div>
+      <div data-r="ctl"></div>
       <label class="field">Adresse du Studio <span class="hint">sur le PC : localhost ; sur téléphone ou tablette : l’adresse affichée par le Studio</span>
         <input type="url" data-r="url" value="${esc(st.url)}" placeholder="192.168.1.20"></label>
       <div class="actions" style="justify-content:flex-start"><button class="btn small" data-test>Tester la connexion</button></div>
@@ -918,7 +920,49 @@ class App extends EventTarget {
         ${onHttps ? '<p class="note">Sur téléphone, une petite fenêtre du Studio s’ouvre pendant la préparation : laisse-la ouverte.</p>' : ''}
       </details>
       <div class="actions"><button class="btn primary" data-close="">Fermer</button></div></div>`);
+    const ctl = d.el.querySelector('[data-r="ctl"]');
+    const paintCtl = () => {
+      if (st.canControl) {
+        const old = newer(STUDIO_LATEST, st.info?.version);
+        ctl.innerHTML = `<div class="opt-row"><span>Démarrer avec Windows<br><small class="note">le Studio se lance tout seul, fenêtre réduite, quand tu allumes le PC</small></span><label class="switch"><input type="checkbox" data-auto ${st.info?.autostart ? 'checked' : ''}><i></i></label></div>
+          <p class="note">Studio ${esc(st.info?.version || '?')}${old ? ` · <b>version ${STUDIO_LATEST} disponible</b>` : ' · à jour'}</p>
+          ${old ? `<div class="actions" style="justify-content:flex-start"><button class="btn small primary" data-upd>${icon('download')} Mettre à jour le Studio</button></div>` : ''}`;
+      } else if (st.state === 'online' && st.mode === 'direct' && /localhost|127\.0\.0\.1/.test(st.url) && newer(STUDIO_LATEST, st.info?.version)) {
+        ctl.innerHTML = `<p class="note"><b>Studio ${STUDIO_LATEST} disponible.</b> Ta version (${esc(st.info?.version || 'ancienne')}) ne sait pas se mettre à jour toute seule : télécharge-le une dernière fois ci-dessous, extrais-le par-dessus l’ancien dossier, puis relance « MusiMix Studio.bat ». Ensuite, tout se fera d’ici.</p>`;
+      } else if (st.state !== 'online' && st.mode === 'direct' && winPc) {
+        ctl.innerHTML = `<div class="actions" style="justify-content:flex-start"><a class="btn small primary" href="musimix-studio://start" data-launch>${icon('play')} Démarrer le Studio</a></div>
+          <p class="note">Windows peut te demander d’ouvrir « MusiMix Studio » : accepte (coche « toujours autoriser »). Si rien ne se passe, le Studio n’est pas encore installé sur ce PC (ou il date d’avant la version 1.2) : voir ci-dessous.</p>`;
+      } else ctl.innerHTML = '';
+    };
+    ctl.addEventListener('change', async (e) => {
+      const c = e.target.closest('[data-auto]');
+      if (!c) return;
+      try { const r = await st.setAutostart(c.checked); st.info = { ...st.info, autostart: r.autostart }; toast(r.autostart ? 'Le Studio démarrera avec Windows' : 'Le Studio ne démarrera plus avec Windows'); } catch (err) { c.checked = !c.checked; toast(explain(err), 6000); }
+    });
+    ctl.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-launch]')) {
+        // le Studio met quelques secondes à démarrer : on le guette
+        let n = 0;
+        const t = setInterval(async () => { if ((await st.check()) === 'online' || ++n > 20) { clearInterval(t); show(); } }, 1500);
+        return;
+      }
+      const b = e.target.closest('[data-upd]');
+      if (!b) return;
+      b.disabled = true; b.textContent = 'Mise à jour…';
+      try {
+        const r = await st.update();
+        toast(r.install ? 'Mise à jour téléchargée : le Studio réinstalle ce qui a changé (quelques minutes), puis redémarre' : 'Mise à jour installée : le Studio redémarre…', 8000);
+        let n = 0;
+        const t = setInterval(async () => {
+          n++;
+          if ((await st.check()) === 'online' && !newer(STUDIO_LATEST, st.info?.version)) { clearInterval(t); toast(`Studio ${st.info.version} prêt`); show(); }
+          else if (n > 400) { clearInterval(t); show(); }
+          else show();
+        }, 3000);
+      } catch (err) { toast(explain(err), 7000); b.disabled = false; b.textContent = 'Mettre à jour le Studio'; }
+    });
     const show = () => {
+      paintCtl();
       const s = d.el.querySelector('[data-r="state"]');
       if (st.mode === 'bridge') s.innerHTML = '<b>Connexion par fenêtre.</b> Depuis ce téléphone, le Studio s’ouvrira dans une petite fenêtre au moment de préparer un morceau.';
       else if (st.state === 'online') s.innerHTML = `<b>Connecté.</b> ${esc(st.info?.device || '')} ${st.info?.gpu ? '· carte graphique : ' + esc(st.info.gpu) : ''}`;
