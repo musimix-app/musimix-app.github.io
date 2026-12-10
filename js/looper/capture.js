@@ -6,7 +6,7 @@ import { openMic } from '../audio-core.js';
 
 const WORKLET = `
 class MmxCap extends AudioWorkletProcessor {
-  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.t = 0; this.holes = 0; this.live = false; }
+  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.t = 0; this.holes = 0; this.live = false; this.run = 0; }
   process(inputs) {
     const ch = inputs[0];
     if (ch && ch.length) {
@@ -14,10 +14,12 @@ class MmxCap extends AudioWorkletProcessor {
       if (this.n === 0) this.t = currentFrame;
       let any = false;
       for (let i = 0; i < len; i++) { let v = 0; for (let c = 0; c < ch.length; c++) v += ch[c][i]; if (v !== 0) any = true; this.buf[this.n++] = v / ch.length; }
-      // un vrai micro n'est jamais à zéro pile : un bloc tout à zéro = son du micro arrivé en retard (trou)
-      if (any) this.live = true; else if (this.live) this.holes += len;
+      // un vrai micro n'est jamais à zéro pile : une courte coupure à zéro (moins de 0,4 s) au milieu du son
+      // = son du micro arrivé en retard (trou). Les longs silences à zéro (micro qui coupe quand on se tait) ne comptent pas.
+      if (any) { if (this.live && this.run > 0 && this.run < sampleRate * 0.4) this.holes += this.run; this.run = 0; this.live = true; }
+      else if (this.live) this.run += len;
       if (this.n >= 2048) { this.port.postMessage({ data: this.buf.slice(0, this.n), frame: this.t, holes: this.holes }); this.n = 0; }
-    } else if (this.live) this.holes += 128;
+    } else if (this.live) this.run += 128;
     return true;
   }
 }
