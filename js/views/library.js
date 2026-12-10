@@ -1,5 +1,6 @@
 // MusiMix — bibliothèque des morceaux et setlists.
 
+import { studioRelevant, studioInstallable } from '../studio.js';
 import { db, uid } from '../db.js';
 import { esc, icon, fmtTime, openMenu, toast, confirmBox, dialog } from '../ui.js';
 import { exportPack, download, prepStatus, sepInfo, SEP_NAMES } from '../songs.js';
@@ -80,6 +81,8 @@ export class LibraryView {
   renderStudio() {
     const p = this.el.querySelector('[data-act="studio"]');
     const st = this.app.studio.state;
+    // inutile d'afficher « Studio éteint » là où il ne peut pas s'installer et n'a jamais été réglé
+    p.hidden = !studioRelevant(this.app.studio);
     p.className = 'studio-pill ' + st;
     p.querySelector('span').textContent = st === 'online' ? 'Studio connecté' : st === 'offline' ? 'Studio éteint' : 'Studio';
     p.title = st === 'online' ? `Le Studio répond (${this.app.studio.url})` : 'Le Studio prépare automatiquement les morceaux. Clique pour le configurer.';

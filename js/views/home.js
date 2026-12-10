@@ -1,5 +1,6 @@
 // MusiMix — page d'accueil : reprendre le dernier morceau + raccourcis vers les outils.
 
+import { studioRelevant, studioInstallable } from '../studio.js';
 import { db } from '../db.js';
 import { esc, icon, toast } from '../ui.js';
 import { explain } from '../audio-core.js';
@@ -123,7 +124,7 @@ export class HomeView {
     const box = this.el.querySelector('[data-r="studio-offer"]');
     if (!box) return;
     const ua = navigator.userAgent;
-    const pc = /Windows NT/.test(ua) && !/Mobile|Android/.test(ua) && !window.Capacitor?.isNativePlatform?.();
+    const pc = studioInstallable() && !!ua;
     const st = this.app.studio.state;
     let later = 0; try { if (st === 'online') localStorage.setItem('mmx-studio-seen', '1'); later = +(localStorage.getItem('mmx-studio-offer') || 0); } catch { /* */ }
     let seen = false; try { seen = !!localStorage.getItem('mmx-studio-seen'); } catch { /* */ }
@@ -149,6 +150,8 @@ export class HomeView {
     this.renderStudioOffer();
     const p = this.el.querySelector('[data-act="studio"]');
     const st = this.app.studio.state;
+    // inutile d'afficher « Studio éteint » là où il ne peut pas s'installer et n'a jamais été réglé
+    p.hidden = !studioRelevant(this.app.studio);
     p.className = 'studio-pill ' + st;
     p.querySelector('span').textContent = st === 'online' ? 'Studio connecté' : st === 'offline' ? 'Studio éteint' : 'Studio';
     p.title = st === 'online' ? `Le Studio répond (${this.app.studio.url})` : 'Le Studio prépare automatiquement les morceaux. Clique pour le configurer.';

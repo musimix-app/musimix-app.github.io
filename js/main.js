@@ -660,7 +660,7 @@ class App extends EventTarget {
     const f = el.querySelector('form');
     // Studio joignable : c'est lui qui sépare (sur téléphone, par la petite fenêtre-passerelle)
     const st = this.studio;
-    const viaStudio = () => st.state === 'online' || st.mode === 'bridge';
+    const viaStudio = () => (st.state === 'online' || st.mode === 'bridge') && st.info?.device !== 'Processeur';
     st.check().then(() => info()).catch(() => {});
     const info = async () => {
       el.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', b.dataset.q === quality));

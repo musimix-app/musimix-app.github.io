@@ -154,8 +154,8 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
 /** Le Studio peut-il travailler maintenant ? (direct : il a répondu ; téléphone : fenêtre-passerelle ouverte) */
 export function studioReady(studio) {
   if (!studio) return false;
-  if (studio.mode === 'bridge') return !!studio.bridge && !studio.bridge.win?.closed;
-  return studio.state === 'online';
+  if (studio.mode === 'bridge') return !!studio.bridge && !studio.bridge.win?.closed && studio.info?.device !== 'Processeur';
+  return studio.state === 'online' && studio.info?.device !== 'Processeur';
 }
 
 const STUDIO_KINDS = { vocals: 'vocals', drums: 'drums', bass: 'bass', guitar: 'guitar', piano: 'piano', other: 'other', instrumental: 'instrumental' };
@@ -175,6 +175,8 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
     if (studio.mode === 'bridge') await studio.openBridge();
     else if ((await studio.check()) !== 'online') return null;
   } catch { return null; }
+  // Studio sans carte graphique (PC AMD, Intel…) : l'appli sépare mieux elle-même, sur la carte, par le navigateur
+  if (studio.info?.device === 'Processeur') return null;
   zip = await studio.prepare(file, fields, (st) => {
     onProgress({ progress: 0.02 + 0.88 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || (st.status === 'queued' ? 'en attente…' : 'préparation…')}` });
   }, { signal });

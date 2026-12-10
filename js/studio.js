@@ -200,3 +200,34 @@ function fetchT(url, opts, ms) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Carte graphique NVIDIA sur cet appareil ? (nom de la carte donné par WebGL ; null si le navigateur le cache) */
+export function hasNvidia() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    const r = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+    if (!r) return null;
+    return /nvidia|geforce|quadro|rtx|gtx/i.test(r);
+  } catch { return null; }
+}
+
+/** Le Studio peut-il s'installer sur cet appareil ? (PC Windows avec carte NVIDIA) */
+export function studioInstallable() {
+  const ua = navigator.userAgent;
+  if (!/Windows NT/.test(ua) || /Mobile|Android/.test(ua) || window.Capacitor?.isNativePlatform?.()) return false;
+  return hasNvidia() !== false;
+}
+
+/** Afficher le bouton « Studio » ? Oui s'il répond, s'il a été réglé (adresse d'un PC), ou s'il peut s'installer ici. */
+export function studioRelevant(studio) {
+  if (studio.state === 'online' || studio.mode === 'bridge' || studio.bridge) return true;
+  if (studio.url && studio.url !== DEFAULT_URL) return true;
+  try { if (localStorage.getItem('mmx-studio-seen')) return true; } catch { /* */ }
+  return studioInstallable();
+}
+
+/** Confier la séparation au Studio ? Seulement s'il calcule sur une carte graphique (sinon l'appli fait mieux). */
+export function studioUsesGpu(studio) {
+  return studio.info?.device === 'GPU' || (!!studio.info?.gpu && studio.info?.device !== 'Processeur');
+}
