@@ -9,6 +9,7 @@ import { decodeAt, encodeWav } from './wav.js';
 import { encodeOpus, opusSupported } from './opus.js';
 import { addSeparatedStems } from './songs.js';
 import { levelOf } from './levels.js';
+import { readZip } from './zip.js';
 
 const ORT_WASM = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/';
 const KIND = { vocals: 'vocals', drums: 'drums', bass: 'bass', guitar: 'guitar', piano: 'piano', other: 'other' };
@@ -63,12 +64,19 @@ export async function modelInfo(quality) {
  * Sépare la piste « Morceau » d'un morceau et l'enregistre avec ses nouvelles pistes.
  * onProgress({ progress 0..1, message })
  */
-export async function separateSong(songId, { quality = 'best', keep = true, onProgress = () => {}, signal } = {}) {
+export async function separateSong(songId, { quality = 'best', keep = true, onProgress = () => {}, signal, studio = null } = {}) {
   const song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
   const src = song.stems.find((s) => s.kind === 'mix') || song.stems[0];
   const blob = src && (await db.getBlob(src.blobId));
   if (!blob) throw new Error('Pas de fichier audio à séparer');
+
+  // Studio joignable (PC) : c'est lui qui sépare, quelle que soit la qualité demandée (plus rapide et plus propre).
+  if (studio && studioReady(studio)) {
+    const r = await separateWithStudio(studio, song, src, blob, { quality, keep, onProgress, signal });
+    if (r) return r;
+    onProgress({ progress: 0, message: 'Studio injoignable : séparation dans l’appli' });
+  }
 
   const { Separator } = await loadLib();
   let q = QUALITIES[quality] || QUALITIES.best;
@@ -138,6 +146,52 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
   const fresh = await db.getSong(songId);  // l'utilisateur a pu modifier le morceau pendant ce temps
   const qKey = Object.keys(QUALITIES).find((k) => QUALITIES[k] === q);
   await addSeparatedStems(fresh, out, src.id, q.vocal ? `${q.model} + ${q.vocal.model} (expert)` : q.model, { keep, quality: qKey });
+  await db.putSong(fresh);
+  return fresh;
+}
+
+/** Le Studio peut-il travailler maintenant ? (direct : il a répondu ; téléphone : fenêtre-passerelle ouverte) */
+export function studioReady(studio) {
+  if (!studio) return false;
+  if (studio.mode === 'bridge') return !!studio.bridge && !studio.bridge.win?.closed;
+  return studio.state === 'online';
+}
+
+const STUDIO_KINDS = { vocals: 'vocals', drums: 'drums', bass: 'bass', guitar: 'guitar', piano: 'piano', other: 'other', instrumental: 'instrumental' };
+
+/**
+ * Séparation faite par MusiMix Studio sur le PC : l'audio y part, les pistes reviennent et s'ajoutent
+ * comme une nouvelle version (paroles, accords et réglages du morceau ne bougent pas).
+ * Renvoie null si le Studio n'a pas pu être joint avant l'envoi (l'appli sépare alors elle-même).
+ */
+async function separateWithStudio(studio, song, src, blob, { quality, keep, onProgress, signal }) {
+  onProgress({ progress: 0.01, message: 'Envoi au Studio (PC)…' });
+  const file = new File([blob], src.name || 'morceau', { type: blob.type || 'audio/mpeg' });
+  const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : 'best' };
+  let zip;
+  try {
+    if (studio.mode === 'bridge') await studio.openBridge();
+    else if ((await studio.check()) !== 'online') return null;
+  } catch { return null; }
+  zip = await studio.prepare(file, fields, (st) => {
+    onProgress({ progress: 0.02 + 0.88 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || (st.status === 'queued' ? 'en attente…' : 'préparation…')}` });
+  }, { signal });
+  onProgress({ progress: 0.92, message: 'Réception des pistes…' });
+  const files = await readZip(zip);
+  const byName = new Map(files.map((f) => [f.name.split('/').pop(), f]));
+  let meta = {};
+  try { meta = JSON.parse(await byName.get('song.json').text()); } catch { /* */ }
+  const out = [];
+  for (const [k, name] of Object.entries(meta.stems || {})) {
+    const kind = STUDIO_KINDS[k];
+    const f = byName.get(name);
+    if (!kind || !f) continue;
+    const b = await f.blob();
+    out.push({ kind, blob: b.type ? b : new Blob([b], { type: 'audio/mpeg' }), name: `${k}.mp3` });
+  }
+  if (!out.length) throw new Error('Le Studio n’a renvoyé aucune piste séparée.');
+  const fresh = await db.getSong(song.id);
+  await addSeparatedStems(fresh, out, src.id, `studio: ${meta.analysis?.notes?.match(/Séparation : ([^·]+)/)?.[1]?.trim() || 'Roformer + Demucs'}`, { keep, quality: 'other' });
   await db.putSong(fresh);
   return fresh;
 }

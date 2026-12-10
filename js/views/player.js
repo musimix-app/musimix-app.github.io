@@ -3003,6 +3003,7 @@ export class PlayerView {
           <span class="row-r"><button type="button" class="btn small" data-sv="use">Écouter celle-ci</button><button type="button" class="icon-btn" data-sv="del" aria-label="Supprimer cette version">${icon('trash')}</button></span></li>`).join('')}
       </ul>` : '<p class="note">Les pistes de ce morceau ne sont pas encore séparées.</p>'}
       <h3 class="prep-h">${cur ? 'Refaire une séparation' : 'Séparer'}</h3>
+      ${this.app.studio?.state === 'online' || this.app.studio?.mode === 'bridge' ? '<p class="note"><b>Studio connecté :</b> la séparation sera faite par ton PC, quelle que soit la qualité choisie.</p>' : ''}
       <div class="sep-redo">
         <button type="button" class="prep-act" data-q="fast">${tag('fast')}<span><b>Rapide</b><small>quelques minutes</small></span></button>
         <button type="button" class="prep-act" data-q="best">${tag('best')}<span><b>Max</b><small>carte graphique (PC)</small></span></button>

@@ -631,7 +631,7 @@ class App extends EventTarget {
     const hasChords = song.doc?.lines?.some((l) => l.chords?.length);
     const d = dialog(`<form method="dialog">
       <h2>${sepOnly ? 'Refaire la séparation' : 'Tout préparer'}</h2>
-      <p>Directement dans ce navigateur, sans le Studio. Le morceau d’origine reste disponible dans le mixage.</p>
+      <p data-r="where">Directement dans ce navigateur. Le morceau d’origine reste disponible dans le mixage.</p>
       <div class="two">
         <label class="field">Titre<input type="text" name="title" value="${esc(song.title || '')}"></label>
         <label class="field">Artiste<input type="text" name="artist" value="${esc(song.artist || '')}"></label>
@@ -658,14 +658,26 @@ class App extends EventTarget {
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-go>Préparer</button></div></form>`);
     const el = d.el;
     const f = el.querySelector('form');
+    // Studio joignable : c'est lui qui sépare (sur téléphone, par la petite fenêtre-passerelle)
+    const st = this.studio;
+    const viaStudio = () => st.state === 'online' || st.mode === 'bridge';
+    st.check().then(() => info()).catch(() => {});
     const info = async () => {
       el.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
       const on = f.separate.checked;
-      el.querySelector('[data-r="qrow"]').hidden = !on;
-      const kr = el.querySelector('[data-r="keeprow"]'); if (kr) kr.hidden = !on;
       const box = el.querySelector('[data-r="info"]');
+      const studioOn = on && viaStudio();
+      el.querySelector('[data-r="where"]').innerHTML = studioOn
+        ? 'La séparation est faite par <b>MusiMix Studio</b> sur ton PC ; le reste ici. Le morceau d’origine reste disponible dans le mixage.'
+        : 'Directement dans ce navigateur. Le morceau d’origine reste disponible dans le mixage.';
+      el.querySelector('[data-r="qrow"]').hidden = !on || studioOn;
+      const kr = el.querySelector('[data-r="keeprow"]'); if (kr) kr.hidden = !on;
       box.hidden = !on;
       if (!on) return;
+      if (studioOn) {
+        box.innerHTML = `<b>Par le Studio de ton PC</b>${st.info?.gpu ? ` (carte graphique ${esc(st.info.gpu)})` : ''} : voix séparée par Roformer, puis 6 pistes avec Demucs. Quelques minutes, au lieu de très long ici. La nouvelle version s’ajoute, rien n’est effacé.${st.mode === 'bridge' ? ' Une petite fenêtre du Studio va s’ouvrir : laisse-la ouverte.' : ''}`;
+        return;
+      }
       try {
         const m = await modelInfo(quality);
         if (!m.usable) { box.innerHTML = m.mobile ? '<b>« Max » et « Pro » : sur le PC seulement.</b> Sur téléphone ou tablette, ces gros modèles saturent la puce graphique (jusqu’à faire redémarrer l’appareil). Ici, mode Rapide sur le processeur ; ou sépare sur le PC, le résultat arrive par la synchro.' : '<b>Qualité « Max » et « Pro » indisponibles ici :</b> ce navigateur n’a pas accès à la carte graphique (WebGPU). Utilise Chrome sur le PC, ou le mode Rapide.'; return; }
@@ -706,6 +718,8 @@ class App extends EventTarget {
       }
       if (e.target.closest('[data-go]')) {
         e.preventDefault();
+        // sur téléphone, la fenêtre du Studio doit s'ouvrir pendant le clic (sinon le navigateur la bloque)
+        if (f.separate.checked && st.mode === 'bridge') st.openBridge().catch(() => {});
         let sheet = f.sheet.value, lrc = f.lrc.value;
         // un LRC collé par erreur dans « Ta grille » est reconnu
         if (!lrc.trim() && looksLikeLRC(sheet)) { lrc = sheet; sheet = ''; }
@@ -749,7 +763,7 @@ class App extends EventTarget {
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
     try {
       const { report } = await prepareSong(song.id, {
-        ...opts, signal: ctrl.signal,
+        ...opts, signal: ctrl.signal, studio: this.studio,
         onProgress: (s) => { job.progress = s.progress ?? job.progress; job.message = s.message || job.message; if (s.step) job.step = s.step; this.dispatchEvent(new Event('jobs')); },
       });
       this.jobs.delete(key);

@@ -18,7 +18,7 @@ function pickLyrics(results, duration) {
   return best || null;
 }
 
-export async function prepareSong(songId, { separate = true, quality = 'best', keepSep = true, lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
+export async function prepareSong(songId, { separate = true, studio = null, quality = 'best', keepSep = true, lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
   const report = { separated: false, lyrics: null, chords: 0, bpm: null, key: null };
   let song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
@@ -30,7 +30,7 @@ export async function prepareSong(songId, { separate = true, quality = 'best', k
   const span = separate ? 0.75 : 0;
   if (separate) {
     report.kept = keepSep && song.stems.some((x) => x.sep);
-    song = await separateSong(songId, { quality, keep: keepSep, signal, onProgress: (p) => onProgress({ step: 'sep', progress: p.progress * span, message: p.message }) });
+    song = await separateSong(songId, { quality, keep: keepSep, signal, studio, onProgress: (p) => onProgress({ step: 'sep', progress: p.progress * span, message: p.message }) });
     report.separated = true;
     report.sepQuality = song.separation?.quality;
   }
