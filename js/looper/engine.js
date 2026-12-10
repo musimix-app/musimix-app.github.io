@@ -300,15 +300,18 @@ export class LoopEngine extends EventTarget {
     this.changed();
   }
   async upgrade(t, rec, to, kind, mult = 1) {
+    const lost = this._lost || 0; this._lost = 0;
+    const warn = () => { if (lost > 0.05) this.emit('error', `Le téléphone a perdu ${lost < 1 ? Math.round(lost * 1000) + ' ms' : lost.toFixed(1) + ' s'} de son du micro pendant cette prise (petits trous).${this.btSeen ? ' Les écouteurs Bluetooth en sont souvent la cause : essaie avec des écouteurs à fil.' : ' Ferme les autres applis et recommence.'}`); };
     const hq = await this.hqTake();
-    if (!hq || !this.tracks.includes(t)) return;
+    if (!hq || !this.tracks.includes(t)) { if (hq?.direct || this.inputHandle?.kind === 'web') warn(); return; }
     // la prise 24 bits doit tomber exactement sur la prise analysée (16 bits) : sinon la boucle se décale
     // (début trop tard, blanc à la fin). On la cale dessus ; si elles ne se ressemblent pas, on garde la 16 bits.
     const ref = kind === 'first' ? this.first?.x : this.render(rec.chunks, rec.from, to);
     let x = this.render([hq], rec.from, to);
-    if (!this.hasSound(x) || !ref) return;
+    if (!this.hasSound(x) || !ref) { if (hq.direct) warn(); return; }
     const { lag, score } = envLag(ref, x, this.ctx.sampleRate, 1.5);
-    if (score < 0.6) return;
+    // prise analysée trouée : elle ressemble moins à la prise directe, on accepte un peu moins
+    if (score < (hq.direct ? 0.45 : 0.6)) { if (hq.direct) warn(); return; }
     if (Math.abs(lag) > 0.004) x = this.render([{ ...hq, t: hq.t - lag }], rec.from, to);
     if (kind === 'first') {
       if (!this.first) return;
@@ -335,7 +338,9 @@ export class LoopEngine extends EventTarget {
     this.recording = null;
     // son du micro perdu pendant la prise (le téléphone n'a pas suivi) : on le dit, plutôt qu'une prise trouée sans explication
     const lost = ((this.inputHandle?.holes || 0) - (this._holes0 || 0)) / (this.inputHandle?.rate || 48000);
-    if (lost > 0.05) this.emit('error', `Le téléphone a perdu ${lost < 1 ? Math.round(lost * 1000) + ' ms' : lost.toFixed(1) + ' s'} de son du micro pendant cette prise (petits trous).${this.btSeen ? ' Les écouteurs Bluetooth en sont souvent la cause : essaie avec des écouteurs à fil.' : ' Ferme les autres applis et recommence.'}`);
+    // une prise directe va remplacer celle-ci (sans trous) : on ne prévient que si elle échoue (voir upgrade)
+    this._lost = lost;
+    if (lost > 0.05 && !this._hq) this.emit('error', `Le téléphone a perdu ${lost < 1 ? Math.round(lost * 1000) + ' ms' : lost.toFixed(1) + ' s'} de son du micro pendant cette prise (petits trous).${this.btSeen ? ' Les écouteurs Bluetooth en sont souvent la cause : essaie avec des écouteurs à fil.' : ' Ferme les autres applis et recommence.'}`);
     this.idleMic(400);
     if (rec.kind === 'first') return this.finishFirst(rec, to);
     if (rec.kind === 'metro') return this.finishMetro(rec, to);

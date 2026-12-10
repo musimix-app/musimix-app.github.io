@@ -190,8 +190,42 @@ async function openWeb(ctx, input, onChunk, onLevel) {
     lv = Math.max(p, lv * 0.8); onLevel?.(lv);
     onChunk?.(data, ctx.sampleRate, frame / ctx.sampleRate - inLat - outLat);
   };
+  // Prise « directe » en parallèle (enregistreur du navigateur, branché sur le micro lui-même) : elle ne passe pas
+  // par le moteur audio, où le son du micro peut prendre du retard et laisser des trous (Android + écouteurs
+  // Bluetooth : un trou de 0,1 s toutes les 0,8 s). Le Looper la cale ensuite sur la prise analysée et la garde.
+  const recMime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => window.MediaRecorder?.isTypeSupported?.(m));
+  let mr = null, parts = [], mrStart = 0;
+  const startRec = () => {
+    if (!recMime || stream.getAudioTracks()[0]?.readyState !== 'live') return;
+    try {
+      parts = [];
+      mr = new MediaRecorder(stream, { mimeType: recMime, audioBitsPerSecond: 256000 });
+      mr.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
+      mr.onstart = () => { mrStart = performance.now(); };
+      mrStart = performance.now();
+      mr.start();
+    } catch (e) { console.warn('[looper] enregistreur', e); mr = null; }
+  };
+  startRec();
   return Object.assign(handle, {
     kind: 'web', rate: ctx.sampleRate, label: tr?.label, note, bt: isBluetooth(tr?.label),
-    async close() { node.port.onmessage = null; try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* */ } stream.getTracks().forEach((t) => t.stop()); },
+    hq: !!recMime,
+    hqStart() { if (!mr || mr.state !== 'recording') startRec(); },
+    /** Arrête l'enregistreur et rend { data (mono), rate, t } ; t approximatif, recalé ensuite par le Looper. */
+    async hqStop() {
+      const r = mr; mr = null;
+      if (!r || r.state === 'inactive') return null;
+      const t0 = mrStart;
+      const done = new Promise((res) => { r.onstop = res; });
+      r.stop(); await done;
+      const blob = new Blob(parts, { type: recMime }); parts = [];
+      startRec(); // prêt pour la prise suivante
+      if (!blob.size) return null;
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      const n = buf.length, data = new Float32Array(n);
+      for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) data[i] += d[i] / buf.numberOfChannels; }
+      return { data, rate: buf.sampleRate, t: heardFromPerf(ctx, t0) - inLat - outLat, direct: true };
+    },
+    async close() { try { if (mr && mr.state !== 'inactive') mr.stop(); } catch { /* */ } mr = null; node.port.onmessage = null; try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* */ } stream.getTracks().forEach((t) => t.stop()); },
   });
 }
