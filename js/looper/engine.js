@@ -278,7 +278,7 @@ export class LoopEngine extends EventTarget {
   }
 
   /** Qualité studio dans l'appli : la couche est refaite en 24 bits dès que le fichier est lu. */
-  hqStart() { if (this.inputHandle?.hq) { this._hq = true; this.inputHandle.hqStart(); } else this._hq = false; }
+  hqStart() { this._holes0 = this.inputHandle?.holes || 0; if (this.inputHandle?.hq) { this._hq = true; this.inputHandle.hqStart(); } else this._hq = false; }
   async hqTake() {
     if (!this._hq || !this.inputHandle?.hq) return null;
     this._hq = false;
@@ -333,6 +333,9 @@ export class LoopEngine extends EventTarget {
     // toujours en retard : on s'arrête à ce qui est arrivé (plutôt qu'une fin de boucle muette)
     if (rec.chunks.length && cover() < to - 0.01) to = Math.max(rec.from + 0.5, cover());
     this.recording = null;
+    // son du micro perdu pendant la prise (le téléphone n'a pas suivi) : on le dit, plutôt qu'une prise trouée sans explication
+    const lost = ((this.inputHandle?.holes || 0) - (this._holes0 || 0)) / (this.inputHandle?.rate || 48000);
+    if (lost > 0.05) this.emit('error', `Le téléphone a perdu ${lost < 1 ? Math.round(lost * 1000) + ' ms' : lost.toFixed(1) + ' s'} de son du micro pendant cette prise (petits trous).${this.btSeen ? ' Les écouteurs Bluetooth en sont souvent la cause : essaie avec des écouteurs à fil.' : ' Ferme les autres applis et recommence.'}`);
     this.idleMic(400);
     if (rec.kind === 'first') return this.finishFirst(rec, to);
     if (rec.kind === 'metro') return this.finishMetro(rec, to);

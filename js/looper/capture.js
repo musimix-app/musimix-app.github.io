@@ -6,15 +6,18 @@ import { openMic } from '../audio-core.js';
 
 const WORKLET = `
 class MmxCap extends AudioWorkletProcessor {
-  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.t = 0; }
+  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.t = 0; this.holes = 0; this.live = false; }
   process(inputs) {
     const ch = inputs[0];
     if (ch && ch.length) {
       const len = ch[0].length;
       if (this.n === 0) this.t = currentFrame;
-      for (let i = 0; i < len; i++) { let v = 0; for (let c = 0; c < ch.length; c++) v += ch[c][i]; this.buf[this.n++] = v / ch.length; }
-      if (this.n >= 2048) { this.port.postMessage({ data: this.buf.slice(0, this.n), frame: this.t }); this.n = 0; }
-    }
+      let any = false;
+      for (let i = 0; i < len; i++) { let v = 0; for (let c = 0; c < ch.length; c++) v += ch[c][i]; if (v !== 0) any = true; this.buf[this.n++] = v / ch.length; }
+      // un vrai micro n'est jamais à zéro pile : un bloc tout à zéro = son du micro arrivé en retard (trou)
+      if (any) this.live = true; else if (this.live) this.holes += len;
+      if (this.n >= 2048) { this.port.postMessage({ data: this.buf.slice(0, this.n), frame: this.t, holes: this.holes }); this.n = 0; }
+    } else if (this.live) this.holes += 128;
     return true;
   }
 }
@@ -145,7 +148,10 @@ async function openNative(ctx, input, onChunk, onLevel) {
 const workletReady = new WeakMap();
 async function openWeb(ctx, input, onChunk, onLevel) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Ce navigateur ne donne pas accès au micro');
-  const ask = (deviceId) => openMic({ deviceId: deviceId || null, exact: !!deviceId, audio: { channelCount: 2, latency: 0 } });
+  // Android : demander la latence minimale au micro le fait « décrocher » (trous de 0,1 à 0,2 s dans les prises),
+  // surtout avec des écouteurs Bluetooth ; le retard normal est mesuré et compensé de toute façon
+  const android0 = /Android/i.test(navigator.userAgent);
+  const ask = (deviceId) => openMic({ deviceId: deviceId || null, exact: !!deviceId, audio: android0 ? { channelCount: 1 } : { channelCount: 2, latency: 0 } });
   let stream = await ask(input.deviceId);
   let note = null;
   // « Micro » par défaut : sur Android il prend les écouteurs Bluetooth s'il y en a (même quand leur nom ne le dit pas) :
@@ -174,14 +180,16 @@ async function openWeb(ctx, input, onChunk, onLevel) {
   const inLat = Math.min(0.08, tr?.getSettings?.().latency || 0.01);
   const outLat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
   let lv = 0;
+  const handle = { holes: 0 };
   node.port.onmessage = (e) => {
     const { data, frame } = e.data;
+    handle.holes = e.data.holes || 0;
     let p = 0; for (let i = 0; i < data.length; i += 4) p = Math.max(p, Math.abs(data[i]));
     lv = Math.max(p, lv * 0.8); onLevel?.(lv);
     onChunk?.(data, ctx.sampleRate, frame / ctx.sampleRate - inLat - outLat);
   };
-  return {
+  return Object.assign(handle, {
     kind: 'web', rate: ctx.sampleRate, label: tr?.label, note, bt: isBluetooth(tr?.label),
     async close() { node.port.onmessage = null; try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* */ } stream.getTracks().forEach((t) => t.stop()); },
-  };
+  });
 }
