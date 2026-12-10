@@ -904,7 +904,7 @@ class App extends EventTarget {
     const onHttps = location.protocol === 'https:';
     const d = dialog(`<div class="dlg">
       <h2>MusiMix Studio</h2>
-      <p>Le Studio est un petit programme pour ton PC. Il prépare chaque morceau tout seul : séparation voix et instruments (moteur d’Ultimate Vocal Remover + Demucs), paroles synchronisées mot à mot, accords, tempo.</p>
+      <p>Le Studio est un petit programme pour ton PC. Il prépare chaque morceau tout seul : séparation voix et instruments avec les modèles Roformer du mode Pro, sur ta carte graphique, paroles synchronisées mot à mot, accords, tempo.</p>
       <div class="callout" data-r="state"></div>
       <div data-r="ctl"></div>
       <label class="field">Adresse du Studio <span class="hint">sur le PC : localhost ; sur téléphone ou tablette : l’adresse affichée par le Studio</span>
