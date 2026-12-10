@@ -86,6 +86,20 @@ with sync_playwright() as p:
     check('Contexte audio partagé (accords)', same)
     msg = pg.evaluate("import('/js/audio-core.js').then((m) => m.explain({ name: 'NotReadableError', message: 'x' }))")
     check('Messages d’erreur clairs', 'autre appli' in msg, msg[:60])
+    # synchro : renouvellement silencieux seulement quand c'est sans risque, sans écran d'accord
+    r = pg.evaluate("""async () => {
+      const sy = window.musimix?.sync; if (!sy) return 'pas de sync';
+      const out = []; let went = 0; sy.connect = async () => { went++; };
+      localStorage.setItem('musimix-gdrive', JSON.stringify({ enabled: true, token: 'x', exp: 0, email: 'a@b.c' }));
+      location.hash = '#/looper'; await new Promise((r) => setTimeout(r, 300));
+      out.push(sy.renewSilently());                       // écran de travail : non
+      location.hash = '#/'; await new Promise((r) => setTimeout(r, 300));
+      out.push(sy.renewSilently());                       // accueil : oui
+      out.push(sy.renewSilently());                       // déjà tenté il y a moins de 10 min : non
+      localStorage.removeItem('musimix-gdrive');
+      return out.join(',') + ',' + went;
+    }""")
+    check('Synchro : reconnexion silencieuse prudente', r == 'false,true,false,1', r)
     pg.goto(URL + '/guide-r20.html'); time.sleep(1)
     check('Guide R20', 'Zoom R20' in pg.inner_text('h1'))
     b.close()

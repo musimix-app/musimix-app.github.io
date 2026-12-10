@@ -8,7 +8,9 @@
 // Règle : pour chaque morceau, la version la plus récente gagne (updatedAt, ou date de suppression).
 //
 // Connexion : OAuth Google « implicite » par redirection (pas de serveur). Le jeton dure 1 h ;
-// à l'ouverture de l'appli, s'il a expiré, un aller-retour éclair chez Google le renouvelle.
+// quand il a expiré, un aller-retour éclair chez Google le renouvelle sans rien demander : à
+// l'ouverture de l'appli, et aussi quand on revient dessus ou qu'une synchro attend, à condition
+// de ne rien interrompre (pas de lecture, pas d'écran de travail ouvert). Au plus une fois par 10 min.
 
 import { db, dbEvents } from './db.js';
 import { mergeSeparations } from './songs.js';
@@ -91,18 +93,40 @@ export class Sync extends EventTarget {
     }
     dbEvents.addEventListener('change', () => this.schedule());
     window.addEventListener('online', () => this.schedule(500));
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.schedule(1500); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (this.enabled && !this.tokenValid() && this.renewSilently()) return;
+      this.schedule(1500);
+    });
     if (!this.enabled) { this.set('off'); return false; }
     if (!(await this.clientId())) { this.set('noconfig'); return false; }
     if (this.tokenValid()) { this.schedule(800); return false; }
-    // jeton expiré : renouvellement silencieux, une fois par ouverture, seulement en ligne
-    if (!this.conf.reconnect && navigator.onLine && !sessionStorage.getItem('musimix-gdrive-try')) {
-      sessionStorage.setItem('musimix-gdrive-try', '1');
-      await this.connect({ silent: true });
-      return true;
-    }
+    // jeton expiré : renouvellement silencieux (au démarrage, rien ne peut être interrompu)
+    if (this.renewSilently({ atBoot: true })) return true;
     this.set('reconnect', this.conf.noscope ? NOSCOPE : 'Touche pour reprendre la synchro');
     return false;
+  }
+
+  /**
+   * Renouvelle le jeton sans rien demander (aller-retour éclair chez Google), si c'est sans risque :
+   * en ligne, appli visible, rien en lecture, sur un écran sans travail en cours, et pas déjà tenté
+   * dans les 10 dernières minutes (évite une boucle si Google refuse). Renvoie true si on part.
+   */
+  renewSilently({ atBoot = false } = {}) {
+    const c = this.conf;
+    if (!this.enabled || c.reconnect || !navigator.onLine) return false;
+    if (Date.now() - (c.tryAt || 0) < 10 * 60_000) return false;
+    if (!atBoot) {
+      if (document.visibilityState !== 'visible') return false;
+      if (this.app.engine?.playing) return false;
+      // seulement depuis l'accueil, la bibliothèque, les setlists ou les réglages
+      const h = (location.hash || '#/').split('?')[0];
+      if (!/^#\/?(library|setlists|settings)?$/.test(h)) return false;
+      if (document.querySelector('dialog[open]')) return false;
+    }
+    c.tryAt = Date.now(); lsSet(c);
+    this.connect({ silent: true }).catch(() => {});
+    return true;
   }
 
   /** Part chez Google (page entière) ; revient sur l'appli avec le jeton. */
@@ -120,7 +144,10 @@ export class Sync extends EventTarget {
       include_granted_scopes: 'true',
       state: JSON.stringify({ n: c.nonce, r: location.hash && !/access_token|error=/.test(location.hash) ? location.hash : '#/' }),
     });
-    if (silent) q.set('prompt', 'none'); else q.set('prompt', 'consent');
+    // Écran d'accord de Google seulement la toute première fois (ou si la case Drive avait été
+    // décochée) ; sinon Google reconnaît le compte et revient tout seul, sans « Continuer ».
+    if (silent) q.set('prompt', 'none');
+    else if (!c.email || c.noscope) q.set('prompt', 'consent');
     if (c.email) q.set('login_hint', c.email);
     location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
   }
@@ -150,7 +177,10 @@ export class Sync extends EventTarget {
     if (!this.enabled) return;
     if (this.running) { this.again = true; return this.running; }
     if (!navigator.onLine) { this.set('idle', 'Hors ligne : synchro à la reconnexion'); return; }
-    if (!this.tokenValid()) { this.set('reconnect', 'Touche pour reprendre la synchro'); return; }
+    if (!this.tokenValid()) {
+      if (this.renewSilently()) return;
+      this.set('reconnect', this.conf.noscope ? NOSCOPE : 'Touche pour reprendre la synchro'); return;
+    }
     this.running = this.pass().then(
       (n) => {
         const c = this.conf; c.last = Date.now(); lsSet(c);
@@ -166,6 +196,7 @@ export class Sync extends EventTarget {
         console.warn('[sync]', e);
         if (e.status === 401 || /insufficient/i.test(e.message)) {
           const c = this.conf; c.exp = 0; c.noscope = e.status !== 401; c.reconnect = c.noscope; lsSet(c);
+          if (!c.noscope && this.renewSilently()) return;
           this.set('reconnect', c.noscope ? NOSCOPE : 'Touche pour reprendre la synchro');
         }
         else this.set('error', e.message || 'Erreur de synchro');
