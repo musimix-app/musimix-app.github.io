@@ -83,8 +83,8 @@ export class OmniEngine extends EventTarget {
       master: 0.7, sustain: 0.8, main: 0.75, sub: 0.25, tempo: 0.5, rhythmVol: 0.0, chordVol: 0.0,
       voice: 'omni1', rhythm: 'rock1', auto: false, hold: true, syncStart: true, keyboard: false,
       classic: false, transpose: 0, tune: 0, octave: 0, reverb: 0.18,
-      // mode léger : téléphones (moins de calcul, plus de marge → pas de craquements)
-      light: /Android|iPhone|iPod/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) < 600,
+      // qualité du son : 'auto' (léger sur téléphone ou petit processeur), 'full' (joli son), 'light' (sûr : jamais saturé)
+      quality: 'auto',
     };
     this.chord = null;
     this.zones = new Map(); // corde → voix
@@ -92,20 +92,34 @@ export class OmniEngine extends EventTarget {
     this.running = false;
   }
 
+  /** Le mode léger convient-il à cet appareil ? (téléphone, ou processeur / mémoire modestes) */
+  static autoLight() {
+    const phone = /Android|iPhone|iPod/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) < 600;
+    const small = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
+    return phone || small;
+  }
+
+  get light() { return this.p.quality === 'light' || (this.p.quality !== 'full' && OmniEngine.autoLight()); }
+
   async init() {
     if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
-    // mode léger : tampon audio plus grand (~40 ms) — le téléphone a le temps de calculer, plus de craquements
-    try { this.ctx = new AC({ latencyHint: this.p.light ? 0.04 : 'interactive' }); } catch { this.ctx = new AC({ latencyHint: this.p.light ? 'balanced' : 'interactive' }); }
+    const light = this.lightOn = this.light;
+    // mode léger : moins d'échantillons à calculer (32 kHz) et tampon plus grand (~60 ms) → plus de craquements
+    const opts = light ? [{ latencyHint: 0.06, sampleRate: 32000 }, { latencyHint: 0.06 }, { latencyHint: 'balanced' }] : [{ latencyHint: 'interactive' }];
+    for (const o of opts) { try { this.ctx = new AC(o); break; } catch { /* option suivante */ } }
+    if (!this.ctx) this.ctx = new AC();
     const c = this.ctx;
     this.out = c.createGain();
     const lim = c.createDynamicsCompressor();
-    lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.001; lim.release.value = 0.12;
+    // mode léger : bien plus de marge (le son ne frappe presque jamais le limiteur → pas de saturation)
+    if (light) { lim.threshold.value = -14; lim.knee.value = 10; lim.ratio.value = 4; lim.attack.value = 0.003; lim.release.value = 0.2; }
+    else { lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.001; lim.release.value = 0.12; }
     // écrêteur doux après le limiteur : le son ne peut jamais dépasser le maximum (plus de grésillement)
     const clip = c.createWaveShaper();
     const N = 4096, cv = new Float32Array(N);
     for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x); cv[i] = Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25)); }
-    clip.curve = cv; clip.oversample = this.p.light ? 'none' : '4x';
+    clip.curve = cv; clip.oversample = light ? 'none' : '4x';
     this.fx = new FxChain(c, { info: () => ({ bpm: this.bpm }) });
     this.out.connect(this.fx.input);
     this.fx.output.connect(lim).connect(clip).connect(c.destination);
@@ -130,6 +144,19 @@ export class OmniEngine extends EventTarget {
 
   resume() { return this.ctx?.resume?.(); }
 
+  /** Change de qualité de son tout de suite (recrée le moteur audio, garde l'accord en cours). */
+  async reinit() {
+    if (!this.ctx) return;
+    const chord = this.chord, was = this.running;
+    try { this.stopRhythm(); } catch { /* */ }
+    try { await this.ctx.close(); } catch { /* */ }
+    this.ctx = null; this.zones.clear(); this.kbVoices.clear(); this.sustained = []; this.chord = null;
+    await this.init();
+    await this.resume();
+    if (chord) this.setChord(chord);
+    if (was && !this.running) this.startRhythm();
+  }
+
   get bpm() { return Math.round(50 * (220 / 50) ** this.p.tempo); }
   get a4() { return 440 + this.p.tune; }
 
@@ -146,7 +173,7 @@ export class OmniEngine extends EventTarget {
 
   _applyVols() {
     const t = this.ctx.currentTime, s = (g, v) => g.gain.setTargetAtTime(v, t, 0.02);
-    s(this.out, this.p.master ** 1.5 * 0.95);
+    s(this.out, this.p.master ** 1.5 * (this.lightOn ? 0.55 : 0.95));
     s(this.bus.main, this.p.main ** 1.4 * (this.voice?.gain || 1));
     s(this.bus.sub, this.p.sub ** 1.4 * (this.voice?.subGain || 1));
     s(this.bus.kb, Math.max(this.p.main, this.p.sub) ** 1.4);
@@ -157,7 +184,8 @@ export class OmniEngine extends EventTarget {
 
   _applyFx() {
     const r = this.p.reverb;
-    this.fx.set({ reverb: { on: r > 0.01, type: 'plate', mix: r * 0.9, size: 0.9, damp: 0.45, lowcut: 220 } });
+    // mode léger : réverbe plus courte (moins de calcul)
+    this.fx.set({ reverb: { on: r > 0.01, type: 'plate', mix: r * 0.9, size: this.lightOn ? 0.45 : 0.9, damp: 0.45, lowcut: 220 } });
   }
 
   setVoice(id) {
@@ -225,6 +253,13 @@ export class OmniEngine extends EventTarget {
     const vs = this._voiceNotes(m, t, hold);
     this.zones.delete(i); // réinsertion : l'ordre de la Map = de la plus ancienne à la plus récente
     this.zones.set(i, vs);
+    // mode léger : 6 cordes qui sonnent à la fois au plus (les plus anciennes s'effacent vite) → pas d'empilement
+    const cap = this.lightOn ? 6 : 13;
+    for (const [k, old2] of this.zones) {
+      if (this.zones.size <= cap) break;
+      for (const v of old2) this._release(v, t, 0.05);
+      this.zones.delete(k);
+    }
     this.dispatchEvent(new CustomEvent('note', { detail: { i, m } }));
   }
 
@@ -499,7 +534,7 @@ export class OmniEngine extends EventTarget {
     const amp = 0.06;
     this._env(env, t, amp, 0.14);
     const oscs = [];
-    const dets = this.p.light ? (octave ? [[-7, 1], [0, 2]] : [[-8, 1], [8, 1]]) : octave ? [[-7, 1], [7, 1], [0, 2]] : [[-8, 1], [0, 1], [8, 1]];
+    const dets = this.lightOn ? (octave ? [[-7, 1], [0, 2]] : [[-8, 1], [8, 1]]) : octave ? [[-7, 1], [7, 1], [0, 2]] : [[-8, 1], [0, 1], [8, 1]];
     for (const [d, mul] of dets) {
       const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * mul; o.detune.value = d;
       const g = c.createGain(); g.gain.value = mul > 1 ? 0.6 : 1;
