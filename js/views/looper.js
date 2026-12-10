@@ -239,7 +239,7 @@ export class LooperView {
     // bouton principal
     let ic = 'rec', label = 'Enregistrer', sub = e.prefs.mode === 'metro' ? `décompte à ${e.prefs.fixedBpm} BPM${+e.prefs.fixedBars ? ` · ${e.prefs.fixedBars} mesures` : ''}` : 'appuie, joue, rappuie';
     if (e.state === 'analyzing') { ic = 'sparkle'; label = 'Calage…'; sub = 'tempo, mesures, accords'; }
-    else if (e.state === 'opening') { ic = 'rec'; label = 'Micro…'; sub = 'ouverture'; }
+    else if (e.state === 'opening') { ic = 'rec'; label = 'Micro…'; sub = e.btSeen ? 'les écouteurs se préparent' : 'ouverture'; }
     else if (e.state === 'countin') { ic = 'metro'; label = 'Décompte'; sub = 'appuie pour annuler'; }
     else if (rec?.kind === 'first' && e.countIn?.free && e.heardNow() < rec.from) { ic = 'close'; label = 'Prépare-toi'; sub = 'touche pour annuler'; }
     else if (rec?.kind === 'first') { ic = 'stop'; label = 'Terminer'; sub = 'rappuie quand tu as fini'; }

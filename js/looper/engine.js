@@ -138,8 +138,10 @@ export class LoopEngine extends EventTarget {
     // micro libéré entre les prises (écouteurs Bluetooth) : on le rouvre d'abord
     let reopened = false;
     if (!this.inputHandle && this.input) {
+      // le clic d'écoute se hacherait pendant la bascule des écouteurs : on le coupe, le décompte le remplace
+      if (!this.hasLoop) { this.stopTicker(); this.previewing = false; }
       this._opening = true; this.state = 'opening'; this.changed();
-      try { await this.setInput(this.input); await new Promise((r) => setTimeout(r, 250)); reopened = true; }
+      try { await this.setInput(this.input); await this.settleOutput(); reopened = true; }
       catch (err) { this.emit('error', 'Micro impossible à rouvrir : touche « Mic »'); }
       finally { this._opening = false; this.state = this.hasLoop ? (this.playing ? 'playing' : 'stopped') : 'idle'; this.changed(); }
       if (!reopened) return;
@@ -147,6 +149,31 @@ export class LoopEngine extends EventTarget {
     if (!this.hasLoop) { this.stopTicker(); this.previewing = false; return this.prefs.mode === 'metro' ? this.startFixed() : this.startFirst(); }
     if (!this.playing) this.play();
     return this.startLayer({ reopened });
+  }
+
+  /**
+   * Après l'ouverture du micro, Android bascule les écouteurs Bluetooth en mode « appel » : pendant 1 à 3 s
+   * la sortie son se coupe et repart (clics perdus, horloge qui saute). On attend que la sortie soit stable
+   * avant de lancer le décompte : sinon le « 4, 3, 2, 1 » affiché ne correspond plus à ce que tu entends.
+   */
+  async settleOutput() {
+    const c = this.ctx, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const bt = !!this.btSeen || !!this.inputHandle?.bt;
+    const t0 = performance.now(), minMs = bt ? 1500 : 250, maxMs = bt ? 4000 : 1200;
+    let ok = 0, last = null;
+    while (performance.now() - t0 < maxMs) {
+      await wait(100);
+      if (c.state === 'suspended') { try { await c.resume(); } catch { /* */ } ok = 0; last = null; continue; }
+      const ts = c.getOutputTimestamp?.();
+      if (!ts || !(ts.performanceTime > 0)) { ok = performance.now() - t0 >= minMs ? ok + 1 : 0; if (ok >= 3) break; continue; }
+      if (last) {
+        // l'horloge de sortie doit avancer comme l'horloge réelle (à 15 ms près)
+        const d = (ts.contextTime - last.contextTime) - (ts.performanceTime - last.performanceTime) / 1000;
+        ok = Math.abs(d) < 0.015 && ts.contextTime > last.contextTime ? ok + 1 : 0;
+      }
+      last = ts;
+      if (ok >= 5 && performance.now() - t0 >= minMs) break;
+    }
   }
 
   /** Écouteurs Bluetooth : micro ouvert = écouteurs en mode « appel » (son étouffé). On le ferme quand tu ne fais qu'écouter. */
