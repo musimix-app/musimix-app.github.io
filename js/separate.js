@@ -169,7 +169,7 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
   onProgress({ progress: 0.01, message: 'Envoi au Studio (PC)…' });
   const file = new File([blob], src.name || 'morceau', { type: blob.type || 'audio/mpeg' });
   const pro = !!studio.info?.pro;
-  const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : quality === 'expert' && pro ? 'pro' : 'best' };
+  const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : quality === 'expert' && pro ? 'pro' : 'best', only: 'stems' };
   let zip;
   try {
     if (studio.mode === 'bridge') await studio.openBridge();
