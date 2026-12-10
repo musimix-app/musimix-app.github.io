@@ -2364,6 +2364,49 @@ export class PlayerView {
     toast(`« ${s.stems.find((x) => x.id === id).label} » ajoutée au mixage · touche son nom pour la renommer ou refaire un passage`, 6000);
   }
 
+  /**
+   * Retour des prises de la R20 : on choisit les fichiers WAV du projet (dossier .zprj de la carte SD) ;
+   * chacun devient une prise du morceau, calée à 0:00 (les projets exportés par MusiMix commencent au début du morceau).
+   * Les pistes exportées par MusiMix lui-même (01_Voix_…) sont ignorées : elles sont déjà dans le morceau.
+   */
+  async importR20Takes() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.multiple = true; inp.accept = '.wav,.WAV,audio/wav,audio/x-wav';
+    const files = await new Promise((ok) => { inp.onchange = () => ok([...inp.files]); inp.click(); });
+    if (!files.length) return;
+    const s = this.song;
+    const mine = (f) => /^\d{2}_.+\.wav$/i.test(f.name) && !/^REC/i.test(f.name);
+    const todo = files.filter((f) => !mine(f));
+    const skipped = files.length - todo.length;
+    if (!todo.length) { toast('Ces fichiers sont les pistes exportées par MusiMix : rien de nouveau à importer. Choisis les fichiers REC… de la R20.', 7000); return; }
+    let ok = 0;
+    for (const f of todo) {
+      try {
+        toast(`Import de ${f.name}… (${ok + 1}/${todo.length})`, 20000);
+        const ac = new OfflineAudioContext(1, 1, 44100);
+        const buf = await ac.decodeAudioData(await f.arrayBuffer());
+        const ch = buf.getChannelData(0);
+        let blob, name;
+        if (opusSupported()) { blob = await encodeOpus([ch], buf.sampleRate, { bitrate: 128000 }); name = f.name.replace(/\.wav$/i, '.ogg'); }
+        else { blob = encodeWav([ch], buf.sampleRate, 16); blob = blob instanceof Blob ? blob : new Blob([blob], { type: 'audio/wav' }); name = f.name; }
+        const blobId = await db.putBlob(blob);
+        const id = uid();
+        const label = `R20 · ${f.name.replace(/\.wav$/i, '')}`;
+        s.stems.push({ id, kind: 'take', label, blobId, name, mime: blob.type, size: blob.size, level: levelOf([ch]), take: { at: Date.now(), from: 0, to: buf.duration, r20: true } });
+        s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
+        ok++;
+      } catch (err) { console.error(err); toast(`${f.name} : lecture impossible (${err.message || err})`, 6000); }
+    }
+    if (!ok) return;
+    s.stems = sortStems(s.stems);
+    await db.putSong(s);
+    const pos = this.engine.currentTime;
+    await this.loadAudio();
+    this.engine.seek(pos);
+    this.renderMixer();
+    toast(`${ok} prise${ok > 1 ? 's' : ''} de la R20 ajoutée${ok > 1 ? 's' : ''} au mixage, calée${ok > 1 ? 's' : ''} au début du morceau${skipped ? ` (${skipped} piste${skipped > 1 ? 's' : ''} de MusiMix ignorée${skipped > 1 ? 's' : ''})` : ''}. Touche le nom d’une prise pour la renommer.`, 8000);
+  }
+
   /** Refaire un passage d'une prise : seul ce qui vient d'être enregistré remplace l'ancien, avec des fondus de raccord. */
   async punchTake(id, res) {
     const s = this.song, st = s.stems.find((x) => x.id === id);
@@ -3514,6 +3557,7 @@ export class PlayerView {
           { icon: 'download', label: 'Enregistrer le morceau (choisir les pistes)…', action: () => this.exportDialog() },
           { icon: 'pdf', label: 'PDF / Imprimer (paroles, grille, partition)', action: () => this.app.printSong(this.song, { transpose: p.transpose - p.capo, instrument: this.instrument, mode: this.mode === 'grid' ? 'grid' : this.mode === 'score' ? 'score' : 'lyrics', gridHtml: () => this.printGridHtml() }) },
           this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
+          this.app.isAdmin && { icon: 'upload', label: 'Importer mes prises de la R20…', action: () => this.importR20Takes() },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
           { icon: 'users', label: 'Partager avec…', action: () => this.app.shareWithDialog(this.song) },
           { icon: 'upload', label: this.song.shared ? 'Ne plus partager par lien' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },
