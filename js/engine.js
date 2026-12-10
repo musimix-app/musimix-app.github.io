@@ -148,6 +148,8 @@ export class Engine extends EventTarget {
     if (!c || c.state === 'closed') return;
     if (this.playing) { this._refreshOnPause = true; return; }
     this._refreshOnPause = false;
+    if (this._lastRefresh && performance.now() - this._lastRefresh < 2500) return; // déjà fait à l'instant
+    this._lastRefresh = performance.now();
     await new Promise((r) => setTimeout(r, 400)); // laisse Android quitter le mode « appel »
     if (this.playing) { this._refreshOnPause = true; return; }
     try {

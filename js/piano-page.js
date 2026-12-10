@@ -6,6 +6,7 @@ import { loadFiles, demoSong, fromMusimixSong } from './keys/model.js';
 import { db } from './db.js';
 import { mountSchool } from './keys/school.js';
 import { keepScreenOn } from './wakelock.js';
+import { explain } from './audio-core.js';
 // réservée à l'administrateur : un invité revient à l'accueil
 try { if (JSON.parse(localStorage.getItem('mmx-access') || '{}').role === 'guest') location.replace('./'); } catch { /* */ }
 keepScreenOn();
@@ -34,7 +35,7 @@ async function openFiles(files) {
     await app.open(song);
   } catch (e) {
     console.error(e);
-    app.toast('Impossible d’ouvrir : ' + (e.message || e), 6000);
+    app.toast('Impossible d’ouvrir : ' + explain(e), 6000);
   }
 }
 
@@ -59,7 +60,7 @@ async function openFromHash() {
   if (!id) return;
   const ms = await db.getSong(decodeURIComponent(id));
   if (!ms) { app.toast('Morceau introuvable dans la bibliothèque.'); return; }
-  try { await app.open(await fromMusimixSong(ms, (b) => db.getBlob(b))); } catch (e) { app.toast('Impossible d’ouvrir : ' + (e.message || e), 6000); }
+  try { await app.open(await fromMusimixSong(ms, (b) => db.getBlob(b))); } catch (e) { app.toast('Impossible d’ouvrir : ' + explain(e), 6000); }
 }
 addEventListener('hashchange', openFromHash);
 openFromHash();

@@ -31,6 +31,7 @@ import { PARTS, PART_STEMS, getPart, setPart, getPartMute, setPartMute, bassOf, 
 import { Concert } from '../concert.js';
 import { openFxPanel, openFxPanelFor, autoAll } from './fx-panel.js';
 import { fxActive, applyPresetFx } from '../fx.js';
+import { explain } from '../audio-core.js';
 
 const INSTS = ['guitar', 'ukulele', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
@@ -131,6 +132,7 @@ export class PlayerView {
     this.engine.removeEventListener('time', this._onTime);
     for (const [ev, fn] of Object.entries(this._engineH || {})) this.engine.removeEventListener(ev, fn);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('mmx-mic-free', this._onMicFree);
     clearTimeout(this.autoNext);
     cancelAnimationFrame(this.raf);
     clearInterval(this.meterTimer);
@@ -1368,7 +1370,7 @@ export class PlayerView {
           blob = new Blob([txt], { type: 'text/plain' }); name = 'tablature.txt';
         } else return;
         await this.setScoreBlob(blob, name);
-      } catch (err) { toast(`Partition impossible : ${err.message || err}`, 6000); }
+      } catch (err) { toast(`Partition impossible : ${explain(err)}`, 6000); }
     };
   }
 
@@ -1697,7 +1699,7 @@ export class PlayerView {
       p.offset = Math.round(-r.shift * 1000);
       this.updateOptionOutputs(); this.renderBarMarks(); this.saveSong(); this.curLine = -2; this.frame(true); this.renderScoreLyrics(true); this.updateScoreBar?.();
       toast(`Paroles calées sur la ${r.src}${r.n ? ` (${r.n} lignes reconnues)` : ''} : décalage ${fmtOffset(p.offset)}${before && before !== p.offset ? ` (avant : ${fmtOffset(before)})` : ''}${r.conf < 0.3 ? ' · à vérifier' : ''}`, 7000);
-    } catch (err) { console.error(err); toast(err.message || 'Calage impossible', 6000); }
+    } catch (err) { console.error(err); toast(explain(err), 6000); }
     finally { this._autoBusy = false; }
   }
 
@@ -1723,7 +1725,7 @@ export class PlayerView {
       this._undoWords = { lines: backup, offset: offBefore };
       this.renderLyrics(); this.curLine = -2; this.frame(true); this.updateOptionOutputs(); this.renderScoreLyrics(true);
       toast(`Mot à mot : ${r.lines} lignes calées d’après la partition (${r.words} mots sur ${r.total})`, 7000);
-    } catch (err) { console.error(err); toast(err.message || 'Impossible', 6000); }
+    } catch (err) { console.error(err); toast(explain(err), 6000); }
     finally { this._autoBusy = false; }
   }
 
@@ -1739,7 +1741,7 @@ export class PlayerView {
       const r = this.scoreView.autoStart(onset);
       if (!r) toast('Pas de note trouvée dans la partition', 5000);
       else { this.updateScoreBar(); toast(`Partition calée : la musique démarre à ${onset.toFixed(1).replace('.', ',')} s → mes. ${r.firstBar + 1}, ${fmtOffset(r.offset * 1000)}. Ajuste à l’oreille si besoin.`, 8000); }
-    } catch (err) { console.error(err); toast(err.message || 'Calage impossible', 6000); }
+    } catch (err) { console.error(err); toast(explain(err), 6000); }
     finally { this._autoBusy = false; }
   }
 
@@ -2173,7 +2175,7 @@ export class PlayerView {
         await this._na.Inputs.stop();
         const st = await this._na.Inputs.start();
         toast(st.silent ? 'Toujours aucun son de la R20 : débranche le câble USB, éteins et rallume la R20 (déjà en Multitrack), rebranche-la' : `Son retrouvé : ${st.channels} entrées à ${Math.round(st.rate / 100) / 10} kHz`, 7000);
-      } catch (err) { toast(`R20 : ${err.message || err}`, 6000); }
+      } catch (err) { toast(`R20 : ${explain(err)}`, 6000); }
       await this.startMonitor(mode, { multi, channel: +(root.querySelector('[data-r="mon-ch"]')?.value ?? 0) });
       paint(); btn.disabled = false;
     });
@@ -2199,7 +2201,7 @@ export class PlayerView {
     const mon = new Monitor({ native, channel, micId: (await this.app.prefs())?.micId || null, mode, fx: s.liveFx, info: () => this.fxInfo() });
     try { await mon.start(); } catch (err) {
       mon.stop();
-      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Écoute impossible : ${err.message}`, 6000);
+      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Écoute impossible : ${explain(err)}`, 6000);
       return;
     }
     this.monitor = mon;
@@ -2238,6 +2240,9 @@ export class PlayerView {
   }
 
   /** Bouton 🎧 de la barre : s'entendre avec effets « Belle voix » en un toucher, sans enregistrer (99 % du temps). */
+  /** Le micro n'est plus utilisé nulle part (noyau audio) : on rouvre la sortie son (Bluetooth « mains libres »). */
+  onMicFree() { if (!this.monitor && !this.take) this.engine?.refreshOutput(); }
+
   async quickMonitor() {
     if (this.monitor) { this.liveFxPanel(); return; }
     const multi = !!this._na?.nativeAudio();
@@ -2286,7 +2291,7 @@ export class PlayerView {
           toast('R20 en Stereo Mix : prise en une seule piste (mélange de la R20). Pour une piste par entrée, passe-la en Multitrack.', 6000);
         } catch (e2) { rec.cancel(); toast(`Micro inaccessible : ${e2.message}`, 6000); return; }
       } else {
-        toast(multi ? `Entrées de la carte son : ${err.message}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${err.message}`, 6000);
+        toast(multi ? `Entrées de la carte son : ${explain(err)}` : err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix (icône à gauche de l’adresse)' : `Micro inaccessible : ${explain(err)}`, 6000);
         return;
       }
     }
@@ -2343,7 +2348,7 @@ export class PlayerView {
       if (t.target) await this.punchTake(t.target, res);
       else await this.saveTake(res, lv);
       if (lv.peak < 0.02) toast('Prise ajoutée, mais le niveau est très faible : vérifie le micro ou rapproche-toi', 7000);
-    } catch (err) { toast(`Échec : ${err.message}`, 6000); }
+    } catch (err) { toast(`Échec : ${explain(err)}`, 6000); }
   }
 
   async saveTake(res, level) {
@@ -2397,7 +2402,7 @@ export class PlayerView {
         s.stems.push({ id, kind: 'take', label, blobId, name, mime: blob.type, size: blob.size, level: levelOf([ch]), take: { at: Date.now(), from: 0, to: buf.duration, r20: true } });
         s.mix[id] = { vol: 1, mute: false, solo: false, pan: 0 };
         ok++;
-      } catch (err) { console.error(err); toast(`${f.name} : lecture impossible (${err.message || err})`, 6000); }
+      } catch (err) { console.error(err); toast(`${f.name} : lecture impossible (${explain(err)})`, 6000); }
     }
     if (!ok) return;
     s.stems = sortStems(s.stems);
@@ -2535,7 +2540,7 @@ export class PlayerView {
         await db.putSong(copy);
         toast(`« ${copy.title} » ajouté à ta bibliothèque`, 6000);
       }
-    } catch (err) { toast(`Échec : ${err.message}`, 7000); }
+    } catch (err) { toast(`Échec : ${explain(err)}`, 7000); }
   }
 
   /** Recaler une prise : la décaler de quelques millisecondes (et, au choix, les prochaines prises aussi). */
@@ -2588,7 +2593,7 @@ export class PlayerView {
       this.engine.seek(Math.max(0, pos - 2));
       this.renderMixer();
       toast(`« ${st.label} » ${ms > 0 ? `avancée de ${ms}` : `retardée de ${-ms}`} ms${next ? ' · les prochaines prises aussi' : ''}`, 5000);
-    } catch (err) { toast(`Échec du recalage : ${err.message}`, 6000); }
+    } catch (err) { toast(`Échec du recalage : ${explain(err)}`, 6000); }
   }
 
   /** Prise sur plusieurs entrées : une piste par entrée (WAV 24 bits), nommée comme l'entrée. */
@@ -3022,7 +3027,7 @@ export class PlayerView {
       // version pas encore reçue sur cet appareil : on la télécharge maintenant
       try {
         await this.app.sync?.ensureBlobs?.(v.stems || [], (p) => { if (p < 1) toast(`Téléchargement de la version ${SEP_NAMES[v.quality] || 'Studio'}… ${Math.round(p * 100)} %`, 60000); });
-      } catch (err) { toast(`Version ${SEP_NAMES[v.quality] || 'Studio'} pas disponible ici : ${err.message}`, 6000); return; }
+      } catch (err) { toast(`Version ${SEP_NAMES[v.quality] || 'Studio'} pas disponible ici : ${explain(err)}`, 6000); return; }
       const t = this.engine.currentTime, was = this.engine.playing;
       if (!useSeparation(s, id)) return;
       await db.putSong(s);
@@ -3407,6 +3412,8 @@ export class PlayerView {
     });
     el.querySelector('.scrim').addEventListener('click', () => this.closeSheets());
     window.addEventListener('resize', this._onResize = debounce(() => { this.updateStrips(); this.renderLanes(); }, 150));
+    this._onMicFree = () => this.onMicFree();
+    window.addEventListener('mmx-mic-free', this._onMicFree);
   }
 
   /** Poignée pour élargir / réduire le panneau de droite (accords + mixage). */
@@ -3689,7 +3696,7 @@ export class PlayerView {
       toast(`${n} piste${n > 1 ? 's' : ''} d’accompagnement ajoutée${n > 1 ? 's' : ''} au mixage`, 5000);
     } catch (err) {
       console.error(err);
-      toast(`Accompagnement impossible : ${err.message || err}`, 6000);
+      toast(`Accompagnement impossible : ${explain(err)}`, 6000);
     }
     void t0;
   }

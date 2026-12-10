@@ -3,6 +3,7 @@
 
 import { dialog, toast, esc } from './ui.js';
 import { isSurfaceName, MCU } from './surface.js';
+import { openMic, setPreferredMic, sharedContext, recentErrors } from './audio-core.js';
 
 const MCU_NAMES = { [MCU.PLAY]: 'PLAY', [MCU.STOP]: 'STOP', [MCU.REC]: 'REC', [MCU.REW]: '<<', [MCU.FF]: '>>', [MCU.CYCLE]: 'CYCLE', [MCU.BANK_L]: 'BANK ◀', [MCU.BANK_R]: 'BANK ▶' };
 const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join(' ');
@@ -38,11 +39,11 @@ export async function diagDialog(app) {
   </div>`, { cls: 'diag-dlg' });
   const el = d.el;
   const $ = (r) => el.querySelector(`[data-r="${r}"]`);
-  const report = { navigateur: navigator.userAgent, midi: [], messages: [], micros: [], micro: null, sortie: null };
+  const report = { navigateur: navigator.userAgent, midi: [], messages: [], micros: [], micro: null, sortie: null, erreurs_recentes: recentErrors() };
   let access = null, stream = null, ctx = null, raf = 0;
   const listeners = [];
   const counts = new Map();
-  const stop = () => { cancelAnimationFrame(raf); listeners.forEach(([i]) => { i.onmidimessage = null; }); stream?.getTracks().forEach((t) => t.stop()); ctx?.close().catch(() => {}); };
+  const stop = () => { cancelAnimationFrame(raf); listeners.forEach(([i]) => { i.onmidimessage = null; }); stream?.getTracks().forEach((t) => t.stop()); }; // contexte partagé : pas fermé
   d.done.then(stop);
 
   // ---- MIDI
@@ -96,18 +97,18 @@ export async function diagDialog(app) {
       <select data-r="micsel"><option value="">Par défaut du système</option>${mics.map((m) => `<option value="${esc(m.deviceId)}" ${m.deviceId === cur ? 'selected' : ''}>${esc(m.label || 'Micro')}</option>`).join('')}</select></label>
       <p class="note" data-r="micinfo"></p>${mics.some((m) => /usb/i.test(m.label)) && !/usb/i.test(mics.find((m) => m.deviceId === cur)?.label || '') ? '<p class="note"><b>Avec le R20 : choisis « USB audio »</b> (sinon c’est le micro de la tablette).</p>' : ''}`;
     $('out').innerHTML = outs.length ? `<p class="note">Sorties vues : ${outs.map((o) => esc(o.label || 'sortie')).join(' · ')}</p>` : '<p class="note">Sur Android, le son part tout seul vers l’appareil USB branché (le R20) : fais le bip de test, il doit sortir dans le casque du R20.</p>';
-    $('micsel').addEventListener('change', (e) => { const o = e.target.selectedOptions[0]; app.setPref?.('micId', e.target.value || null); app.setPref?.('micLabel', e.target.value ? o.textContent : null); openMic(e.target.value); });
+    $('micsel').addEventListener('change', (e) => { const o = e.target.selectedOptions[0]; app.setPref?.('micId', e.target.value || null); setPreferredMic(e.target.value || null); app.setPref?.('micLabel', e.target.value ? o.textContent : null); openMic(e.target.value); });
   };
   const openMic = async (id) => {
     stream?.getTracks().forEach((t) => t.stop()); cancelAnimationFrame(raf);
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: id ? { exact: id } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } catch (err) { $('mic').insertAdjacentHTML('beforeend', `<p class="err">Micro inaccessible : ${esc(err.name)} ${esc(err.message)}</p>`); return; }
+      stream = await openMic({ deviceId: id || null, exact: !!id });
+    } catch (err) { $('mic').insertAdjacentHTML('beforeend', `<p class="err">${esc(err.message)}</p>`); return; }
     const tr = stream.getAudioTracks()[0], st = tr.getSettings?.() || {};
     report.micro = `${tr.label} · ${st.channelCount ?? '?'} canal(aux) · ${st.sampleRate ?? '?'} Hz · latence ${st.latency != null ? Math.round(st.latency * 1000) + ' ms' : '?'}`;
     if (!$('micsel')) await listMics(st.deviceId);
     $('micinfo').textContent = `Reçu : ${report.micro}. Parle ou joue : la barre doit bouger.`;
-    ctx ||= new AudioContext();
+    ctx ||= sharedContext();
     const an = ctx.createAnalyser(); an.fftSize = 1024;
     ctx.createMediaStreamSource(stream).connect(an);
     const buf = new Float32Array(an.fftSize);
@@ -120,7 +121,7 @@ export async function diagDialog(app) {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'mic') await openMic(prefs.micId || '');
     if (a === 'beep') {
-      ctx ||= new AudioContext(); await ctx.resume();
+      ctx ||= sharedContext(); await ctx.resume();
       const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; g.gain.value = 0.15;
       o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.4);
       report.sortie = `${ctx.sampleRate} Hz · latence de sortie ${Math.round(((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000)} ms`;

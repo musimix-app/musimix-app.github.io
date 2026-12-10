@@ -3,6 +3,7 @@
 // Le calcul se fait dans le navigateur, sans réseau : ~1 s par minute de morceau sur un PC.
 
 import { decodeAt } from './wav.js';
+import { openMic, sharedContext } from './audio-core.js';
 
 export const HOP = 0.02;           // s entre deux points de la courbe
 const SR = 8000;                    // la voix tient largement sous 4 kHz
@@ -179,11 +180,9 @@ export function suggestTranspose(notes, voice) {
 export class MicPitch {
   async start(deviceId) {
     this.stop();
-    const c = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-    if (deviceId) c.deviceId = { ideal: deviceId };
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: c });
-    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.stream = await openMic({ deviceId: deviceId || undefined });
+    this.ctx = sharedContext();
+    const src = this.src = this.ctx.createMediaStreamSource(this.stream);
     this.an = this.ctx.createAnalyser();
     this.an.fftSize = 2048;
     src.connect(this.an);
@@ -216,7 +215,7 @@ export class MicPitch {
   stop() {
     this.on = false; clearTimeout(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
-    this.ctx?.close?.();
-    this.stream = null; this.ctx = null;
+    try { this.src?.disconnect(); } catch { /* */ } // contexte partagé : on ne le ferme pas
+    this.stream = null; this.ctx = null; this.src = null;
   }
 }

@@ -6,6 +6,7 @@
 // Le son vient soit de l'appli Android (entrées séparées de la R20), soit du micro du navigateur.
 
 import { FxChain } from './fx.js';
+import { openMic } from './audio-core.js';
 
 export class Monitor {
   /** opts : { native: bool, channel: n° d'entrée (0…7), micId, mode: 'wet'|'full', fx, info: () => {key,bpm} } */
@@ -48,7 +49,7 @@ export class Monitor {
     this.pre = this.ctx.createGain(); this.pre.connect(this.chain.input); this.autoG = 1;
     if (o.native) await this._listen();
     else {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: o.micId ? { ideal: o.micId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0 } });
+      this.stream = await openMic({ deviceId: o.micId || undefined, audio: { latency: 0 } });
       this.src = this.ctx.createMediaStreamSource(this.stream);
       this.src.connect(this.pre);
       this.src.connect(this.an);

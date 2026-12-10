@@ -4,6 +4,7 @@
 import { db } from '../db.js';
 import { esc, icon, fmtTime, toast } from '../ui.js';
 import { readShare, fetchShareFile, readShareFile } from '../sync.js';
+import { explain } from '../audio-core.js';
 
 /** Partages suivis (liens ouverts) : leurs morceaux arrivent et se mettent à jour tout seuls dans la bibliothèque. */
 export async function followedShares() { return (await db.get('shares', [])) || []; }
@@ -182,7 +183,7 @@ export class SharedView {
       if (!quiet) toast(`Ajouté : ${song.title}`);
     } catch (err) {
       console.error(err);
-      toast(`« ${it.title} » : ${err.message}`, 6000);
+      toast(`« ${it.title} » : ${explain(err)}`, 6000);
     } finally {
       this.busy.delete(id);
       this.render();

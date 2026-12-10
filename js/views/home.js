@@ -2,6 +2,7 @@
 
 import { db } from '../db.js';
 import { esc, icon, toast } from '../ui.js';
+import { explain } from '../audio-core.js';
 
 const TILES = [
   { act: 'library', icon: 'lyrics', t: 'Bibliothèque', d: 'Tes morceaux : paroles, accords et pistes séparées.', c: 'amber', big: true },
@@ -266,6 +267,6 @@ export class HomeView {
     else if (a === 'help') this.app.go('#/aide');
     else if (a === 'studio') this.app.studioDialog();
     else if (a === 'refresh') this.app.refresh();
-    else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
+    else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(explain(err), 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
   }
 }

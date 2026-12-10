@@ -8,6 +8,7 @@ import { esc, icon, toast, dialog, openMenu, confirmBox } from '../ui.js';
 import { midi } from '../midi-input.js';
 import { db } from '../db.js';
 import { download } from '../songs.js';
+import { explain } from '../audio-core.js';
 
 const PREFS_KEY = 'mmx-looper-prefs', CTL_KEY = 'mmx-looper-ctl', INPUT_KEY = 'mmx-looper-input';
 const ACTIONS = [
@@ -494,7 +495,7 @@ export class LooperView {
     if (add) {
       if (add.classList.contains('busy')) return;
       add.classList.add('busy'); add.querySelector('small').textContent = 'Chargement des sons…';
-      e.addSmart(add.dataset.add).catch((err) => toast('Sons indisponibles : ' + err.message, 5000)).finally(() => this.render());
+      e.addSmart(add.dataset.add).catch((err) => toast('Sons indisponibles : ' + explain(err), 5000)).finally(() => this.render());
       return;
     }
     const b = ev.target.closest('[data-a]'); if (!b) return;
@@ -831,7 +832,7 @@ export class LooperView {
           const zip = await writeZip(files.map((f) => ({ name: f.name, data: f.blob })));
           download(zip, `${e.session.name.replace(/[\\/:*?"<>|]+/g, '-')}.zip`);
           d.close();
-        } catch (err) { console.error(err); toast('Export impossible : ' + err.message, 5000); b.disabled = false; b.textContent = 'Réessayer'; }
+        } catch (err) { console.error(err); toast('Export impossible : ' + explain(err), 5000); b.disabled = false; b.textContent = 'Réessayer'; }
       }
     });
   }

@@ -3,6 +3,7 @@
 import { parseChord, guessKeyFromChords, spelling, FLAT, SHARP } from './theory.js';
 import { voicings, customVoicing, pianoNotes } from './diagrams.js';
 import { sharedBank } from './keys/sounds.js';
+import { sharedContext } from './audio-core.js';
 
 const mod = (n) => ((n % 12) + 12) % 12;
 
@@ -244,7 +245,7 @@ export function getVolume() { return VOLUME; }
 
 function audio() {
   if (!ctx) {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx = sharedContext(); // le même contexte que les autres petits outils (accordeur, écoute…)
     master = ctx.createGain(); master.gain.value = VOLUME;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
     master.connect(comp).connect(ctx.destination);

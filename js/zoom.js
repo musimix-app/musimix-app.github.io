@@ -12,6 +12,7 @@ import { parseChord, transposeChord } from './theory.js';
 import { sortStems, download } from './songs.js';
 import { songKey } from './render.js';
 import { keyName } from './theory.js';
+import { explain } from './audio-core.js';
 
 const RATE = 44100;
 // noms compatibles R20 : sans accents ni espaces (soulignés à la place)
@@ -74,7 +75,7 @@ export async function zoomDialog(app, song) {
       toast('Export Zoom R20 prêt');
     } catch (err) {
       console.error(err);
-      msg.textContent = 'Échec : ' + err.message;
+      msg.textContent = 'Échec : ' + explain(err);
       go.disabled = false;
     }
   });

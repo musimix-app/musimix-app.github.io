@@ -17,6 +17,7 @@ import { addFiles } from './mylib.js';
 import { AudioIn } from './audioin.js';
 import { ChordListener, recognize, chordSet } from '../chordlisten.js';
 import { NoteDetector } from './audionotes.js';
+import { openMic, explain } from '../audio-core.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -588,9 +589,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
         // le flux de l'entrée audio si elle est allumée (écoute), sinon un flux à part, sans écoute
         let stream = audioIn?.stream, own = null;
         if (!stream) {
-          const a = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-          if (S.inDevice) a.deviceId = { ideal: S.inDevice };
-          own = stream = await navigator.mediaDevices.getUserMedia({ audio: a });
+          own = stream = await openMic({ deviceId: S.inDevice || undefined });
         }
         const src = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(1024, 1, 1);
@@ -793,7 +792,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
   }
   el.midiPill.addEventListener('click', async () => {
     try { await midi.enable(); midiStatus(); toast(midi.devices.length ? `Clavier détecté : ${midi.devices.join(', ')}` : 'MIDI activé : branche ou allume ton clavier'); }
-    catch (err) { el.midiPill.dataset.state = 'off'; toast(/permission|denied|allowed|security|policy/i.test(String(err)) ? 'Le MIDI est bloqué dans cette page d’aperçu. Il marchera dans MusiMix (Chrome / Edge). En attendant : touches à l’écran ou clavier de l’ordinateur.' : String(err.message || err), 7000); }
+    catch (err) { el.midiPill.dataset.state = 'off'; toast(/permission|denied|allowed|security|policy/i.test(String(err)) ? 'Le MIDI est bloqué dans cette page d’aperçu. Il marchera dans MusiMix (Chrome / Edge). En attendant : touches à l’écran ou clavier de l’ordinateur.' : Stringexplain(err), 7000); }
   });
   try { navigator.permissions?.query({ name: 'midi' }).then((p) => { if (p.state === 'granted') midi.enable().then(midiStatus).catch(() => {}); }).catch(() => {}); } catch { /* */ }
 
@@ -982,12 +981,12 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
       if (a === 'midi') download(takeToMidi(lastTake.events, takeName('mid').replace(/\.mid$/, '')), takeName('mid'));
       if (a === 'mine') {
         try { const blob = takeToMidi(lastTake.events); const [r] = await addFiles([new File([blob], takeName('mid'), { type: 'audio/midi' })], async () => ({ title: takeName('mid').replace(/\.mid$/, ''), composer: 'Ma prise', notes: notes.length, duration: duration - t0 })); btn.textContent = '✓ Dans mes morceaux'; btn.disabled = true; toast(`Ajouté : ${r.title}`); }
-        catch (err) { toast(err.message || String(err), 5000); }
+        catch (err) { toast(explain(err), 5000); }
       }
       if (a === 'audio') {
         btn.disabled = true; const old = btn.textContent; btn.textContent = 'Rendu en cours…';
         try { const r = await renderTake(lastTake.events, { inst: S.liveInst, master: S.master, soundsBase }); download(r.blob, takeName(r.ext)); }
-        catch (err) { toast('Export audio impossible : ' + (err.message || err), 5000); }
+        catch (err) { toast('Export audio impossible : ' + explain(err), 5000); }
         btn.disabled = false; btn.textContent = old;
       }
     });

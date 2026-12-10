@@ -3,6 +3,7 @@
 // médiane glissante + garde anti-octave, aiguille à ressort amorti. Précision ≈ ±1 cent sur corde tenue.
 
 import { dialog, esc } from './ui.js';
+import { openMic, sharedContext } from './audio-core.js';
 
 const LETTERS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const FR = ['Do', 'Do♯', 'Ré', 'Ré♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'];
@@ -195,11 +196,11 @@ export async function tunerDialog(app) {
     if (aa) { a4 = Math.max(415, Math.min(466, a4 + +aa.dataset.a)); $('a4').textContent = a4; app.setPref?.('tunerA4', a4); }
   });
 
-  let stream, ctx, raf, alive = true;
-  const stop = () => { alive = false; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); ctx?.close().catch(() => {}); };
+  let stream, ctx, raf, alive = true, src0 = null;
+  const stop = () => { alive = false; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); try { src0?.disconnect(); } catch { /* */ } }; // contexte partagé : pas fermé
   d.done.then(stop);
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: prefs.micId ? { ideal: prefs.micId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await openMic({ deviceId: prefs.micId || undefined });
   } catch (err) {
     $('msg').innerHTML = err.name === 'NotAllowedError' || err.name === 'SecurityError'
       ? '<b>Micro refusé.</b> Autorise le micro pour MusiMix (icône à gauche de l’adresse), puis rouvre l’accordeur.'
@@ -212,9 +213,8 @@ export async function tunerDialog(app) {
     return;
   }
   if (!alive) { stream.getTracks().forEach((t) => t.stop()); return; }
-  ctx = new AudioContext();
-  ctx.resume().catch(() => {});
-  const src = ctx.createMediaStreamSource(stream);
+  ctx = sharedContext();
+  const src = src0 = ctx.createMediaStreamSource(stream);
   const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 45; // coupe ronflette et chocs
   const an = ctx.createAnalyser(); an.fftSize = 4096;
   src.connect(hp).connect(an);

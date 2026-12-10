@@ -3,6 +3,7 @@
 
 import { esc, icon, toast, dialog } from '../ui.js';
 import { OmniEngine, ROOTS, ROOT_PC, TYPES, VOICES, RHYTHMS, zoneNotes, chordName, STRINGS } from './engine.js';
+import { explain } from '../audio-core.js';
 
 const KEY = 'mmx-omni';
 const NOTE = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -630,7 +631,7 @@ export class OmniView {
       eng.setMaster(this.eng.p.palSongVol ?? 1);
       if (!song.duration && eng.duration) pos.max = eng.duration;
       sv.ready = true;
-    } catch (err) { toast(`Morceau illisible : ${err.message}`, 4000); }
+    } catch (err) { toast(`Morceau illisible : ${explain(err)}`, 4000); }
     if (!stems.length) toast('Ce morceau n’a pas de son : seules les paroles s’affichent', 3500);
   }
 

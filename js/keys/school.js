@@ -6,6 +6,7 @@ import { DRILLS, DRILL_LEVELS, CATS, runDrill } from './drills.js';
 import { listMine, getMine, removeMine, addFiles, filesOf } from './mylib.js';
 import { loadFiles } from './model.js';
 import { getLog, minutesByDay, streak, dayKey, addRun } from './stats.js';
+import { explain } from '../audio-core.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const LCOL = ['#3fd3dc', '#4cc9f0', '#7aa7ff', '#a78bfa', '#ffb52e', '#ff8a4c', '#ff62b6', '#ff4f7b'];
@@ -167,7 +168,7 @@ export function mountSchool(root, app) {
       await refreshMine();
       app.toast(added.length === 1 ? `Ajouté à tes morceaux : ${added[0].title}` : `${added.length} morceaux ajoutés`);
       if (tab !== 'lib') show('lib'); else render();
-    } catch (e) { app.toast(e.message || String(e), 6000); }
+    } catch (e) { app.toast(explain(e), 6000); }
   }
   myInput.addEventListener('change', () => { addMine([...myInput.files]); myInput.value = ''; });
 
@@ -184,7 +185,7 @@ export function mountSchool(root, app) {
         onResult: (r) => ({ ...saveResult(rec.id, r), next: null }),
         onSchool: () => show('lib'),
       });
-    } catch (e) { app.toast('Impossible d’ouvrir : ' + (e.message || e), 6000); }
+    } catch (e) { app.toast('Impossible d’ouvrir : ' + explain(e), 6000); }
   }
 
   // ── progrès : temps de pratique, série de jours, morceaux travaillés

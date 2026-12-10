@@ -2,6 +2,7 @@
 // Le son entre par getUserMedia, sans traitement (pas d'anti-écho, pas de réduction de bruit,
 // pas de gain automatique) pour garder le vrai son du piano, puis passe par un volume réglable.
 
+import { openMic } from '../audio-core.js';
 export class AudioIn {
   constructor(ctx, destination) {
     this.ctx = ctx;
@@ -34,11 +35,11 @@ export class AudioIn {
     const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0, channelCount: { ideal: 2 } };
     if (deviceId && deviceId !== 'default') audio.deviceId = { exact: deviceId };
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio }); } catch (err) {
+    try { stream = await openMic({ deviceId: audio.deviceId ? deviceId : null, exact: !!audio.deviceId, audio: { latency: 0, channelCount: { ideal: 2 } } }); } catch (err) {
       // l'entrée choisie a disparu (carte son débranchée) : on reprend l'entrée par défaut
       if (audio.deviceId && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
         delete audio.deviceId;
-        stream = await navigator.mediaDevices.getUserMedia({ audio });
+        stream = await openMic({ deviceId: null, audio: { latency: 0, channelCount: { ideal: 2 } } });
       } else throw err;
     }
     this.stream = stream;

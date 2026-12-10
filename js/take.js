@@ -3,6 +3,7 @@
 // (displayTime du moteur, latence de sortie comprise) moins la latence d'entrée du micro.
 // Résultat : une piste mono de la longueur du morceau, calée sur la chanson.
 
+import { openMic } from './audio-core.js';
 const WORKLET = `class Rec extends AudioWorkletProcessor {
   constructor() { super(); this.on = true; this.port.onmessage = (e) => { if (e.data === 'stop') this.on = false; }; }
   process(inputs) {
@@ -31,7 +32,7 @@ export class TakeRecorder {
 
   /** Ouvre le micro (à appeler avant de lancer la lecture). */
   async open() {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: this.micId ? { ideal: this.micId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 8 } } });
+    this.stream = await openMic({ deviceId: this.micId || undefined, audio: { channelCount: { ideal: 8 } } });
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     await this.ctx.resume().catch(() => {});
     const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));

@@ -8,6 +8,7 @@ import { QUALITIES, modelInfo, isMobileDevice, isPhone } from './separate.js';
 import { prepareSong } from './prepare.js';
 import { SharedView } from './views/shared.js';
 import { esc, icon, toast, dialog, pickFiles, confirmBox } from './ui.js';
+import { setPreferredMic, explain } from './audio-core.js';
 
 const APK_URL = 'https://github.com/musimix-app/musimix-app.github.io/releases/download/android/MusiMix.apk';
 import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC, sepInfo, SEP_NAMES } from './songs.js';
@@ -40,7 +41,9 @@ class App extends EventTarget {
 
   async start() {
     await this.applyTheme();
-    this.engine.userLatency = ((await this.prefs()).latency || 0) / 1000;
+    const p0 = await this.prefs();
+    this.engine.userLatency = (p0.latency || 0) / 1000;
+    setPreferredMic(p0.micId || null); // le micro choisi vaut pour tous les outils
     // lien d'invitation : on retient la liste d'accès de l'administrateur
     const inv = location.hash.match(/^#\/invite\/([\w-]+)(?:\/([0-9a-f]{32}))?/);
     const A = await import('./access.js');
@@ -165,11 +168,11 @@ class App extends EventTarget {
       else if (a === 'stop') L.stop();
       else if (a === 'newcode') { if (await confirmBox('Nouveau code ?', 'Les téléphones déjà appairés devront scanner le nouveau code.', { ok: 'Changer' })) { await L.newCode(); close(); this.liveDialog(); } }
       else if (a === 'unfollow') L.stop();
-      else if (a === 'again') L.follow(p.liveFollow).catch((err) => toast(err.message));
+      else if (a === 'again') L.follow(p.liveFollow).catch((err) => toast(explain(err)));
       else if (a === 'go') {
         const v = cleanCode(el.querySelector('[data-l="code"]').value);
         if (v === code) { toast('C’est le code de cet appareil : tape celui de l’autre'); return; }
-        L.follow(v).catch((err) => toast(err.message));
+        L.follow(v).catch((err) => toast(explain(err)));
       }
     });
     el.addEventListener('change', (e) => { if (e.target.dataset.l === 'sound') L.setSound(e.target.checked); });
@@ -256,7 +259,7 @@ class App extends EventTarget {
     } else if (name === 'suivre' && id) {
       // lien du code QR : ce téléphone suit l'appareil qui diffuse
       history.replaceState(null, '', '#/');
-      this.live.follow(id).catch((e) => toast(e.message));
+      this.live.follow(id).catch((e) => toast(explain(e)));
       this.go('#/');
       this.liveDialog();
       return;
@@ -367,7 +370,7 @@ class App extends EventTarget {
           if (!rest.length) { location.href = `piano.html#my-${encodeURIComponent(added[0].id)}`; return; }
           toast(`Dans « Mes morceaux » du Piano : ${added.map((r) => r.title).join(', ')}`, 5000);
           files = rest;
-        } catch (e) { console.error(e); toast(e.message || 'Import impossible', 6000); return; }
+        } catch (e) { console.error(e); toast(explain(e), 6000); return; }
       } else if (choice === 'lib') this.busy(true, 'Calcul du son du morceau (vrais instruments)…');
     }
     try {
@@ -393,7 +396,7 @@ class App extends EventTarget {
       }
     } catch (e) {
       console.error(e);
-      toast(e.message || 'Import impossible');
+      toast(explain(e));
     }
   }
 
@@ -535,7 +538,7 @@ class App extends EventTarget {
         dlg.querySelector('[data-studio]')?.addEventListener('click', (e) => {
           e.preventDefault();
           const v = vals();
-          if (st.mode === 'bridge') st.openBridge().catch((err) => toast(err.message, 6000)); // pendant le clic
+          if (st.mode === 'bridge') st.openBridge().catch((err) => toast(explain(err), 6000)); // pendant le clic
           close();
           this.runJob(file, v);
         });
@@ -839,7 +842,7 @@ class App extends EventTarget {
       if (json) files.push(new File([JSON.stringify(json)], 'song.json'));
       const { songs } = await importFiles(files);
       if (songs[0]) this.go(`#/play/${songs[0].id}`);
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(explain(e)); }
   }
 
   // ─────────────────────────────────────────────────────── divers ──
@@ -907,7 +910,7 @@ class App extends EventTarget {
     show();
     d.el.querySelector('[data-test]').addEventListener('click', async () => {
       await st.setUrl(d.el.querySelector('[data-r="url"]').value);
-      if (st.mode === 'bridge') { try { await st.openBridge(); toast('Studio joignable'); } catch (e) { toast(e.message, 6000); } }
+      if (st.mode === 'bridge') { try { await st.openBridge(); toast('Studio joignable'); } catch (e) { toast(explain(e), 6000); } }
       show();
     });
   }
@@ -1036,7 +1039,7 @@ class App extends EventTarget {
       }
       const a = e.target.closest('[data-act]')?.dataset.act;
       if (a === 'back') this.go('#/');
-      if (a === 'gconnect') { try { await sy.connect(); } catch (err) { toast(err.message, 6000); el.querySelector('[data-r="gid"]').open = true; } }
+      if (a === 'gconnect') { try { await sy.connect(); } catch (err) { toast(explain(err), 6000); el.querySelector('[data-r="gid"]').open = true; } }
       if (a === 'gsync') sy.run();
       if (a === 'diag') import('./diag.js').then((m) => m.diagDialog(this));
       if (a === 'myr20') this.r20Dialog();
@@ -1050,7 +1053,7 @@ class App extends EventTarget {
           if (a === 'takes-forget') await F.forgetTakesDir();
           if (a !== 'takes-forget') await this.autoExportTakes({ request: true });
           if (a === 'takes-now' && !(await F.pendingTakes()).length) toast('Toutes tes prises sont déjà dans le dossier');
-        } catch (err) { if (err.name !== 'AbortError') toast(err.message, 6000); }
+        } catch (err) { if (err.name !== 'AbortError') toast(explain(err), 6000); }
         this.renderTakesDir?.(el);
       }
       if (a === 'live') this.liveDialog();
@@ -1333,8 +1336,8 @@ class App extends EventTarget {
     this.mount(el);
     el.addEventListener('click', async (e) => {
       const g = e.target.closest('[data-g]')?.dataset.g;
-      if (g === 'login') { try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
-      if (g === 'other') { this.sync.disconnect(); try { await this.sync.connect(); } catch (err) { toast(err.message, 6000); } }
+      if (g === 'login') { try { await this.sync.connect(); } catch (err) { toast(explain(err), 6000); } }
+      if (g === 'other') { this.sync.disconnect(); try { await this.sync.connect(); } catch (err) { toast(explain(err), 6000); } }
       if (g === 'retry') location.reload();
     });
     el.querySelector('[data-g-form]')?.addEventListener('submit', (e) => {
@@ -1384,7 +1387,7 @@ class App extends EventTarget {
       this.takesNeed = r.need || 0;
       if (r.n) toast(`${r.n} prise${r.n > 1 ? 's' : ''} copiée${r.n > 1 ? 's' : ''} dans « ${(await F.takesDir())?.name} »`, 5000);
       this.dispatchEvent(new Event('takes'));
-    } catch (e) { console.warn('[enregistrements]', e); if (request) toast(`Copie impossible : ${e.message}`, 6000); }
+    } catch (e) { console.warn('[enregistrements]', e); if (request) toast(`Copie impossible : ${explain(e)}`, 6000); }
   }
 
   registerSW() {

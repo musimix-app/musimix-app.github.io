@@ -7,6 +7,7 @@ import { esc, toast, dialog } from './ui.js';
 import { extractMelody, vocalStem, melodyNotes, decodeCurve, songRange, suggestTranspose, noteFr, MicPitch, HOP } from './melody.js';
 import { matchesChord } from './midi-input.js';
 import { suggestCapo } from './capo.js';
+import { explain } from './audio-core.js';
 
 /** Journal de pratique : gardé sur l'appareil (pas dans la fiche synchronisée du morceau). */
 export function allPractice() { try { return JSON.parse(localStorage.getItem('mm-practice') || '{}'); } catch { return {}; } }
@@ -136,7 +137,7 @@ export class Learn {
       if (redo) this.status();
       return n > 0;
     } catch (err) {
-      toast(`Mélodie : ${err.message || err}`, 6000);
+      toast(`Mélodie : ${explain(err)}`, 6000);
       return false;
     } finally {
       this._busy = false;
@@ -182,7 +183,7 @@ export class Learn {
       toast('🎧 Avec un casque, le micro n’entend que ta voix', 4000);
     } catch (err) {
       this.mic = null;
-      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Micro inaccessible : ${err.message}`, 6000);
+      toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Micro inaccessible : ${explain(err)}`, 6000);
     }
   }
 
@@ -337,7 +338,7 @@ export class Learn {
         if (hi > lo) { const f = el.querySelector('[data-r="vr-fill"]'); f.style.left = pos(lo); f.style.width = `calc(${pos(hi)} - ${pos(lo)})`; el.querySelector('[data-r="vr-range"]').textContent = `${noteFr(lo)} – ${noteFr(hi)}`; }
       };
       try { await mp.start((await this.app.prefs())?.micId || null); b.textContent = '✓ Terminé'; }
-      catch (err) { mp = null; toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Micro inaccessible : ${err.message}`, 6000); }
+      catch (err) { mp = null; toast(err.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour MusiMix' : `Micro inaccessible : ${explain(err)}`, 6000); }
     });
     d.done.then(() => stop(false));
   }

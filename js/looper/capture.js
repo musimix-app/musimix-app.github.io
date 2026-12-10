@@ -2,6 +2,7 @@
 // Chaque morceau reçu est daté dans l'horloge de lecture : « ce que tu entendais au moment où tu jouais ».
 
 import { nativeAudio, Inputs, inputNames } from '../native-audio.js';
+import { openMic } from '../audio-core.js';
 
 const WORKLET = `
 class MmxCap extends AudioWorkletProcessor {
@@ -144,7 +145,7 @@ async function openNative(ctx, input, onChunk, onLevel) {
 const workletReady = new WeakMap();
 async function openWeb(ctx, input, onChunk, onLevel) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Ce navigateur ne donne pas accès au micro');
-  const ask = (deviceId) => navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, latency: 0 } });
+  const ask = (deviceId) => openMic({ deviceId: deviceId || null, exact: !!deviceId, audio: { channelCount: 2, latency: 0 } });
   let stream = await ask(input.deviceId);
   let note = null;
   // « Micro » par défaut : sur Android il prend les écouteurs Bluetooth s'il y en a (même quand leur nom ne le dit pas) :

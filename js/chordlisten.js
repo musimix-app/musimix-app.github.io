@@ -1,6 +1,7 @@
 // MusiMix — écoute d'un accord au micro (guitare, piano…) : chroma en direct (énergie de chaque note
 // de Do à Si, toutes octaves confondues) et reconnaissance de l'accord joué.
 import { parseChord } from './theory.js';
+import { openMic, sharedContext } from './audio-core.js';
 
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const QUAL = [['', [0, 4, 7]], ['m', [0, 3, 7]], ['7', [0, 4, 7, 10]], ['m7', [0, 3, 7, 10]], ['maj7', [0, 4, 7, 11]], ['sus4', [0, 5, 7]], ['sus2', [0, 2, 7]], ['dim', [0, 3, 6]], ['5', [0, 7]]];
@@ -53,11 +54,9 @@ export class ChordListener {
 
   async start(deviceId) {
     this.stop();
-    const constraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-    if (deviceId) constraints.deviceId = { ideal: deviceId };
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
-    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.stream = await openMic({ deviceId: deviceId || undefined });
+    this.ctx = sharedContext();
+    const src = this.src = this.ctx.createMediaStreamSource(this.stream);
     this.an = this.ctx.createAnalyser();
     this.an.fftSize = 16384;
     this.an.smoothingTimeConstant = 0.35;
@@ -73,8 +72,8 @@ export class ChordListener {
   stop() {
     this.on = false; clearTimeout(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
-    this.ctx?.close?.();
-    this.stream = null; this.ctx = null;
+    try { this.src?.disconnect(); } catch { /* */ } // contexte partagé : on ne le ferme pas
+    this.stream = null; this.ctx = null; this.src = null;
   }
 
   frame() {

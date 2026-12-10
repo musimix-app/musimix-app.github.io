@@ -7,6 +7,7 @@ import { songKey } from '../render.js';
 import { scanLibraryLevels } from '../levels.js';
 import { keyName } from '../theory.js';
 import { setlistDuration, fmtLong, GAPS } from '../concert.js';
+import { explain } from '../audio-core.js';
 
 export class LibraryView {
   constructor(app) { this.app = app; this.q = ''; this.sort = 'recent'; }
@@ -215,7 +216,7 @@ export class LibraryView {
       else if (a === 'studio') this.app.studioDialog();
       else if (a === 'refresh') this.app.refresh();
       else if (a === 'takes-allow') this.app.autoExportTakes({ request: true });
-      else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(err.message, 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
+      else if (a === 'sync') { const sy = this.app.sync; if (sy.state === 'reconnect') sy.connect().catch((err) => toast(explain(err), 6000)); else if (sy.state === 'error') this.app.go('#/settings'); else sy.run(); }
       else if (a === 'job-cancel') { this.app.jobs.get(act.dataset.k)?.abort?.(); }
       else if (a === 'song-menu') { e.stopPropagation(); this.songMenu(act, act.closest('[data-id]').dataset.id); }
       return;
