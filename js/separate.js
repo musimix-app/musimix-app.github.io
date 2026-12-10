@@ -72,7 +72,8 @@ export async function separateSong(songId, { quality = 'best', keep = true, onPr
   if (!blob) throw new Error('Pas de fichier audio à séparer');
 
   // Studio joignable (PC) : c'est lui qui sépare, quelle que soit la qualité demandée (plus rapide et plus propre).
-  if (studio && studioReady(studio)) {
+  // (le Pro reste dans l'appli tant que le Studio n'a pas les mêmes modèles : la qualité d'abord)
+  if (studio && quality !== 'expert' && studioReady(studio)) {
     const r = await separateWithStudio(studio, song, src, blob, { quality, keep, onProgress, signal });
     if (r) return r;
     onProgress({ progress: 0, message: 'Studio injoignable : séparation dans l’appli' });

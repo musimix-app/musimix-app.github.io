@@ -666,11 +666,11 @@ class App extends EventTarget {
       el.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', b.dataset.q === quality));
       const on = f.separate.checked;
       const box = el.querySelector('[data-r="info"]');
-      const studioOn = on && viaStudio();
+      const studioOn = on && quality !== 'expert' && viaStudio();
       el.querySelector('[data-r="where"]').innerHTML = studioOn
         ? 'La séparation est faite par <b>MusiMix Studio</b> sur ton PC ; le reste ici. Le morceau d’origine reste disponible dans le mixage.'
         : 'Directement dans ce navigateur. Le morceau d’origine reste disponible dans le mixage.';
-      el.querySelector('[data-r="qrow"]').hidden = !on || studioOn;
+      el.querySelector('[data-r="qrow"]').hidden = !on;
       const kr = el.querySelector('[data-r="keeprow"]'); if (kr) kr.hidden = !on;
       box.hidden = !on;
       if (!on) return;
@@ -719,7 +719,7 @@ class App extends EventTarget {
       if (e.target.closest('[data-go]')) {
         e.preventDefault();
         // sur téléphone, la fenêtre du Studio doit s'ouvrir pendant le clic (sinon le navigateur la bloque)
-        if (f.separate.checked && st.mode === 'bridge') st.openBridge().catch(() => {});
+        if (f.separate.checked && quality !== 'expert' && st.mode === 'bridge') st.openBridge().catch(() => {});
         let sheet = f.sheet.value, lrc = f.lrc.value;
         // un LRC collé par erreur dans « Ta grille » est reconnu
         if (!lrc.trim() && looksLikeLRC(sheet)) { lrc = sheet; sheet = ''; }
