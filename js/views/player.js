@@ -3722,7 +3722,7 @@ export class PlayerView {
   /** Une seule fois par morceau : la grille des temps suivie de près dans l'audio (tempo qui bouge compris). */
   async chordLiveBeats(force = false) {
     const s = this.song;
-    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 2)) return;
+    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 3)) return;
     // toutes les pistes instrumentales séparées (batterie, basse, guitare…) : le rythme est souvent porté
     // par la guitare quand la batterie est discrète ; sinon l'instrumental ou le morceau
     const real = s.stems.filter((x) => x.blobId && !x.auto && !x.lead && x.kind !== 'take');
@@ -3744,7 +3744,7 @@ export class PlayerView {
       const { beats, swing } = await followBeats(blobs, { bpm, drums });
       if (this.song !== s) return;
       if (beats.length > 8) {
-        s.liveBeats = { v: 2, at: Date.now(), swing, beats: beats.map((x) => Math.round(x * 1000) / 1000) };
+        s.liveBeats = { v: 3, at: Date.now(), swing, beats: beats.map((x) => Math.round(x * 1000) / 1000) };
         // l'ancien réglage à la main corrigeait l'ancienne grille : on repart de zéro
         if (s.prefs.chordLive?.offset) { s.prefs.chordLive.offset = 0; this.el.querySelectorAll('.mixer-note .cl-box').forEach((bx) => { bx.outerHTML = this.chordLiveHtml(); }); }
         this.saveSong();
@@ -3781,11 +3781,11 @@ export class PlayerView {
     if (!e.chordLive) {
       e.chordLive = new ChordLive(e);
       // retard mesuré tout seul pendant la lecture ; gardé pour cet appareil (casque filaire ou Bluetooth…)
-      try { e.chordLive.autoLag = +localStorage.getItem('mmx-cl-lag') || 0; } catch { /* */ }
+      try { e.chordLive.autoLag = +localStorage.getItem('mmx-cl-lag2') || 0; } catch { /* */ }
     }
     const cl = e.chordLive;
     cl.onLag = (v) => {
-      try { localStorage.setItem('mmx-cl-lag', String(v)); } catch { /* */ }
+      try { localStorage.setItem('mmx-cl-lag2', String(v)); } catch { /* */ }
       this.el?.querySelectorAll('.cl-off small').forEach((x) => { x.textContent = this.clOffLabel(); });
     };
     cl.setVolume(c.vol);
@@ -3799,14 +3799,14 @@ export class PlayerView {
       this._clKey = key;
       const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
       // grille : temps suivis de près dans l'audio (calculés une fois), sinon temps détectés, sinon la grille des mesures
-      const fb = s.liveBeats?.v === 2 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
+      const fb = s.liveBeats?.v === 3 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
       const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
       cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style, swing: fb ? s.liveBeats.swing : 0.5 }));
       cl.refBeats = beats;
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
-    if (c.on && tl.length && !(s.liveBeats?.v === 2)) this.chordLiveBeats();
+    if (c.on && tl.length && !(s.liveBeats?.v === 3)) this.chordLiveBeats();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 

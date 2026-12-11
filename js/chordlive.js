@@ -68,7 +68,7 @@ export class ChordLive {
         const d = ev.data;
         for (let k = 0; k < d.length; k += 2) this._env.push([d[k], d[k + 1]]);
         if (this._env.length > 2600) this._env.splice(0, this._env.length - 2600); // ~14 s
-        if (++this._cnt % 6 === 0) this._measure(); // toutes les ~2 s
+        if (!this.locked && ++this._cnt % 6 === 0) this._measure(); // toutes les ~2 s, jusqu'à une mesure stable
       };
     } catch (err) { console.warn('Mesure du retard des accords indisponible', err); }
   }
@@ -83,17 +83,19 @@ export class ChordLive {
     const lo = env[0][0] + 0.5, hi = env[env.length - 1][0] - 0.6;
     const pts = B.map(pred).filter((x) => x != null && x > lo && x < hi);
     if (pts.length < 8) return;
+    // retard plausible d'une sortie son : de 0 à 300 ms (pas plus : on tomberait sur le demi-temps d'à côté)
     let bestL = 0, bestS = -1; const sc = [];
-    for (let L = -0.2; L <= 0.45; L += 0.005) { let s0 = 0; for (const p of pts) s0 += val(p + L); sc.push(s0); if (s0 > bestS) { bestS = s0; bestL = L; } }
+    for (let L = -0.05; L <= 0.3; L += 0.005) { let s0 = 0; for (const p of pts) s0 += val(p + L); sc.push(s0); if (s0 > bestS) { bestS = s0; bestL = L; } }
     const med = [...sc].sort((x, y) => x - y)[sc.length >> 1] || 1e-9;
-    if (bestS < 1.6 * med) return; // pas net (passage calme) : on ne touche à rien
+    if (bestS < 1.8 * med) return; // pas net (passage calme) : on ne touche à rien
     this.lags.push(bestL);
-    if (this.lags.length > 9) this.lags.shift();
-    const m = [...this.lags].sort((x, y) => x - y)[this.lags.length >> 1];
-    if (this.lags.length >= 3 && Math.abs(m - this.autoLag) > 0.004) {
-      this.autoLag = Math.round(m * 1000) / 1000;
-      this.onLag?.(this.autoLag);
-    }
+    if (this.lags.length < 5) return;
+    // on ne change le réglage qu'une fois la mesure stable (5 mesures qui se tiennent à ±20 ms), puis on n'y touche plus
+    const L5 = this.lags.slice(-5).sort((x, y) => x - y);
+    if (L5[4] - L5[0] > 0.04) { if (this.lags.length > 12) this.lags.shift(); return; }
+    const m = Math.round(L5[2] * 1000) / 1000;
+    this.locked = true;
+    if (Math.abs(m - this.autoLag) > 0.008) { this.autoLag = m; this.onLag?.(m); }
   }
 
   /** Nouvelles notes (changement de style, d'instrument, d'accords) : le morceau ne s'arrête pas. */

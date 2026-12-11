@@ -295,7 +295,10 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
       else push(f, f2, nth(ty), vel);
     };
     let first = true;
+    const block = ev.length === 1 && ev[0][1] === 'A';
     for (let b0 = barStart(js); b0 < je; ) {
+      // accords plaqués : pas de nouveau coup en début de mesure moins de 2 temps après le changement (ça sonnait doublé)
+      if (block && !first && b0 - js < 2 - 1e-6) { first = false; b0 += barLenAt(b0); continue; }
       const L = barLenAt(b0), b1 = b0 + L, sc = L / 4; // motifs écrits en 4 temps
       const segEnd = Math.min(b1, je);
       const inBar = ev.map((e, i) => ({ e, i, f: b0 + e[0] * sc })).filter((x) => x.f >= js - 1e-6 && x.f < segEnd - 0.01);

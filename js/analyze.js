@@ -330,7 +330,7 @@ export async function followBeats(blobs, { bpm, drums = null } = {}) {
   const at = (t) => { const f = Math.round((t - LEAD) * fps); let m = 0; for (let k = f - 1; k <= f + 1; k++) if (env[k] > m) m = env[k]; return m; };
   const score = (u) => { let s0 = 0; for (let i = 0; i + 1 < beats.length; i++) s0 += at(beats[i] + u * (beats[i + 1] - beats[i])); return s0; };
   let swing = 0.5, bestS = score(0.5);
-  for (let u = 0.55; u <= 0.75; u += 0.01) { const v = score(u); if (v > bestS) { bestS = v; swing = u; } }
-  if (bestS < 1.15 * score(0.5)) swing = 0.5; // pas net : croches égales
+  for (let u = 0.6; u <= 0.72; u += 0.01) { const v = score(u); if (v > bestS) { bestS = v; swing = u; } }
+  if (bestS < 1.4 * score(0.5)) swing = 0.5; // pas franchement ternaire : croches égales
   return { beats, swing: Math.round(swing * 100) / 100 };
 }
