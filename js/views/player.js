@@ -3699,7 +3699,9 @@ export class PlayerView {
   clOffLabel() {
     const c = this.chordLiveCfg(), lag = Math.round((this.engine.chordLive?.autoLag || 0) * 1000);
     const o = c.offset ? `${c.offset > 0 ? '+' : ''}${Math.abs(c.offset) >= 1000 ? (c.offset / 1000).toFixed(2).replace('.', ',') + ' s' : c.offset + ' ms'}` : 'calés';
-    return lag ? `${o} · auto ${lag > 0 ? '+' : ''}${lag} ms` : o;
+    const cl = this.engine.chordLive;
+    if (cl?.locked) return `${o} · auto ${lag > 0 ? '+' : ''}${lag} ms`;
+    return c.on ? `${o} · mesure…` : o;
   }
 
   chordLiveSet(patch) {

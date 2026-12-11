@@ -124,7 +124,8 @@ export class ChordLive {
   _measure() {
     if (!this.ref || this._env.length < 1500 || this._map.length < 50) return;
     const r = estimateLag(this._env.slice(-1500), this._map, this.ref);
-    if (!r || r.conf < 0.25 || r.margin < 0.04) return; // pas net (passage calme, pistes coupées) : on ne touche à rien
+    if (r) console.info('[accords joués] mesure du retard', Math.round(r.lag * 1000), 'ms · corrélation', r.conf.toFixed(2), '· marge', r.margin.toFixed(2));
+    if (!r || r.conf < 0.1 || r.margin < 0.05) return; // pas net (passage calme, pistes coupées) : on ne touche à rien
     this.lags.push(r.lag);
     if (this.lags.length < 4) return;
     // on n'applique qu'une mesure stable (4 d'affilée à ±12 ms), puis on n'y touche plus
@@ -132,7 +133,9 @@ export class ChordLive {
     if (L4[3] - L4[0] > 0.024) { if (this.lags.length > 12) this.lags.shift(); return; }
     const m = Math.round(((L4[1] + L4[2]) / 2) * 1000) / 1000;
     this.locked = true;
-    if (Math.abs(m - this.autoLag) > 0.006) { this.autoLag = m; this.onLag?.(m); }
+    if (Math.abs(m - this.autoLag) > 0.006) this.autoLag = m;
+    console.info('[accords joués] retard retenu', Math.round(this.autoLag * 1000), 'ms');
+    this.onLag?.(this.autoLag);
   }
 
 
