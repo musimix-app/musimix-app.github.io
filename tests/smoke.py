@@ -26,6 +26,10 @@ wavp = os.path.join(tempfile.mkdtemp(), 'REC05_01.WAV')
 w = wave.open(wavp, 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
 w.writeframes(b''.join(struct.pack('<h', int(8000 * math.sin(i * 0.05))) for i in range(44100 * 2))); w.close()
 
+import re as _re
+_sw = _re.search(r"musimix-(\d+\.\d+\.\d+)", open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read()).group(1)
+_vj = _re.search(r"APP_VERSION = '([^']+)'", open(os.path.join(ROOT, 'js/version.js'), encoding='utf-8').read()).group(1)
+if _sw != _vj: print(f'ÉCHEC version : sw.js {_sw} ≠ js/version.js {_vj}'); sys.exit(1)
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
     ctx = b.new_context(viewport={'width': 1366, 'height': 900}, service_workers='block')

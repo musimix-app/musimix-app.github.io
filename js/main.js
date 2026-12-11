@@ -2,6 +2,7 @@
 
 import { db, persistStorage, storageEstimate } from './db.js';
 import { Engine } from './engine.js';
+import { APP_VERSION, showVersionInTitle } from './version.js';
 import { Studio , studioInstallable, STUDIO_LATEST, newer } from './studio.js';
 import { Sync, DEFAULT_CLIENT_ID } from './sync.js';
 import { QUALITIES, modelInfo, isMobileDevice, isPhone } from './separate.js';
@@ -1047,7 +1048,7 @@ class App extends EventTarget {
     if (!this.isAdmin) this.renderMyInvites(el);
     (async () => {
       const b = el.querySelector('[data-r="ver"]'); if (!b) return;
-      let site = '?'; try { site = ((await caches.keys()).find((k) => /^musimix-\d/.test(k)) || '?').replace('musimix-', ''); } catch { /* */ }
+      const site = APP_VERSION;
       let app = '';
       if (window.Capacitor?.isNativePlatform?.()) {
         try { const { Inputs } = await import('./native-audio.js'); const i = await Inputs.info(); app = i.ver ? ` · module audio de l’appli : ${i.ver}` : ' · <b>appli Android ancienne : mets-la à jour</b>'; } catch { app = ''; }
@@ -1489,6 +1490,7 @@ async function filesFromDrop(dt) {
   return out;
 }
 
+showVersionInTitle();
 const app = new App();
 window.musimix = app;
 app.start();
