@@ -2808,3 +2808,6 @@ dialog.fx-dialog[open] { display: flex; }
 .cl-row > span:empty { display: none; }
 .cl-row .chip { font-size: .8rem; padding: 3px 10px; }
 .cl-box:not(.on) .cl-row .chip { opacity: .75; }
+.cl-solo { font: inherit; font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line-2, rgba(0,0,0,.2)); background: transparent; color: inherit; cursor: pointer; }
+.cl-solo.on { background: #2f80ed; border-color: #2f80ed; color: #fff; }
+.cl-solo:disabled { opacity: .4; cursor: default; }

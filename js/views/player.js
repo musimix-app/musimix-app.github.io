@@ -975,6 +975,7 @@ export class PlayerView {
     this.el.querySelector('[data-r="dur"]').textContent = fmtTime(s.duration || this.engine.duration);
     this.updateOptionOutputs();
     this.applyPartMute();
+    this._clSolo = false; this.chordLiveSolo(); // pistes rechargées : le solo des accords joués est remis
     this.frame(true);
     this.startMeters();
   }
@@ -3628,7 +3629,13 @@ export class PlayerView {
       case 'fx-auto-all': autoAll(this); break;
       case 'chord-track': this.chordTrack(); break;
       case 'cl-on': this.chordLiveSet({ on: !this.chordLiveCfg().on }); break;
-      case 'cl-style': this.chordLiveSet({ on: true, style: b.dataset.v }); break;
+      case 'cl-solo': this.chordLiveSet({ on: true, solo: !this.chordLiveCfg().solo }); break;
+      case 'cl-style': {
+        // retoucher le style choisi l'enlève : on revient aux accords plaqués
+        const c = this.chordLiveCfg();
+        this.chordLiveSet({ on: true, style: c.on && c.style === b.dataset.v && b.dataset.v !== 'block' ? 'block' : b.dataset.v });
+        break;
+      }
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
       case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;
@@ -3681,6 +3688,7 @@ export class PlayerView {
     const groups = [...new Set(CHORD_STYLES.map((x) => x.group))];
     return `<div class="cl-box${c.on ? ' on' : ''}">
       <div class="cl-head"><button class="cl-sw${c.on ? ' on' : ''}" data-act="cl-on" aria-pressed="${c.on}">${icon('piano')} Accords joués <b>${c.on ? 'oui' : 'non'}</b></button>
+        <button class="cl-solo${c.on && c.solo ? ' on' : ''}" data-act="cl-solo" title="N’entendre que les accords joués (les autres pistes sont coupées, ton mixage est gardé)" ${c.on ? '' : 'disabled'}>Solo</button>
         <input type="range" class="cl-vol" data-cl="vol" min="0" max="1.2" step="0.02" value="${c.vol}" aria-label="Volume des accords joués" ${c.on ? '' : 'disabled'}></div>
       ${groups.map((g) => `<div class="cl-row"><span>${g === 'Plaqués' ? '' : esc(g)}</span>${CHORD_STYLES.filter((x) => x.group === g).map((x) => `<button class="chip${c.on && c.style === x.id ? ' on' : ''}" data-act="cl-style" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>`).join('')}
     </div>`;
@@ -3689,9 +3697,30 @@ export class PlayerView {
   chordLiveSet(patch) {
     const s = this.song;
     s.prefs.chordLive = { ...this.chordLiveCfg(), ...patch };
+    // une ancienne piste d'accords « gravée » ferait doublon avec les accords joués : on la coupe
+    if (s.prefs.chordLive.on) {
+      let n = 0;
+      for (const st of s.stems.filter((x) => x.auto?.fam === 'chords')) {
+        const m = (s.mix[st.id] ||= { vol: 0.8 });
+        if (!m.mute) { m.mute = true; m.solo = false; n++; this.engine.setTrack(st.id, { vol: m.vol ?? 0.8, mute: true, solo: false }); }
+      }
+      if (n) { this.updateStrips(); toast('L’ancienne piste « Accords » du mixage est coupée (doublon)', 4000); }
+    }
     this.saveSong();
     this.chordLiveSync();
     this.el.querySelectorAll('.mixer-note .cl-box').forEach((b) => { b.outerHTML = this.chordLiveHtml(); });
+  }
+
+  /** Solo des accords joués : toutes les pistes se taisent (sans toucher au mixage enregistré). */
+  chordLiveSolo() {
+    const c = this.chordLiveCfg(), s = this.song, solo = !!(c.on && c.solo);
+    if (solo === !!this._clSolo && !this._clSoloForce) return;
+    this._clSolo = solo; this._clSoloForce = false;
+    for (const st of s.stems) {
+      const m = s.mix[st.id] || {};
+      this.engine.setTrack(st.id, solo ? { vol: m.vol ?? 1, mute: true, solo: false } : { vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo });
+    }
+    if (!solo) this.applyPartMute?.();
   }
 
   /** Met à jour les notes jouées (accords, instrument ou style changés) — sans arrêter la lecture. */
@@ -3714,6 +3743,7 @@ export class PlayerView {
       cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], instrument: this.instrument, style: c.style }));
     }
     if (cl.on !== c.on) cl.setOn(c.on);
+    this.chordLiveSolo();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 
