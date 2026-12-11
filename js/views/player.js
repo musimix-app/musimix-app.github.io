@@ -3690,10 +3690,16 @@ export class PlayerView {
     return `<div class="cl-box${c.on ? ' on' : ''}">
       <div class="cl-head"><button class="cl-sw${c.on ? ' on' : ''}" data-act="cl-on" aria-pressed="${c.on}">${icon('piano')} Accords joués <b>${c.on ? 'oui' : 'non'}</b></button>
         <button class="cl-solo${c.on && c.solo ? ' on' : ''}" data-act="cl-solo" title="N’entendre que les accords joués (les autres pistes sont coupées, ton mixage est gardé)" ${c.on ? '' : 'disabled'}>Solo</button>
-        <span class="cl-off" title="Si les accords joués sont en avance ou en retard sur la musique : − = plus tôt, + = plus tard"><button data-act="cl-off" data-v="-100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tôt">«</button><button data-act="cl-off" data-v="-10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tôt">−</button><small>${c.offset ? `${c.offset > 0 ? '+' : ''}${Math.abs(c.offset) >= 1000 ? (c.offset / 1000).toFixed(2).replace('.', ',') + ' s' : c.offset + ' ms'}` : 'calés'}</small><button data-act="cl-off" data-v="10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tard">+</button><button data-act="cl-off" data-v="100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tard">»</button></span>
+        <span class="cl-off" title="Si les accords joués sont en avance ou en retard sur la musique : − = plus tôt, + = plus tard"><button data-act="cl-off" data-v="-100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tôt">«</button><button data-act="cl-off" data-v="-10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tôt">−</button><small>${this.clOffLabel()}</small><button data-act="cl-off" data-v="10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tard">+</button><button data-act="cl-off" data-v="100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tard">»</button></span>
         <input type="range" class="cl-vol" data-cl="vol" min="0" max="1.2" step="0.02" value="${c.vol}" aria-label="Volume des accords joués" ${c.on ? '' : 'disabled'}></div>
       ${groups.map((g) => `<div class="cl-row"><span>${g === 'Plaqués' ? '' : esc(g)}</span>${CHORD_STYLES.filter((x) => x.group === g).map((x) => `<button class="chip${c.on && c.style === x.id ? ' on' : ''}" data-act="cl-style" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>`).join('')}
     </div>`;
+  }
+
+  clOffLabel() {
+    const c = this.chordLiveCfg(), lag = Math.round((this.engine.chordLive?.autoLag || 0) * 1000);
+    const o = c.offset ? `${c.offset > 0 ? '+' : ''}${Math.abs(c.offset) >= 1000 ? (c.offset / 1000).toFixed(2).replace('.', ',') + ' s' : c.offset + ' ms'}` : 'calés';
+    return lag ? `${o} · auto ${lag > 0 ? '+' : ''}${lag} ms` : o;
   }
 
   chordLiveSet(patch) {
@@ -3772,8 +3778,16 @@ export class PlayerView {
     if (!e || !s) return;
     const c = this.chordLiveCfg();
     if (!c.on && !e.chordLive) return;
-    e.chordLive ||= new ChordLive(e);
+    if (!e.chordLive) {
+      e.chordLive = new ChordLive(e);
+      // retard mesuré tout seul pendant la lecture ; gardé pour cet appareil (casque filaire ou Bluetooth…)
+      try { e.chordLive.autoLag = +localStorage.getItem('mmx-cl-lag') || 0; } catch { /* */ }
+    }
     const cl = e.chordLive;
+    cl.onLag = (v) => {
+      try { localStorage.setItem('mmx-cl-lag', String(v)); } catch { /* */ }
+      this.el?.querySelectorAll('.cl-off small').forEach((x) => { x.textContent = this.clOffLabel(); });
+    };
     cl.setVolume(c.vol);
     cl.offset = (c.offset || 0) / 1000;
     const off = (s.prefs.offset || 0) / 1000;
@@ -3788,6 +3802,7 @@ export class PlayerView {
       const fb = s.liveBeats?.v === 2 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
       const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
       cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style, swing: fb ? s.liveBeats.swing : 0.5 }));
+      cl.refBeats = beats;
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
