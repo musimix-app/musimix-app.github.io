@@ -189,51 +189,73 @@ const CHORD_PROG = { piano: 0, guitar: 25, ukulele: 24 };
  * puis rejoué à chaque mesure tant qu'il dure (sinon toutes les ~2,5 s).
  * chords : [{ name, s, e }] (temps audio), bars : débuts de mesure (facultatif).
  */
-export const CHORD_STYLES = [['block', 'Plaqués', 'l’accord tenu à chaque changement et à chaque mesure'], ['arp', 'Arpèges', 'les notes de l’accord une par une'], ['rhythm', 'Rythmique', 'grattée (guitare, ukulélé) ou rythmée (piano)']];
+// Styles des accords joués. Évènements : [temps dans la mesure (en temps), type, force, durée en temps ('r' = résonne)].
+// Types : A = tout l'accord (basse comprise), C = l'accord sans la basse, U = gratté vers le haut (aigus),
+// S = accord très court (contretemps), B = basse, F = basse alternée (quinte), 0…9 = note n° de l'accord (arpège).
+const ARP8 = (seq, d = 'r') => seq.map((k, i) => [i / 2, k, i ? 0.8 : 1, d]);
+export const CHORD_STYLES = [
+  { id: 'block', group: 'Plaqués', label: 'Plaqués', ev: [[0, 'A', 1, 'r']] },
+  { id: 'arp-up', group: 'Arpèges', label: 'Montant', ev: ARP8([0, 1, 2, 3, 4, 5, 6, 7]) },
+  { id: 'arp-updown', group: 'Arpèges', label: 'Monte et descend', ev: ARP8([0, 1, 2, 3, 4, 3, 2, 1]) },
+  { id: 'arp-pick', group: 'Arpèges', label: 'Picking folk', ev: [[0, 'B', 1, 2], [0.5, 3, 0.7, 'r'], [1, 'F', 0.85, 2], [1.5, 2, 0.7, 'r'], [2, 'B', 0.9, 2], [2.5, 4, 0.7, 'r'], [3, 'F', 0.85, 1], [3.5, 2, 0.65, 'r']] },
+  { id: 'arp-slow', group: 'Arpèges', label: 'Lent (noires)', ev: [[0, 0, 1, 'r'], [1, 2, 0.8, 'r'], [2, 3, 0.8, 'r'], [3, 4, 0.75, 'r']] },
+  { id: 'arp-16', group: 'Arpèges', label: 'Rapide', ev: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1].map((k, i) => [i / 4, k, i % 4 ? 0.65 : 0.9, 0.6]) },
+  { id: 'r-pop', group: 'Rythmiques', label: 'Pop', ev: [[0, 'A', 1], [1, 'C', 0.8], [1.5, 'U', 0.55], [2.5, 'U', 0.55], [3, 'C', 0.8], [3.5, 'U', 0.5]],
+    piano: [[0, 'B', 1, 2], [0, 'C', 1], [1.5, 'C', 0.75, 0.45], [2, 'B', 0.9, 2], [2, 'C', 0.9], [3, 'C', 0.75, 0.45]] },
+  { id: 'r-ballad', group: 'Rythmiques', label: 'Ballade', ev: [[0, 'A', 1], [2, 'C', 0.8], [2.5, 'U', 0.5], [3.5, 'U', 0.5]],
+    piano: [[0, 'B', 1, 'r'], [0, 'C', 0.9, 2], [2, 'C', 0.75, 2]] },
+  { id: 'r-folk', group: 'Rythmiques', label: 'Folk (basse alternée)', ev: [[0, 'B', 1, 1], [1, 'C', 0.8], [2, 'F', 0.9, 1], [3, 'C', 0.8], [3.5, 'U', 0.5]] },
+  { id: 'r-rock', group: 'Rythmiques', label: 'Rock (croches)', ev: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((x) => [x, 'A', x % 1 ? 0.6 : 0.85, 0.42]),
+    piano: [[0, 'B', 1, 2], [2, 'B', 0.9, 2], ...[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((x) => [x, 'C', x % 1 ? 0.55 : 0.8, 0.42])] },
+  { id: 'r-reggae', group: 'Rythmiques', label: 'Reggae (contretemps)', ev: [[1, 'S', 0.85], [3, 'S', 0.85]], piano: [[0, 'B', 0.9, 1.5], [1, 'S', 0.85], [3, 'S', 0.85]] },
+  { id: 'r-bossa', group: 'Rythmiques', label: 'Bossa', ev: [[0, 'B', 0.9, 1.5], [0, 'C', 0.75, 1], [1.5, 'C', 0.65, 1], [2, 'F', 0.85, 1.5], [3, 'C', 0.7, 0.9]] },
+];
 
 export function chordHitNotes({ chords, bars = [], instrument = 'piano', style = 'block' }) {
-  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', strum = piano ? 0 : 0.014;
+  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano';
+  const def = CHORD_STYLES.find((x) => x.id === style) || CHORD_STYLES[0];
+  const ev = (piano && def.piano) || def.ev;
   const diffs = bars.slice(1).map((b, i) => b - bars[i]).filter((d) => d > 0.4 && d < 8).sort((x, y) => x - y);
   const barLen = diffs.length ? diffs[diffs.length >> 1] : 2.4, beat = barLen / 4;
+  const kind = (ty) => (ty === 'B' || ty === 'F' ? 'b' : typeof ty === 'number' ? 'a' : 's');
   const out = [];
-  const push = (t, d, m, vel) => out.push({ t, d: Math.max(0.08, d), pitch: m, vel, program: prog });
+  const push = (t, d, m, vel) => out.push({ t, d: Math.max(0.06, d), pitch: m, vel, program: prog });
   for (const c of chords) {
     const ch = parseChord(c.name);
     if (!ch || !(c.e > c.s)) continue;
     const pcs = chordPcs(ch);
-    let notes = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((x, y) => x - y);
+    const upper = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((x, y) => x - y);
     const root = ch.bass ?? ch.root;
     const low = (piano ? 36 : 40) + ((root - (piano ? 0 : 4) + 12) % 12);
-    if (instrument !== 'ukulele') notes = [low, ...notes.filter((m) => m !== low)];
-    // instants où l'on rejoue : le changement, puis chaque début de mesure pendant l'accord
+    const fifth = low + 7 > (piano ? 50 : 54) ? low - 5 : low + 7;
+    const uk = instrument === 'ukulele';
+    const all = uk ? upper : [low, ...upper.filter((m) => m !== low)];
+    const top = upper.slice(-3);
+    const nth = (k) => (k === 0 ? all[0] : all[1 + ((k - 1) % Math.max(1, all.length - 1))] ?? all[0]);
+    // la mesure rejoue le motif : au changement d'accord, puis à chaque début de mesure
     const hits = [c.s];
     if (bars.length > 1) hits.push(...bars.filter((b) => b > c.s + 0.25 && b < c.e - 0.25));
     else for (let t = c.s + barLen; t < c.e - 0.4; t += barLen) hits.push(t);
     hits.forEach((t, k) => {
       const end = hits[k + 1] ?? c.e;
-      const v0 = k ? 0.5 : 0.62;
-      const at = (x) => t + x * beat;
-      const ok = (x) => at(x) < end - 0.05;
-      if (style === 'arp') {
-        // basse, puis les notes qui montent et redescendent, en croches ; chaque note résonne jusqu'à la fin
-        const up = notes.slice(1), seq = [notes[0], ...up, ...up.slice(0, -1).reverse().slice(0, Math.max(0, 7 - up.length))];
-        for (let i = 0; i < 8 && ok(i / 2); i++) push(at(i / 2), end - at(i / 2) - 0.03, seq[i % seq.length], i ? v0 * 0.8 : v0);
-      } else if (style === 'rhythm') {
-        if (piano) {
-          // basse sur 1 et 3, accord sur 1, 2 et demi, 3, 4
-          for (const x of [0, 2]) if (ok(x)) push(at(x), beat * 1.8, notes[0], v0);
-          for (const [x, d, v] of [[0, 0.9, 1], [1.5, 0.45, 0.75], [2, 0.9, 0.9], [3, 0.45, 0.75]]) if (ok(x)) notes.slice(1).forEach((m) => push(at(x), Math.min(d * beat, end - at(x)), m, v0 * v));
-        } else {
-          // bas, bas-haut, haut-bas-haut (croches) : bas = des graves aux aigus, haut = aigus seulement
-          for (const [x, dn, v] of [[0, 1, 1], [1, 1, 0.8], [1.5, 0, 0.55], [2.5, 0, 0.55], [3, 1, 0.8], [3.5, 0, 0.5]]) {
-            if (!ok(x)) continue;
-            const ns = dn ? notes : notes.slice(-3).reverse();
-            const nx = [0, 1, 1.5, 2.5, 3, 3.5].find((y) => y > x) ?? 4;
-            ns.forEach((m, i) => push(at(x) + i * (dn ? 0.012 : 0.008), Math.min(end, at(nx)) - at(x), m, v0 * v));
-          }
-        }
-      } else {
-        notes.forEach((m, i) => push(t + i * strum, end - t - 0.03, m, v0));
+      const v0 = k ? 0.52 : 0.62;
+      for (let i = 0; i < ev.length; i++) {
+        const [x, ty, v = 1, dd] = ev[i];
+        const at = t + x * beat;
+        if (at >= end - 0.04) continue;
+        // durée : donnée, « résonne » jusqu'à la fin, ou jusqu'au prochain coup du même genre
+        let d;
+        if (dd === 'r') d = end - at - 0.02;
+        else if (dd != null) d = dd * beat;
+        else { const nx = ev.find((e2, j) => j > i && e2[0] > x && kind(e2[1]) === kind(ty)); d = (nx ? nx[0] - x : 4 - x) * beat - 0.02; }
+        d = Math.min(d, end - at - 0.01);
+        const vel = v0 * v;
+        if (ty === 'A' || ty === 'C') (ty === 'A' ? all : upper).forEach((m, j) => push(at + (piano ? 0 : j * 0.012), d, m, vel));
+        else if (ty === 'U') [...top].reverse().forEach((m, j) => push(at + (piano ? 0 : j * 0.009), d, m, vel * 0.9));
+        else if (ty === 'S') upper.forEach((m) => push(at, Math.min(d, beat * 0.28), m, vel));
+        else if (ty === 'B') { if (!uk) push(at, d, low, vel); }
+        else if (ty === 'F') { if (!uk) push(at, d, fifth, vel); }
+        else push(at, d, nth(ty), vel);
       }
     });
   }
@@ -252,7 +274,7 @@ export async function addChordTrack(song, { chords, bars, duration, instrument =
   for (const st of old) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete song.mix[st.id]; }
   song.stems = song.stems.filter((x) => x.auto?.fam !== 'chords');
   const blobId = await db.putBlob(blob), id = uid();
-  const label = `Accords (${({ block: 'son', arp: 'arpèges', rhythm: 'rythmique' })[style] || 'son'})`;
+  const label = 'Accords (son)';
   song.stems.push({ id, kind: instrument === 'piano' ? 'piano' : 'guitar', label, blobId, name: `accords-son.${blob.type.includes('ogg') ? 'ogg' : 'wav'}`, mime: blob.type, size: blob.size, auto: { fam: 'chords', instrument, style, at: Date.now() } });
   song.mix[id] = keep || { vol: 0.8, mute: false, solo: false, pan: 0 };
   song.stems = sortStems(song.stems);

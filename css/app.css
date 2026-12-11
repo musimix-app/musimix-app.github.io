@@ -2793,3 +2793,18 @@ dialog.fx-dialog[open] { display: flex; }
 .studio-offer .so-txt{flex:1 1 260px;display:grid;gap:2px}
 .studio-offer .so-txt small{color:var(--ink-2)}
 .studio-offer .so-act{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+
+/* Accords joués en direct (sous le mixage) */
+.cl-box { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--line, rgba(0,0,0,.1)); border-radius: 12px; background: rgba(255,255,255,.35); }
+.cl-box.on { border-color: var(--accent, #e39a12); background: rgba(227,154,18,.08); }
+.cl-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.cl-sw { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; background: none; border: 0; padding: 4px 0; cursor: pointer; color: inherit; }
+.cl-sw .i { width: 18px; height: 18px; }
+.cl-sw b { padding: 1px 8px; border-radius: 99px; background: rgba(0,0,0,.08); font-size: .85em; }
+.cl-sw.on b { background: var(--accent, #e39a12); color: #fff; }
+.cl-vol { flex: 1; min-width: 80px; accent-color: var(--accent, #e39a12); }
+.cl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.cl-row > span { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; opacity: .6; min-width: 78px; }
+.cl-row > span:empty { display: none; }
+.cl-row .chip { font-size: .8rem; padding: 3px 10px; }
+.cl-box:not(.on) .cl-row .chip { opacity: .75; }

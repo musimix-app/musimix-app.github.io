@@ -23,6 +23,8 @@ export class Engine extends EventTarget {
     this._lastDrift = 0;
     this.metronome = { on: false, beats: [], downbeats: null, volume: 0.6, scheduled: new Set() };
     this.master = 1;
+    this.chordLive = null; // accords joués en direct (chordlive.js)
+    this.pitchLatency = PITCH_LATENCY;
   }
 
   async ensureContext() {
@@ -185,6 +187,7 @@ export class Engine extends EventTarget {
     const ps = this.tracks.map((tr) => tr.el.play().catch((e) => e));
     this._rawAt = performance.now();
     this._resetMetronome();
+    this.chordLive?.reset();
     requestAnimationFrame(this._tick);
     this.dispatchEvent(new Event('play'));
     const res = await Promise.all(ps);
@@ -207,6 +210,7 @@ export class Engine extends EventTarget {
     if (!this.playing && this.tracks.every((t) => t.el.paused)) return;
     this.playing = false;
     for (const t of this.tracks) t.el.pause();
+    this.chordLive?.cut(0.08);
     const m = this.masterTr;
     if (m) { this._raw = this._pos(m); this._est = this._raw; }
     this.dispatchEvent(new Event('pause'));
@@ -227,6 +231,7 @@ export class Engine extends EventTarget {
     if (wasPlaying) for (const tr of this.tracks) tr.el.pause();
     this._setAll(t);
     this._resetMetronome();
+    this.chordLive?.reset();
     if (this.pitchNode) this.pitchNode.port.postMessage({ reset: true });
     this.dispatchEvent(new CustomEvent('seek', { detail: t }));
     if (!wasPlaying) return;
@@ -266,6 +271,7 @@ export class Engine extends EventTarget {
       if (this.playing && now - this._lastDrift > 300) { this._lastDrift = now; this._fixDrift(mt); }
       if (this.loop && this.playing && this._est >= this.loop.b) { this.seek(this.loop.a); this.dispatchEvent(new Event('looped')); }
       if (this.metronome.on && this.playing) this._scheduleClicks();
+      if (this.playing) this.chordLive?.schedule();
     }
     this.dispatchEvent(new CustomEvent('time', { detail: this._est }));
     if (this.playing) requestAnimationFrame(this._tick);

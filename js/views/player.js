@@ -32,6 +32,8 @@ import { Concert } from '../concert.js';
 import { openFxPanel, openFxPanelFor, autoAll } from './fx-panel.js';
 import { fxActive, applyPresetFx } from '../fx.js';
 import { explain } from '../audio-core.js';
+import { ChordLive } from '../chordlive.js';
+import { chordHitNotes, CHORD_STYLES } from '../accomp.js';
 
 const INSTS = ['guitar', 'ukulele', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
@@ -116,6 +118,7 @@ export class PlayerView {
   }
 
   close() {
+    this.engine.chordLive?.setOn(false);
     this.learn?.destroy(); this.learn = null;
     this.concert?.destroy(); this.concert = null;
     this.cancelDelay?.();
@@ -408,6 +411,7 @@ export class PlayerView {
     // une ligne dont le temps est en désordre (reste d'un ancien calage) ferait revenir le rose en arrière : on l'ignore
     this.timedLines = increasing(tl0);
     this.synced = this.timedLines.length > 0;
+    this.chordLiveSync();
     this.hasTimedChords = this.timeline.some((c) => c.t != null);
     const hasLines = this.vdoc.lines.some((l) => l.type === 'lyric' || l.type === 'chords');
     if (hasLines) {
@@ -830,7 +834,7 @@ export class PlayerView {
       m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') : '<p class="note">Aucune piste audio.</p>';
       let n = m.nextElementSibling;
       if (!n?.classList.contains('mixer-note')) { n = document.createElement('div'); n.className = 'mixer-note'; m.after(n); }
-      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small ghost" data-act="fx-auto-all" title="Écoute chaque piste et règle ses effets (prises : réglage studio ; pistes du morceau : retouches légères)">${icon('sparkle')} Son auto</button><button class="btn small ghost" data-act="chord-track" title="Ajoute une piste qui joue les accords du morceau, calés sur la musique (guitare, ukulélé ou piano selon l’instrument choisi)">${icon('piano')} ${all.some((x) => x.auto?.fam === 'chords') ? 'Refaire les accords en son' : 'Accords en son'}</button><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
+      n.innerHTML = emptyNote + this.chordLiveHtml() + (stems.length ? `<div class="mix-export"><button class="btn small ghost" data-act="fx-auto-all" title="Écoute chaque piste et règle ses effets (prises : réglage studio ; pistes du morceau : retouches légères)">${icon('sparkle')} Son auto</button><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
     });
     this.el.querySelectorAll('.presets').forEach((p) => { p.innerHTML = presetHtml; });
     this.el.querySelectorAll('.strip').forEach((strip) => this.bindStrip(strip));
@@ -2966,6 +2970,7 @@ export class PlayerView {
 
   setInstrument(inst, save = true) {
     this.instrument = inst;
+    this.chordLiveSync();
     this.renderCapoSug?.();
     this.renderImpro?.();
     this._diagKey = null;
@@ -3360,6 +3365,9 @@ export class PlayerView {
       if (!b) return;
       this.action(b.dataset.act, b, e);
     });
+    el.addEventListener('input', (e) => {
+      if (e.target.dataset.cl === 'vol') { const v = +e.target.value; this.engine.chordLive?.setVolume(v); this.song.prefs.chordLive = { ...this.chordLiveCfg(), vol: v }; this.saveSong(); }
+    });
     el.addEventListener('change', (e) => {
       const a = e.target.dataset.act;
       if (a === 'audio-pitch') {
@@ -3577,7 +3585,7 @@ export class PlayerView {
           this.learn && { icon: 'impro', label: this.learn.quiz?.on ? '✓ Quiz d’oreille (arrêter)' : 'Quiz d’oreille : deviner l’accord suivant', action: () => this.learn.toggleQuiz() },
           // Journal de pratique mis de côté (04/12/2026) : page toujours là (#/journal), juste plus de bouton
           { icon: 'drum', label: 'Accompagnement auto (batterie, basse)…', action: () => this.accompDialog() },
-          { icon: 'piano', label: 'Accords en son (piste calée sur la musique)', action: () => this.chordTrack() },
+          { icon: 'piano', label: 'Graver les accords joués dans une piste (pour l’export)…', action: () => this.chordTrack() },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
@@ -3619,6 +3627,8 @@ export class PlayerView {
       case 'export-song': this.closeSheets?.(); this.exportDialog(); break;
       case 'fx-auto-all': autoAll(this); break;
       case 'chord-track': this.chordTrack(); break;
+      case 'cl-on': this.chordLiveSet({ on: !this.chordLiveCfg().on }); break;
+      case 'cl-style': this.chordLiveSet({ on: true, style: b.dataset.v }); break;
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
       case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;
@@ -3661,6 +3671,50 @@ export class PlayerView {
       this.engine.setTrack(st.id, { mute: !!m.mute || off });
     }
     if (user && this.partMute && this.part !== 'all') toast(n ? 'Ta partie est coupée : à toi de jouer !' : 'Pas de piste séparée pour ta partie dans ce morceau (Préparation → Pistes)', 4000);
+  }
+
+  // ---------- Accords joués en direct (calés sur la lecture, style changeable sans pause) ----------
+  chordLiveCfg() { return { on: false, style: 'block', vol: 0.8, ...(this.song?.prefs?.chordLive || {}) }; }
+
+  chordLiveHtml() {
+    const c = this.chordLiveCfg();
+    const groups = [...new Set(CHORD_STYLES.map((x) => x.group))];
+    return `<div class="cl-box${c.on ? ' on' : ''}">
+      <div class="cl-head"><button class="cl-sw${c.on ? ' on' : ''}" data-act="cl-on" aria-pressed="${c.on}">${icon('piano')} Accords joués <b>${c.on ? 'oui' : 'non'}</b></button>
+        <input type="range" class="cl-vol" data-cl="vol" min="0" max="1.2" step="0.02" value="${c.vol}" aria-label="Volume des accords joués" ${c.on ? '' : 'disabled'}></div>
+      ${groups.map((g) => `<div class="cl-row"><span>${g === 'Plaqués' ? '' : esc(g)}</span>${CHORD_STYLES.filter((x) => x.group === g).map((x) => `<button class="chip${c.on && c.style === x.id ? ' on' : ''}" data-act="cl-style" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>`).join('')}
+    </div>`;
+  }
+
+  chordLiveSet(patch) {
+    const s = this.song;
+    s.prefs.chordLive = { ...this.chordLiveCfg(), ...patch };
+    this.saveSong();
+    this.chordLiveSync();
+    this.el.querySelectorAll('.mixer-note .cl-box').forEach((b) => { b.outerHTML = this.chordLiveHtml(); });
+  }
+
+  /** Met à jour les notes jouées (accords, instrument ou style changés) — sans arrêter la lecture. */
+  chordLiveSync() {
+    const e = this.engine, s = this.song;
+    if (!e || !s) return;
+    const c = this.chordLiveCfg();
+    if (!c.on && !e.chordLive) return;
+    e.chordLive ||= new ChordLive(e);
+    const cl = e.chordLive;
+    cl.setVolume(c.vol);
+    const off = (s.prefs.offset || 0) / 1000;
+    const tl = (this.timeline || []).filter((x) => x.t != null && x.name);
+    const dur = s.duration || e.duration || (tl.length ? tl[tl.length - 1].t + 4 : 0);
+    let ck = { bars: [] }; try { ck = this.masterClock() || ck; } catch { /* pas encore prêt */ }
+    const key = [c.style, this.instrument, off, tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
+    if (key !== this._clKey) {
+      this._clKey = key;
+      const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
+      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], instrument: this.instrument, style: c.style }));
+    }
+    if (cl.on !== c.on) cl.setOn(c.on);
+    if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 
   // ---------- Accords en son : une piste qui joue les accords calés sur la musique ----------
