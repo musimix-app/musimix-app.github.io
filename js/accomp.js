@@ -167,8 +167,8 @@ export async function addAccompaniment(song, opts) {
   }
   if (!made.length) throw new Error('rien à jouer (pas d’accords reconnus)');
   // on retire l'accompagnement précédent
-  for (const st of song.stems.filter((x) => x.auto)) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete song.mix[st.id]; }
-  song.stems = song.stems.filter((x) => !x.auto);
+  for (const st of song.stems.filter((x) => x.auto && x.auto.fam !== 'chords')) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete song.mix[st.id]; }
+  song.stems = song.stems.filter((x) => !x.auto || x.auto.fam === 'chords');
   for (const m of made) {
     const blobId = await db.putBlob(m.blob);
     const id = uid();
@@ -179,4 +179,57 @@ export async function addAccompaniment(song, opts) {
   song.accomp = { style, drums: !!opts.drums, bass: !!opts.bass, keys: !!opts.keys, keysProgram: opts.keysProgram ?? 0 };
   await db.putSong(song);
   return made.length;
+}
+
+// ───────────────────────── accords en son (piste « Accords (son) ») ──
+const CHORD_PROG = { piano: 0, guitar: 25, ukulele: 24 };
+
+/**
+ * Notes des accords du morceau, calées sur leur minutage : l'accord est plaqué à chaque changement,
+ * puis rejoué à chaque mesure tant qu'il dure (sinon toutes les ~2,5 s).
+ * chords : [{ name, s, e }] (temps audio), bars : débuts de mesure (facultatif).
+ */
+export function chordHitNotes({ chords, bars = [], instrument = 'piano' }) {
+  const prog = CHORD_PROG[instrument] ?? 0, strum = instrument === 'piano' ? 0 : 0.014;
+  const out = [];
+  for (const c of chords) {
+    const ch = parseChord(c.name);
+    if (!ch || !(c.e > c.s)) continue;
+    const pcs = chordPcs(ch);
+    let notes = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((a, b) => a - b);
+    const root = ch.bass ?? ch.root;
+    const low = (instrument === 'piano' ? 36 : 40) + ((root - (instrument === 'piano' ? 0 : 4) + 12) % 12);
+    if (instrument !== 'ukulele') notes = [low, ...notes.filter((m) => m !== low)];
+    // instants où l'on joue : le changement, puis chaque début de mesure pendant l'accord
+    const hits = [c.s];
+    const inside = bars.filter((b) => b > c.s + 0.25 && b < c.e - 0.25);
+    if (bars.length > 1) hits.push(...inside);
+    else for (let t = c.s + 2.5; t < c.e - 0.4; t += 2.5) hits.push(t);
+    hits.forEach((t, k) => {
+      const end = hits[k + 1] ?? c.e;
+      const d = Math.max(0.15, end - t - 0.03);
+      notes.forEach((m, i) => out.push({ t: t + i * strum, d, pitch: m, vel: k ? 0.5 : 0.62, program: prog }));
+    });
+  }
+  return out;
+}
+
+/** Ajoute (ou refait) la piste « Accords (son) » ; les autres pistes ne bougent pas. */
+export async function addChordTrack(song, { chords, bars, duration, instrument = 'piano' }) {
+  const notes = chordHitNotes({ chords, bars, instrument });
+  if (!notes.length) throw new Error('rien à jouer (pas d’accords reconnus)');
+  const r = await render(notes, 'keys', duration);
+  if (!r) throw new Error('son des accords indisponible');
+  const blob = await toBlob(r);
+  const old = song.stems.filter((x) => x.auto?.fam === 'chords');
+  const keep = old[0] && song.mix[old[0].id] ? { ...song.mix[old[0].id] } : null;
+  for (const st of old) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete song.mix[st.id]; }
+  song.stems = song.stems.filter((x) => x.auto?.fam !== 'chords');
+  const blobId = await db.putBlob(blob), id = uid();
+  const label = 'Accords (son)';
+  song.stems.push({ id, kind: instrument === 'piano' ? 'piano' : 'guitar', label, blobId, name: `accords-son.${blob.type.includes('ogg') ? 'ogg' : 'wav'}`, mime: blob.type, size: blob.size, auto: { fam: 'chords', instrument, at: Date.now() } });
+  song.mix[id] = keep || { vol: 0.8, mute: false, solo: false, pan: 0 };
+  song.stems = sortStems(song.stems);
+  await db.putSong(song);
+  return id;
 }

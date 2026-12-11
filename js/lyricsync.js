@@ -288,7 +288,7 @@ export function lineWindows(song, lines, lyr) {
 }
 
 export async function calibrate(song, getBlob, { onProgress = () => {}, words = true, chords = true } = {}) {
-  const stem = (k) => song.stems.find((s) => s.kind === k && s.sep) || song.stems.find((s) => s.kind === k);
+  const stem = (k) => song.stems.find((s) => s.kind === k && s.sep) || song.stems.find((s) => s.kind === k && !s.auto);
   const mix = song.stems.find((s) => s.kind === 'mix') || song.stems[0];
   const lines = JSON.parse(JSON.stringify(song.doc.lines));
   const lyr = lines.filter((l) => l.type === 'lyric' && tokenize(l.text).length);

@@ -830,7 +830,7 @@ export class PlayerView {
       m.innerHTML = stems.length ? strips + (stems.length > 1 ? master : '') : '<p class="note">Aucune piste audio.</p>';
       let n = m.nextElementSibling;
       if (!n?.classList.contains('mixer-note')) { n = document.createElement('div'); n.className = 'mixer-note'; m.after(n); }
-      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small ghost" data-act="fx-auto-all" title="Écoute chaque piste et règle ses effets (prises : réglage studio ; pistes du morceau : retouches légères)">${icon('sparkle')} Son auto</button><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
+      n.innerHTML = emptyNote + (stems.length ? `<div class="mix-export"><button class="btn small ghost" data-act="fx-auto-all" title="Écoute chaque piste et règle ses effets (prises : réglage studio ; pistes du morceau : retouches légères)">${icon('sparkle')} Son auto</button><button class="btn small ghost" data-act="chord-track" title="Ajoute une piste qui joue les accords du morceau, calés sur la musique (guitare, ukulélé ou piano selon l’instrument choisi)">${icon('piano')} ${all.some((x) => x.auto?.fam === 'chords') ? 'Refaire les accords en son' : 'Accords en son'}</button><button class="btn small" data-act="export-song">${icon('download')} Enregistrer le morceau…</button></div>` : '');
     });
     this.el.querySelectorAll('.presets').forEach((p) => { p.innerHTML = presetHtml; });
     this.el.querySelectorAll('.strip').forEach((strip) => this.bindStrip(strip));
@@ -3577,6 +3577,7 @@ export class PlayerView {
           this.learn && { icon: 'impro', label: this.learn.quiz?.on ? '✓ Quiz d’oreille (arrêter)' : 'Quiz d’oreille : deviner l’accord suivant', action: () => this.learn.toggleQuiz() },
           // Journal de pratique mis de côté (04/12/2026) : page toujours là (#/journal), juste plus de bouton
           { icon: 'drum', label: 'Accompagnement auto (batterie, basse)…', action: () => this.accompDialog() },
+          { icon: 'piano', label: 'Accords en son (piste calée sur la musique)', action: () => this.chordTrack() },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
@@ -3617,6 +3618,7 @@ export class PlayerView {
       }
       case 'export-song': this.closeSheets?.(); this.exportDialog(); break;
       case 'fx-auto-all': autoAll(this); break;
+      case 'chord-track': this.chordTrack(); break;
       case 'show-empty': this.showEmpty = true; this.renderMixer(); break;
       case 'hide-empty': this.showEmpty = false; this.renderMixer(); break;
       case 'prev-song': if (this.ctx.index > 0) this.app.playFromSetlist(this.ctx.setlist, this.ctx.index - 1); break;
@@ -3659,6 +3661,32 @@ export class PlayerView {
       this.engine.setTrack(st.id, { mute: !!m.mute || off });
     }
     if (user && this.partMute && this.part !== 'all') toast(n ? 'Ta partie est coupée : à toi de jouer !' : 'Pas de piste séparée pour ta partie dans ce morceau (Préparation → Pistes)', 4000);
+  }
+
+  // ---------- Accords en son : une piste qui joue les accords calés sur la musique ----------
+  async chordTrack() {
+    const s = this.song;
+    const off = (s.prefs.offset || 0) / 1000;
+    const tl = (this.timeline || []).filter((c) => c.t != null && c.name);
+    if (!tl.length) { toast('Il faut d’abord des accords calés sur la musique (menu ⋯ → Caler paroles et accords sur l’audio)', 6000); return; }
+    const t0 = toast('Accords en son : préparation…', 60000);
+    try {
+      const { addChordTrack } = await import('../accomp.js');
+      const ck = this.masterClock();
+      const dur = s.duration || this.engine.duration || tl[tl.length - 1].t + 4;
+      const chords = tl.map((c, i) => ({ name: c.name, s: c.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (c.e || c.t + 4)) - off) }));
+      const id = await addChordTrack(s, { chords, bars: ck.bars?.length > 1 ? ck.bars : [], duration: dur, instrument: this.instrument });
+      const pos = this.engine.currentTime;
+      await this.loadAudio();
+      this.engine.seek(pos);
+      this.renderMixer();
+      toast('Piste « Accords (son) » ajoutée au mixage : touche S pour n’entendre qu’elle', 5000);
+      void id;
+    } catch (err) {
+      console.error(err);
+      toast(`Accords en son impossible : ${explain(err)}`, 6000);
+    }
+    void t0;
   }
 
   // ---------- Accompagnement auto ----------
