@@ -3713,6 +3713,40 @@ export class PlayerView {
     this.el.querySelectorAll('.mixer-note .cl-box').forEach((b) => { b.outerHTML = this.chordLiveHtml(); });
   }
 
+  /** Une seule fois par morceau : la grille des temps suivie de près dans l'audio (tempo qui bouge compris). */
+  async chordLiveBeats(force = false) {
+    const s = this.song;
+    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 1)) return;
+    const pick = (k) => s.stems.find((x) => x.kind === k && x.sep && !x.lead) || s.stems.find((x) => x.kind === k && !x.auto && !x.lead);
+    const st = pick('drums') || pick('mix') || pick('instrumental') || s.stems.find((x) => !x.auto && x.kind !== 'take' && x.kind !== 'vocals' && !x.lead);
+    if (!st?.blobId) return;
+    this._clBeatsBusy = true;
+    const t0 = toast('Accords joués : je cale la grille sur le rythme du morceau…', 30000);
+    try {
+      const { followBeats } = await import('../analyze.js');
+      const blob = await db.getBlob(st.blobId);
+      const ck = this.masterClock();
+      const g = ck.beats?.length > 8 ? ck.beats.slice(1).map((x, i) => x - ck.beats[i]).sort((a, b) => a - b) : null;
+      const bpm = g ? 60 / g[g.length >> 1] : s.bpm;
+      const beats = await followBeats([blob], { bpm });
+      if (this.song !== s) return;
+      if (beats.length > 8) {
+        s.liveBeats = { v: 1, at: Date.now(), beats: beats.map((x) => Math.round(x * 1000) / 1000) };
+        // l'ancien réglage à la main corrigeait l'ancienne grille : on repart de zéro
+        if (s.prefs.chordLive?.offset) { s.prefs.chordLive.offset = 0; this.el.querySelectorAll('.mixer-note .cl-box').forEach((bx) => { bx.outerHTML = this.chordLiveHtml(); }); }
+        this.saveSong();
+        this._clKey = null;
+        this.chordLiveSync();
+        toast('Accords joués calés sur le rythme de tout le morceau', 3500);
+      }
+    } catch (err) {
+      console.warn('Grille des accords joués', err);
+    } finally {
+      this._clBeatsBusy = false;
+      void t0;
+    }
+  }
+
   /** Solo des accords joués : toutes les pistes se taisent (sans toucher au mixage enregistré). */
   chordLiveSolo() {
     const c = this.chordLiveCfg(), s = this.song, solo = !!(c.on && c.solo);
@@ -3739,14 +3773,18 @@ export class PlayerView {
     const tl = (this.timeline || []).filter((x) => x.t != null && x.name);
     const dur = s.duration || e.duration || (tl.length ? tl[tl.length - 1].t + 4 : 0);
     let ck = { bars: [] }; try { ck = this.masterClock() || ck; } catch { /* pas encore prêt */ }
-    const key = [c.style, this.instrument, off, ck.beats?.length, ck.beats?.[0], tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
+    const key = [c.style, this.instrument, off, ck.beats?.length, ck.beats?.[0], s.liveBeats?.at, tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
     if (key !== this._clKey) {
       this._clKey = key;
       const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
-      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats: ck.beats || [], bpb: ck.bpb || 4, instrument: this.instrument, style: c.style }));
+      // grille : temps suivis de près dans l'audio (calculés une fois), sinon temps détectés, sinon la grille des mesures
+      const fb = s.liveBeats?.v === 1 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
+      const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
+      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style }));
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
+    if (c.on && tl.length && !(s.liveBeats?.v === 1)) this.chordLiveBeats();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 

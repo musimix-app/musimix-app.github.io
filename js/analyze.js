@@ -289,3 +289,37 @@ export async function analyzeAudio({ harmony, bass, drums }, { duration, onProgr
 
 // briques réutilisées par le calage des paroles et des accords (lyricsync.js)
 export { onsetEnvelope, tempo, trackBeats, chromaFrames, beatSync, SR as ANALYSIS_SR };
+
+/**
+ * Grille des temps qui suit le morceau de près (pour les accords joués) : suivi des temps au tempo donné,
+ * un peu plus souple que l'analyse de départ, puis chaque temps recalé sur l'attaque la plus proche (±45 ms).
+ * blobs : pistes rythmiques (batterie, ou le morceau). Retourne [temps…] en secondes.
+ */
+// une trame d'attaque est datée par son début alors que l'attaque tombe vers son milieu
+const LEAD = 512 / SR;
+
+export async function followBeats(blobs, { bpm } = {}) {
+  const x = await mono(blobs);
+  if (!x) return [];
+  const { env, fps } = await onsetEnvelope(x);
+  let b = bpm && bpm > 40 && bpm < 240 ? bpm : tempo(env, fps);
+  while (b < 70) b *= 2;
+  while (b > 180) b /= 2;
+  const raw = trackBeats(env, fps, b);
+  const w = Math.round(0.045 * fps);
+  const out = raw.map((t) => {
+    const c = Math.round(t * fps);
+    let best = c, bv = -1;
+    for (let i = Math.max(1, c - w); i <= Math.min(env.length - 2, c + w); i++) {
+      // un pic d'attaque, pondéré pour préférer le temps prévu
+      if (env[i] >= env[i - 1] && env[i] >= env[i + 1]) {
+        const v = env[i] * (1 - 0.5 * Math.abs(i - c) / w);
+        if (v > bv) { bv = v; best = i; }
+      }
+    }
+    return (bv > 0.8 ? best / fps : t) + LEAD; // attaque nette : on la suit, sinon le temps prévu
+  });
+  // garde l'ordre et des écarts raisonnables
+  const per = 60 / b;
+  return out.filter((t, i) => i === 0 || t - out[i - 1] > per * 0.4);
+}
