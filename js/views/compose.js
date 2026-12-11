@@ -859,7 +859,8 @@ export class ComposeView {
     if (b.s || keep?.suggested) (b.s ||= [])[sel.h] = keep?.suggested ? 2 : false; // 2 = proposition choisie à la main (pas remplacée)
     if (keep?.frets) { (b.g ||= [])[sel.h] = keep.frets; }
     if (keep?.notes) { (b.p ||= [])[sel.h] = keep.notes; }
-    if (play && nm) { this.voicingsAuto(); this.hearSlot(sel.si, sel.bi, sel.h); }
+    // le son ne doit jamais empêcher l'accord d'aller dans la case
+    if (play && nm) { try { this.voicingsAuto(); this.hearSlot(sel.si, sel.bi, sel.h); } catch (e) { console.error('Composer : écoute de l’accord', e); } }
     this.save(); this.render();
   }
 
@@ -1270,7 +1271,13 @@ export class ComposeView {
         this.save(); this.render(); break;
       }
       case 'hear-rng': if (this.player.on) this.player.stop(); this.play(null, 0); break;
-      case 'root': this.root = v; this.render(); break;
+      case 'root': {
+        // toucher une note met tout de suite l'accord dans la case (majeur, ou avec la couleur de l'accord déjà là)
+        this.root = v;
+        const pc0 = parseChord(this.c.sections[this.sel.si].bars[this.sel.bi].c[this.sel.h] || '');
+        this.setChord(v + (pc0 && !pc0.bassName ? pc0.suffix || '' : ''));
+        break;
+      }
       case 'qual': { const r = this.root || parseChord(this.c.sections[this.sel.si].bars[this.sel.bi].c[this.sel.h])?.rootName || 'C'; this.setChord(r + v); break; }
       case 'use': this.setChord(v); break;
       case 'cap': if (this.cap) this.capStop(); else this.capStart(); break;
