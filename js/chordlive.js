@@ -6,6 +6,52 @@ import { sharedBank, instrumentForProgram } from './keys/sounds.js';
 
 const lowerBound = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].t < t) lo = m + 1; else hi = m; } return lo; };
 
+/**
+ * Retard entre ce que le lecteur annonce et le son qui sort vraiment : on compare l'enveloppe d'attaques
+ * écoutée en sortie (tap : [[heure audio, valeur]…]) à celle du morceau lui-même (ref), décalée de L.
+ * Corrélation sur plusieurs secondes : les accents, les breaks, les grattés rendent le pic unique
+ * (au contraire d'une grille de temps, où un décalage d'une double-croche donne presque le même score).
+ * map : [[heure audio, temps du morceau, vitesse]…]. Retourne { lag, conf } ou null.
+ */
+export function estimateLag(tap, map, ref, { lo = -0.05, hi = 0.4, step = 0.004 } = {}) {
+  if (!tap?.length || !map?.length || !ref?.env?.length) return null;
+  const song = (ct) => {
+    let lo2 = 0, hi2 = map.length - 1;
+    while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; if (map[m][0] <= ct) lo2 = m; else hi2 = m; }
+    const r = Math.abs(map[lo2][0] - ct) <= Math.abs(map[hi2][0] - ct) ? map[lo2] : map[hi2];
+    if (Math.abs(r[0] - ct) > 0.5) return null;
+    return r[1] + (ct - r[0]) * r[2];
+  };
+  const refAt = (t) => {
+    const f = (t - ref.t0) / ref.dt, i = Math.floor(f);
+    if (i < 1 || i >= ref.env.length - 2) return null;
+    // max sur ±1 trame : tolère les petites différences de fenêtre
+    return Math.max(ref.env[i - 1], ref.env[i], ref.env[i + 1], ref.env[i + 2]);
+  };
+  // sous-échantillonnage du tap à ~5 ms
+  const T = tap.filter((_, i) => i % 1 === 0);
+  const tv = T.map((r) => r[1]);
+  const mT = tv.reduce((a, b) => a + b, 0) / tv.length;
+  let sT = 0; for (const v of tv) sT += (v - mT) ** 2; sT = Math.sqrt(sT) || 1e-9;
+  const res = [];
+  for (let L = lo; L <= hi + 1e-9; L += step) {
+    const rv = new Array(T.length);
+    let ok = 0;
+    for (let i = 0; i < T.length; i++) { const st = song(T[i][0] - L); const v = st == null ? null : refAt(st); rv[i] = v; if (v != null) ok++; }
+    if (ok < T.length * 0.8) { res.push([L, -1]); continue; }
+    let mR = 0, n = 0; for (const v of rv) if (v != null) { mR += v; n++; } mR /= n;
+    let num = 0, sR = 0;
+    for (let i = 0; i < T.length; i++) if (rv[i] != null) { num += (tv[i] - mT) * (rv[i] - mR); sR += (rv[i] - mR) ** 2; }
+    res.push([L, num / (sT * (Math.sqrt(sR) || 1e-9))]);
+  }
+  let best = res[0];
+  for (const r of res) if (r[1] > best[1]) best = r;
+  // deuxième meilleur pic, à plus de 40 ms : le pic doit nettement dépasser
+  let second = -1;
+  for (const r of res) if (Math.abs(r[0] - best[0]) > 0.04 && r[1] > second) second = r[1];
+  return { lag: best[0], conf: best[1], margin: best[1] - second };
+}
+
 export class ChordLive {
   constructor(engine) {
     this.engine = engine;
@@ -19,7 +65,7 @@ export class ChordLive {
     this.autoLag = 0;       // s : retard mesuré entre l'horloge du lecteur et le son réellement joué
     this.refBeats = [];     // temps du morceau (pour la mesure)
     this.lags = [];
-    this._env = []; this._map = []; this._cnt = 0;
+    this._env = []; this._envC = []; this._map = []; this._cnt = 0;
   }
 
   _ensureOut() {
@@ -59,44 +105,36 @@ export class ChordLive {
         if(this.buf.length>=64){this.port.postMessage(this.buf);this.buf=[]}}return true}}registerProcessor('mmx-tap',T)`;
       const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
       await c.audioWorklet.addModule(url);
-      const node = new AudioWorkletNode(c, 'mmx-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-      const mute = c.createGain(); mute.gain.value = 0;
-      e.masterGain.connect(node); node.connect(mute).connect(c.destination);
+      const mute = c.createGain(); mute.gain.value = 0; mute.connect(c.destination);
+      const mk = (src0) => { const nd = new AudioWorkletNode(c, 'mmx-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }); src0.connect(nd); nd.connect(mute); return nd; };
+      // 1) le son du morceau (sans les accords)
+      const node = mk(e.masterGain);
       this._node = node;
       node.port.onmessage = (ev) => {
-        if (!this.on || !e.playing) { this._env = []; return; }
+        if (!this.on || !e.playing) { this._env = []; this._envC = []; return; }
         const d = ev.data;
         for (let k = 0; k < d.length; k += 2) this._env.push([d[k], d[k + 1]]);
         if (this._env.length > 2600) this._env.splice(0, this._env.length - 2600); // ~14 s
-        if (!this.locked && ++this._cnt % 6 === 0) this._measure(); // toutes les ~2 s, jusqu'à une mesure stable
+        ++this._cnt;
+        if (!this.locked && this._cnt % 6 === 0) this._measure(); // toutes les ~2 s, jusqu'à une mesure stable
       };
     } catch (err) { console.warn('Mesure du retard des accords indisponible', err); }
   }
 
   _measure() {
-    const env = this._env, map = this._map, B = this.refBeats;
-    if (env.length < 1500 || map.length < 50 || B.length < 8) return;
-    const t0 = env[0][0], dt = env[1][0] - env[0][0];
-    const val = (ct) => { const k = Math.round((ct - t0) / dt); let m = 0; for (let j = k - 1; j <= k + 1; j++) if (env[j] && env[j][1] > m) m = env[j][1]; return m; };
-    // temps du morceau → heure de l'horloge audio, d'après ce que le lecteur annonçait
-    const pred = (bt) => { let best = null; for (const r of map) if (!best || Math.abs(r[1] - bt) < Math.abs(best[1] - bt)) best = r; return best && Math.abs(best[1] - bt) < 2 ? best[0] + (bt - best[1]) / best[2] : null; };
-    const lo = env[0][0] + 0.5, hi = env[env.length - 1][0] - 0.6;
-    const pts = B.map(pred).filter((x) => x != null && x > lo && x < hi);
-    if (pts.length < 8) return;
-    // retard plausible d'une sortie son : de 0 à 300 ms (pas plus : on tomberait sur le demi-temps d'à côté)
-    let bestL = 0, bestS = -1; const sc = [];
-    for (let L = -0.05; L <= 0.3; L += 0.005) { let s0 = 0; for (const p of pts) s0 += val(p + L); sc.push(s0); if (s0 > bestS) { bestS = s0; bestL = L; } }
-    const med = [...sc].sort((x, y) => x - y)[sc.length >> 1] || 1e-9;
-    if (bestS < 1.8 * med) return; // pas net (passage calme) : on ne touche à rien
-    this.lags.push(bestL);
-    if (this.lags.length < 5) return;
-    // on ne change le réglage qu'une fois la mesure stable (5 mesures qui se tiennent à ±20 ms), puis on n'y touche plus
-    const L5 = this.lags.slice(-5).sort((x, y) => x - y);
-    if (L5[4] - L5[0] > 0.04) { if (this.lags.length > 12) this.lags.shift(); return; }
-    const m = Math.round(L5[2] * 1000) / 1000;
+    if (!this.ref || this._env.length < 1500 || this._map.length < 50) return;
+    const r = estimateLag(this._env.slice(-1500), this._map, this.ref);
+    if (!r || r.conf < 0.25 || r.margin < 0.04) return; // pas net (passage calme, pistes coupées) : on ne touche à rien
+    this.lags.push(r.lag);
+    if (this.lags.length < 4) return;
+    // on n'applique qu'une mesure stable (4 d'affilée à ±12 ms), puis on n'y touche plus
+    const L4 = this.lags.slice(-4).sort((x, y) => x - y);
+    if (L4[3] - L4[0] > 0.024) { if (this.lags.length > 12) this.lags.shift(); return; }
+    const m = Math.round(((L4[1] + L4[2]) / 2) * 1000) / 1000;
     this.locked = true;
-    if (Math.abs(m - this.autoLag) > 0.008) { this.autoLag = m; this.onLag?.(m); }
+    if (Math.abs(m - this.autoLag) > 0.006) { this.autoLag = m; this.onLag?.(m); }
   }
+
 
   /** Nouvelles notes (changement de style, d'instrument, d'accords) : le morceau ne s'arrête pas. */
   setNotes(notes) {

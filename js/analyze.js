@@ -334,3 +334,26 @@ export async function followBeats(blobs, { bpm, drums = null } = {}) {
   if (bestS < 1.4 * score(0.5)) swing = 0.5; // pas franchement ternaire : croches égales
   return { beats, swing: Math.round(swing * 100) / 100 };
 }
+
+/**
+ * Enveloppe d'attaques de référence du morceau (toutes les pistes additionnées), fine (~5 ms) :
+ * sert à mesurer, pendant la lecture, le retard entre l'horloge du lecteur et le son qui sort vraiment.
+ * Retourne { env: Float32Array, dt } (env[i] = attaque à i·dt secondes du morceau).
+ */
+export async function refEnvelope(blobs) {
+  const x = await mono(blobs);
+  if (!x) return null;
+  const hop = 110, win = 220, n = Math.floor((x.length - win) / hop);
+  const env = new Float32Array(Math.max(0, n));
+  let prev = 0, last = 0;
+  for (let f = 0; f < n; f++) {
+    let e = 0;
+    for (let i = f * hop; i < f * hop + win; i++) { const d = x[i] - last; last = x[i]; e += d * d; }
+    e = Math.sqrt(e / win);
+    env[f] = Math.max(0, e - prev);
+    prev = e;
+    if (f % 20000 === 19999) await tick();
+  }
+  // daté au milieu de la fenêtre
+  return { env, dt: hop / SR, t0: win / 2 / SR };
+}

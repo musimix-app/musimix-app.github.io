@@ -3719,6 +3719,27 @@ export class PlayerView {
     this.el.querySelectorAll('.mixer-note .cl-box').forEach((b) => { b.outerHTML = this.chordLiveHtml(); });
   }
 
+  /** Enveloppe d'attaques du morceau (en mémoire) : sert à mesurer le retard réel de la sortie son. */
+  async chordLiveRef() {
+    const s = this.song, cl = this.engine.chordLive;
+    if (!cl || this._clRefBusy) return;
+    this._clRefBusy = true;
+    try {
+      const real = s.stems.filter((x) => x.blobId && !x.auto && !x.lead && x.kind !== 'take');
+      let use = real.filter((x) => x.sep);
+      if (!use.length) use = real.filter((x) => x.kind === 'mix').slice(0, 1);
+      if (!use.length) use = real.slice(0, 1);
+      if (!use.length) return;
+      const { refEnvelope } = await import('../analyze.js');
+      const blobs = (await Promise.all(use.map((x) => db.getBlob(x.blobId)))).filter(Boolean);
+      const ref = await refEnvelope(blobs);
+      if (this.song !== s || !ref) return;
+      cl.ref = ref; cl.refId = s.id; cl.locked = false; cl.lags = [];
+    } catch (err) {
+      console.warn('Référence des accords joués', err);
+    } finally { this._clRefBusy = false; }
+  }
+
   /** Une seule fois par morceau : la grille des temps suivie de près dans l'audio (tempo qui bouge compris). */
   async chordLiveBeats(force = false) {
     const s = this.song;
@@ -3781,11 +3802,11 @@ export class PlayerView {
     if (!e.chordLive) {
       e.chordLive = new ChordLive(e);
       // retard mesuré tout seul pendant la lecture ; gardé pour cet appareil (casque filaire ou Bluetooth…)
-      try { e.chordLive.autoLag = +localStorage.getItem('mmx-cl-lag2') || 0; } catch { /* */ }
+      try { e.chordLive.autoLag = +localStorage.getItem('mmx-cl-lag3') || 0; } catch { /* */ }
     }
     const cl = e.chordLive;
     cl.onLag = (v) => {
-      try { localStorage.setItem('mmx-cl-lag2', String(v)); } catch { /* */ }
+      try { localStorage.setItem('mmx-cl-lag3', String(v)); } catch { /* */ }
       this.el?.querySelectorAll('.cl-off small').forEach((x) => { x.textContent = this.clOffLabel(); });
     };
     cl.setVolume(c.vol);
@@ -3807,6 +3828,7 @@ export class PlayerView {
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
     if (c.on && tl.length && !(s.liveBeats?.v === 3)) this.chordLiveBeats();
+    if (c.on && cl.refId !== s.id) this.chordLiveRef();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 
