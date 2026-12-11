@@ -239,20 +239,35 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
     let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (B[m] <= t) lo = m; else hi = m; }
     return lo + (t - B[lo]) / (B[hi] - B[lo]);
   };
-  // débuts de mesure (en n° de temps)
-  let barIdx = bars.map((t) => Math.round(idxAt(t))).filter((x, i, a) => x >= 0 && (i === 0 || x > a[i - 1]));
-  if (barIdx.length < 2) barIdx = []; 
-  const barStart = (f) => {
-    if (!barIdx.length) return Math.floor(f / bpb) * bpb;
-    let lo = 0, hi = barIdx.length - 1;
-    if (f < barIdx[0]) return barIdx[0] - Math.ceil((barIdx[0] - f) / bpb) * bpb;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (barIdx[m] <= f + 1e-6) lo = m; else hi = m; }
-    return barIdx[hi] <= f + 1e-6 ? barIdx[hi] : barIdx[lo];
-  };
-  const barLenAt = (b0) => { const k = barIdx.indexOf(b0); return k >= 0 && barIdx[k + 1] ? barIdx[k + 1] - b0 : bpb; };
+  // début des mesures : la phase où tombent le plus les changements d'accords (les accords changent surtout
+  // en début de mesure) — la même sur tout le morceau, pour que les motifs ne glissent pas d'un temps en route
+  const ci0 = chords.map((c) => idxAt(c.s));
+  let phase = 0, bestPh = -Infinity;
+  for (let p = 0; p < bpb; p++) {
+    let sc = 0;
+    for (const f of ci0) {
+      let d = (((f - p) % bpb) + bpb) % bpb; // 0…bpb : en retard de d, ou en avance de bpb − d
+      d = d > bpb / 2 ? (bpb - d) * 0.6 : d; // un accord écrit est plus souvent un peu en avance
+      sc += Math.exp(-((d / 0.35) ** 2));
+    }
+    if (sc > bestPh + 1e-9) { bestPh = sc; phase = p; }
+  }
+  const barStart = (f) => phase + Math.floor((f - phase + 1e-6) / bpb) * bpb;
+  const barLenAt = () => bpb;
+  const isDown = (f) => Math.abs((((f - phase) % bpb) + bpb) % bpb) < 1e-6;
   const kind = (ty) => (ty === 'B' || ty === 'F' ? 'b' : typeof ty === 'number' ? 'a' : 's');
   const push = (f, f2, m, vel, strum = 0) => { const t = timeAt(f) + strum; out.push({ t, d: Math.max(0.06, timeAt(f2) - t - 0.02), pitch: m, vel, program: prog }); };
-  const snap = (t) => Math.round(idxAt(t) * 2) / 2; // temps ou demi-temps le plus proche
+  // l'accord va sur le temps le plus proche, avec une préférence pour le début de mesure, puis les temps,
+  // puis les demi-temps (un accord écrit sur une syllabe chantée un peu avant le temps reste sur le temps)
+  const snap = (t) => {
+    const f = idxAt(t);
+    let best = Math.round(f), bc = Infinity;
+    for (let g = Math.floor(f * 2) / 2 - 1; g <= f + 1; g += 0.5) {
+      const cost = Math.abs(g - f) + (isDown(g) ? 0 : Number.isInteger(g) ? 0.15 : 0.5);
+      if (cost < bc) { bc = cost; best = g; }
+    }
+    return best;
+  };
   for (let ci = 0; ci < chords.length; ci++) {
     const c = chords[ci];
     const ch = parseChord(c.name);
