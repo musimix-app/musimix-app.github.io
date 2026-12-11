@@ -1,5 +1,5 @@
 // MusiMix — numéro de version de l'appli (le même que le cache du service worker, sw.js).
-export const APP_VERSION = '5.11.0';
+export const APP_VERSION = '5.12.0';
 
 /** Affiche la version à côté du nom, dans la barre de titre (appli installée) et l'onglet. */
 export function showVersionInTitle() {

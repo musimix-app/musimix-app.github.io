@@ -333,7 +333,28 @@ export async function followBeats(blobs, { bpm, drums = null } = {}) {
   let swing = 0.5, bestS = score(0.5);
   for (let u = 0.6; u <= 0.72; u += 0.01) { const v = score(u); if (v > bestS) { bestS = v; swing = u; } }
   if (bestS < 1.4 * score(0.5)) swing = 0.5; // pas franchement ternaire : croches égales
-  return { beats, swing: Math.round(swing * 100) / 100 };
+  // passages « libres » (intro jouée sans tempo, rubato…) : les attaques ne tombent pas plus sur les temps
+  // qu'à côté. On compare, sur 8 temps glissants, l'énergie sur les temps et à 37 % entre deux temps.
+  const sal = (t) => { const f = Math.round((t - LEAD) * fps); let m = 0; for (let k = f - 2; k <= f + 2; k++) if (env[k] > m) m = env[k]; return m; };
+  const on = beats.map((t) => sal(t)), off = beats.map((t, i) => sal(t + 0.37 * ((beats[i + 1] ?? t + per) - t)));
+  const freeB = beats.map((_, i) => {
+    let a = 0, c = 0;
+    for (let k = Math.max(0, i - 4); k < Math.min(beats.length, i + 4); k++) { a += on[k]; c += off[k]; }
+    return a < 1.6 * c + 1e-6;
+  });
+  // trous de moins de 4 temps bouchés ; passages d'au moins 8 temps
+  for (let i = 0; i < freeB.length; i++) if (!freeB[i]) { let j = i; while (j < freeB.length && !freeB[j]) j++; if (i > 0 && j < freeB.length && j - i < 4) for (let k = i; k < j; k++) freeB[k] = true; i = j - 1; }
+  const free = [];
+  for (let i = 0; i < beats.length;) {
+    if (!freeB[i]) { i++; continue; }
+    let j = i; while (j + 1 < beats.length && freeB[j + 1]) j++;
+    if (j - i >= 7) free.push([Math.round(beats[i] * 1000) / 1000, Math.round((beats[j + 1] ?? beats[j] + per) * 1000) / 1000]);
+    i = j + 1;
+  }
+  // un passage libre qui commence dans les premiers temps (ou finit dans les derniers) va jusqu'au bout
+  if (free.length && free[0][0] < beats[0] + 3 * per) free[0][0] = 0;
+  if (free.length && free[free.length - 1][1] > beats[beats.length - 1] - 3 * per) free[free.length - 1][1] = beats[beats.length - 1] + 30;
+  return { beats, swing: Math.round(swing * 100) / 100, free };
 }
 
 /**
@@ -367,7 +388,7 @@ export async function refEnvelope(blobs) {
  * du piano, de la basse…). Les accords restent dans le même ordre ; un changement peu net ne bouge pas.
  * chords : [{ name, s }] ; beats : grille des temps. Retourne les nouveaux débuts (s), même longueur.
  */
-export async function alignChords(blobs, beats, chords, { duration } = {}) {
+export async function alignChords(blobs, beats, chords, { duration, free = [] } = {}) {
   const x = await mono(blobs);
   if (!x || beats.length < 8 || chords.length < 2) return chords.map((c) => c.s);
   const ch = await chromaFrames(x, 55, 2500);
@@ -401,5 +422,27 @@ export async function alignChords(blobs, beats, chords, { duration } = {}) {
     if (bj !== j0[i] && bv - base < 0.012) bj = j0[i]; // pas nettement mieux : on ne touche pas
     out[i] = Math.max(bj, prevJ + 1); prevJ = out[i];
   }
-  return out.map((j) => beats[Math.min(beats.length - 1, j)]);
+  const times = out.map((j) => beats[Math.min(beats.length - 1, j)]);
+  // dans un passage libre (sans tempo), la grille ne veut rien dire : l'accord va sur l'attaque d'harmonie
+  // la plus nette à ±0,5 s de l'endroit prévu
+  if (free.length) {
+    const { env, fps } = await onsetEnvelope(x);
+    const isFree = (t) => free.some(([a, b]) => t >= a - 0.05 && t < b);
+    chords.forEach((c, i) => {
+      if (!isFree(c.s)) return;
+      const f0 = Math.round(c.s * fps), w = Math.round(0.5 * fps);
+      let best = -1, bv = 0;
+      const loc = []; for (let k = Math.max(0, f0 - w * 3); k < Math.min(env.length, f0 + w * 3); k++) loc.push(env[k]);
+      loc.sort((p, q) => p - q);
+      const thr = loc[Math.floor(loc.length * 0.8)] || 0;
+      for (let k = Math.max(1, f0 - w); k <= Math.min(env.length - 2, f0 + w); k++) {
+        if (env[k] < thr || env[k] < env[k - 1] || env[k] < env[k + 1]) continue;
+        const v = env[k] * (1 - 0.5 * Math.abs(k - f0) / w);
+        if (v > bv) { bv = v; best = k; }
+      }
+      times[i] = best >= 0 ? best / fps + LEAD : c.s;
+    });
+    for (let i = 1; i < times.length; i++) if (times[i] <= times[i - 1]) times[i] = times[i - 1] + 0.05;
+  }
+  return times;
 }

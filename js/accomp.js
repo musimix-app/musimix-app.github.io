@@ -216,7 +216,7 @@ export const CHORD_STYLES = [
  * (ou le demi-temps) le plus proche, et les motifs suivent les vrais temps du morceau (tempo qui bouge compris).
  * chords : [{ name, s, e }] (temps audio) ; beats : temps détectés ; bars : débuts de mesure.
  */
-export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block', swing = 0.5 }) {
+export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block', swing = 0.5, free = [] }) {
   const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', uk = instrument === 'ukulele';
   const def = CHORD_STYLES.find((x) => x.id === style) || CHORD_STYLES[0];
   const ev = ((piano && def.piano) || def.ev).slice().sort((x, y) => x[0] - y[0]);
@@ -244,7 +244,7 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
   };
   // début des mesures : la phase où tombent le plus les changements d'accords (les accords changent surtout
   // en début de mesure) — la même sur tout le morceau, pour que les motifs ne glissent pas d'un temps en route
-  const ci0 = chords.map((c) => idxAt(c.s));
+  const ci0 = chords.filter((c) => !free.some(([a, b]) => c.s >= a - 0.05 && c.s < b)).map((c) => idxAt(c.s));
   let phase = 0, bestPh = -Infinity;
   for (let p = 0; p < bpb; p++) {
     let sc = 0;
@@ -271,10 +271,21 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
     }
     return best;
   };
+  const isFree = (t) => free.some(([a, b]) => t >= a - 0.05 && t < b);
   for (let ci = 0; ci < chords.length; ci++) {
     const c = chords[ci];
     const ch = parseChord(c.name);
     if (!ch) continue;
+    // passage libre (intro sans tempo…) : l'accord est plaqué à son moment exact et résonne, sans motif
+    if (isFree(c.s)) {
+      const pcs0 = chordPcs(ch);
+      const up0 = pcs0.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((p, q) => p - q);
+      const r0 = ch.bass ?? ch.root, lo0 = (piano ? 36 : 40) + ((r0 - (piano ? 0 : 4) + 12) % 12);
+      const ns = uk ? up0 : [lo0, ...up0.filter((m) => m !== lo0)];
+      const end = Math.min(chords[ci + 1]?.s ?? c.e, c.s + 6);
+      ns.forEach((m, j) => out.push({ t: c.s + (piano ? 0 : j * 0.018), d: Math.max(0.1, end - c.s - 0.03), pitch: m, vel: 0.55, program: prog }));
+      continue;
+    }
     const js = snap(c.s), je = ci + 1 < chords.length ? snap(chords[ci + 1].s) : snap(c.e);
     if (!(je > js)) continue;
     const pcs = chordPcs(ch);

@@ -3740,7 +3740,7 @@ export class PlayerView {
       if (!use.length) return;
       const { alignChords } = await import('../analyze.js');
       const blobs = (await Promise.all(use.map((x) => db.getBlob(x.blobId)))).filter(Boolean);
-      const times = await alignChords(blobs, s.liveBeats.beats, chords, { duration: s.duration || this.engine.duration });
+      const times = await alignChords(blobs, s.liveBeats.beats, chords, { duration: s.duration || this.engine.duration, free: s.liveBeats.free || [] });
       if (this.song !== s || !s.liveBeats) return;
       const moved = times.filter((t, i) => Math.abs(t - chords[i].s) > 0.12).length;
       s.liveBeats.align = { sig, s: times.map((t) => Math.round(t * 1000) / 1000) };
@@ -3777,7 +3777,7 @@ export class PlayerView {
   /** Une seule fois par morceau : la grille des temps suivie de près dans l'audio (tempo qui bouge compris). */
   async chordLiveBeats(force = false) {
     const s = this.song;
-    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 3)) return;
+    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 4)) return;
     // toutes les pistes instrumentales séparées (batterie, basse, guitare…) : le rythme est souvent porté
     // par la guitare quand la batterie est discrète ; sinon l'instrumental ou le morceau
     const real = s.stems.filter((x) => x.blobId && !x.auto && !x.lead && x.kind !== 'take');
@@ -3796,10 +3796,10 @@ export class PlayerView {
       const g = ck.beats?.length > 8 ? ck.beats.slice(1).map((x, i) => x - ck.beats[i]).sort((a, b) => a - b) : null;
       const bpm = g ? 60 / g[g.length >> 1] : s.bpm;
       const drums = drumSt ? await db.getBlob(drumSt.blobId) : null;
-      const { beats, swing } = await followBeats(blobs, { bpm, drums });
+      const { beats, swing, free } = await followBeats(blobs, { bpm, drums });
       if (this.song !== s) return;
       if (beats.length > 8) {
-        s.liveBeats = { v: 3, at: Date.now(), swing, beats: beats.map((x) => Math.round(x * 1000) / 1000) };
+        s.liveBeats = { v: 4, at: Date.now(), swing, free, beats: beats.map((x) => Math.round(x * 1000) / 1000) };
         // l'ancien réglage à la main corrigeait l'ancienne grille : on repart de zéro
         if (s.prefs.chordLive?.offset) { s.prefs.chordLive.offset = 0; this.el.querySelectorAll('.mixer-note .cl-box').forEach((bx) => { bx.outerHTML = this.chordLiveHtml(); }); }
         this.saveSong();
@@ -3858,16 +3858,16 @@ export class PlayerView {
       if (al?.sig === sig && al.s?.length === chords.length) {
         chords = chords.map((x, i) => ({ ...x, s: al.s[i] }));
         chords.forEach((x, i) => { x.e = chords[i + 1]?.s ?? x.e; });
-      } else if (s.liveBeats?.v === 3 && c.on) this.chordLiveAlign(chords, sig);
+      } else if (s.liveBeats?.v === 4 && c.on) this.chordLiveAlign(chords, sig);
       // grille : temps suivis de près dans l'audio (calculés une fois), sinon temps détectés, sinon la grille des mesures
-      const fb = s.liveBeats?.v === 3 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
+      const fb = s.liveBeats?.v === 4 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
       const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
-      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style, swing: fb ? s.liveBeats.swing : 0.5 }));
+      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style, swing: fb ? s.liveBeats.swing : 0.5, free: fb ? s.liveBeats.free || [] : [] }));
       cl.refBeats = beats;
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
-    if (c.on && tl.length && !(s.liveBeats?.v === 3)) this.chordLiveBeats();
+    if (c.on && tl.length && !(s.liveBeats?.v === 4)) this.chordLiveBeats();
     if (c.on && cl.refId !== s.id) this.chordLiveRef();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
