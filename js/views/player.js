@@ -3669,18 +3669,27 @@ export class PlayerView {
     const off = (s.prefs.offset || 0) / 1000;
     const tl = (this.timeline || []).filter((c) => c.t != null && c.name);
     if (!tl.length) { toast('Il faut d’abord des accords calés sur la musique (menu ⋯ → Caler paroles et accords sur l’audio)', 6000); return; }
+    const { addChordTrack, CHORD_STYLES } = await import('../accomp.js');
+    const cur = s.chordSound?.style || 'block', has = s.stems.some((x) => x.auto?.fam === 'chords');
+    const d = dialog(`<form method="dialog" class="dlg"><h2>Accords en son</h2>
+      <p class="note">Une piste qui joue les accords calés sur la musique, avec le son ${({ guitar: 'de la guitare', ukulele: 'du ukulélé', piano: 'du piano' })[this.instrument] || 'de l’instrument'} choisi pour ce morceau. Préparée une fois : ensuite elle est prête à chaque fois que tu ouvres le morceau.</p>
+      ${CHORD_STYLES.map(([k, l, w]) => `<label class="check"><input type="radio" name="st" value="${k}" ${k === cur ? 'checked' : ''}> <b>${l}</b> — ${w}</label>`).join('')}
+      <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="go">${has ? 'Refaire la piste' : 'Créer la piste'}</button></div></form>`);
+    const form = d.el.querySelector('form');
+    if ((await d.done) !== 'go') return;
+    const style = new FormData(form).get('st') || 'block';
+    s.chordSound = { style };
     const t0 = toast('Accords en son : préparation…', 60000);
     try {
-      const { addChordTrack } = await import('../accomp.js');
       const ck = this.masterClock();
       const dur = s.duration || this.engine.duration || tl[tl.length - 1].t + 4;
       const chords = tl.map((c, i) => ({ name: c.name, s: c.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (c.e || c.t + 4)) - off) }));
-      const id = await addChordTrack(s, { chords, bars: ck.bars?.length > 1 ? ck.bars : [], duration: dur, instrument: this.instrument });
+      const id = await addChordTrack(s, { chords, bars: ck.bars?.length > 1 ? ck.bars : [], duration: dur, instrument: this.instrument, style });
       const pos = this.engine.currentTime;
       await this.loadAudio();
       this.engine.seek(pos);
       this.renderMixer();
-      toast('Piste « Accords (son) » ajoutée au mixage : touche S pour n’entendre qu’elle', 5000);
+      toast('Piste des accords prête dans le mixage (gardée avec le morceau) : touche S pour n’entendre qu’elle', 5000);
       void id;
     } catch (err) {
       console.error(err);

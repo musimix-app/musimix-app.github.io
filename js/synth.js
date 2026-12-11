@@ -24,11 +24,25 @@ export async function renderFamilyHQ(notes, family, duration) {
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -6; comp.knee.value = 6; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.2;
   bus.connect(comp).connect(ctx.destination);
-  for (const n of notes) {
+  const play = (n) => {
     const inst = bank.get(idOf(n));
     const v = inst.noteOn(ctx, bus, n.pitch, n.vel ?? 0.7, n.t);
     if (v && family !== 'drums') inst.noteOff(ctx, v, n.t + (n.ring || n.d), bus);
-  }
+  };
+  // les notes sont créées au fur et à mesure du rendu (par tranches de 2 s) : sinon toutes les voix
+  // du morceau sont dans le graphe dès le début et le calcul est 5 à 10 fois plus long
+  const sorted = [...notes].sort((a, b) => a.t - b.t);
+  const STEP = 2, SR_Q = 128 / HQ_RATE;
+  let k = 0;
+  const feed = (until) => { while (k < sorted.length && sorted[k].t < until) play(sorted[k++]); };
+  feed(STEP + 0.5);
+  if (ctx.suspend && sorted.length > 64) {
+    const end = ctx.length / HQ_RATE;
+    for (let t = STEP; t < end - 0.1 && t < (sorted[sorted.length - 1]?.t ?? 0) + STEP; t += STEP) {
+      const at = Math.round(t / SR_Q) * SR_Q; // multiple d'un bloc de 128 échantillons
+      ctx.suspend(at).then(() => { feed(at + STEP + 0.5); ctx.resume(); });
+    }
+  } else feed(Infinity);
   const buf = await ctx.startRendering();
   return { channels: [buf.getChannelData(0), buf.getChannelData(1)], rate: HQ_RATE };
 }

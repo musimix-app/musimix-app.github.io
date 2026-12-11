@@ -189,34 +189,60 @@ const CHORD_PROG = { piano: 0, guitar: 25, ukulele: 24 };
  * puis rejoué à chaque mesure tant qu'il dure (sinon toutes les ~2,5 s).
  * chords : [{ name, s, e }] (temps audio), bars : débuts de mesure (facultatif).
  */
-export function chordHitNotes({ chords, bars = [], instrument = 'piano' }) {
-  const prog = CHORD_PROG[instrument] ?? 0, strum = instrument === 'piano' ? 0 : 0.014;
+export const CHORD_STYLES = [['block', 'Plaqués', 'l’accord tenu à chaque changement et à chaque mesure'], ['arp', 'Arpèges', 'les notes de l’accord une par une'], ['rhythm', 'Rythmique', 'grattée (guitare, ukulélé) ou rythmée (piano)']];
+
+export function chordHitNotes({ chords, bars = [], instrument = 'piano', style = 'block' }) {
+  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', strum = piano ? 0 : 0.014;
+  const diffs = bars.slice(1).map((b, i) => b - bars[i]).filter((d) => d > 0.4 && d < 8).sort((x, y) => x - y);
+  const barLen = diffs.length ? diffs[diffs.length >> 1] : 2.4, beat = barLen / 4;
   const out = [];
+  const push = (t, d, m, vel) => out.push({ t, d: Math.max(0.08, d), pitch: m, vel, program: prog });
   for (const c of chords) {
     const ch = parseChord(c.name);
     if (!ch || !(c.e > c.s)) continue;
     const pcs = chordPcs(ch);
-    let notes = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((a, b) => a - b);
+    let notes = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((x, y) => x - y);
     const root = ch.bass ?? ch.root;
-    const low = (instrument === 'piano' ? 36 : 40) + ((root - (instrument === 'piano' ? 0 : 4) + 12) % 12);
+    const low = (piano ? 36 : 40) + ((root - (piano ? 0 : 4) + 12) % 12);
     if (instrument !== 'ukulele') notes = [low, ...notes.filter((m) => m !== low)];
-    // instants où l'on joue : le changement, puis chaque début de mesure pendant l'accord
+    // instants où l'on rejoue : le changement, puis chaque début de mesure pendant l'accord
     const hits = [c.s];
-    const inside = bars.filter((b) => b > c.s + 0.25 && b < c.e - 0.25);
-    if (bars.length > 1) hits.push(...inside);
-    else for (let t = c.s + 2.5; t < c.e - 0.4; t += 2.5) hits.push(t);
+    if (bars.length > 1) hits.push(...bars.filter((b) => b > c.s + 0.25 && b < c.e - 0.25));
+    else for (let t = c.s + barLen; t < c.e - 0.4; t += barLen) hits.push(t);
     hits.forEach((t, k) => {
       const end = hits[k + 1] ?? c.e;
-      const d = Math.max(0.15, end - t - 0.03);
-      notes.forEach((m, i) => out.push({ t: t + i * strum, d, pitch: m, vel: k ? 0.5 : 0.62, program: prog }));
+      const v0 = k ? 0.5 : 0.62;
+      const at = (x) => t + x * beat;
+      const ok = (x) => at(x) < end - 0.05;
+      if (style === 'arp') {
+        // basse, puis les notes qui montent et redescendent, en croches ; chaque note résonne jusqu'à la fin
+        const up = notes.slice(1), seq = [notes[0], ...up, ...up.slice(0, -1).reverse().slice(0, Math.max(0, 7 - up.length))];
+        for (let i = 0; i < 8 && ok(i / 2); i++) push(at(i / 2), end - at(i / 2) - 0.03, seq[i % seq.length], i ? v0 * 0.8 : v0);
+      } else if (style === 'rhythm') {
+        if (piano) {
+          // basse sur 1 et 3, accord sur 1, 2 et demi, 3, 4
+          for (const x of [0, 2]) if (ok(x)) push(at(x), beat * 1.8, notes[0], v0);
+          for (const [x, d, v] of [[0, 0.9, 1], [1.5, 0.45, 0.75], [2, 0.9, 0.9], [3, 0.45, 0.75]]) if (ok(x)) notes.slice(1).forEach((m) => push(at(x), Math.min(d * beat, end - at(x)), m, v0 * v));
+        } else {
+          // bas, bas-haut, haut-bas-haut (croches) : bas = des graves aux aigus, haut = aigus seulement
+          for (const [x, dn, v] of [[0, 1, 1], [1, 1, 0.8], [1.5, 0, 0.55], [2.5, 0, 0.55], [3, 1, 0.8], [3.5, 0, 0.5]]) {
+            if (!ok(x)) continue;
+            const ns = dn ? notes : notes.slice(-3).reverse();
+            const nx = [0, 1, 1.5, 2.5, 3, 3.5].find((y) => y > x) ?? 4;
+            ns.forEach((m, i) => push(at(x) + i * (dn ? 0.012 : 0.008), Math.min(end, at(nx)) - at(x), m, v0 * v));
+          }
+        }
+      } else {
+        notes.forEach((m, i) => push(t + i * strum, end - t - 0.03, m, v0));
+      }
     });
   }
   return out;
 }
 
 /** Ajoute (ou refait) la piste « Accords (son) » ; les autres pistes ne bougent pas. */
-export async function addChordTrack(song, { chords, bars, duration, instrument = 'piano' }) {
-  const notes = chordHitNotes({ chords, bars, instrument });
+export async function addChordTrack(song, { chords, bars, duration, instrument = 'piano', style = 'block' }) {
+  const notes = chordHitNotes({ chords, bars, instrument, style });
   if (!notes.length) throw new Error('rien à jouer (pas d’accords reconnus)');
   const r = await render(notes, 'keys', duration);
   if (!r) throw new Error('son des accords indisponible');
@@ -226,8 +252,8 @@ export async function addChordTrack(song, { chords, bars, duration, instrument =
   for (const st of old) { if (st.blobId) await db.deleteBlob(st.blobId).catch(() => {}); delete song.mix[st.id]; }
   song.stems = song.stems.filter((x) => x.auto?.fam !== 'chords');
   const blobId = await db.putBlob(blob), id = uid();
-  const label = 'Accords (son)';
-  song.stems.push({ id, kind: instrument === 'piano' ? 'piano' : 'guitar', label, blobId, name: `accords-son.${blob.type.includes('ogg') ? 'ogg' : 'wav'}`, mime: blob.type, size: blob.size, auto: { fam: 'chords', instrument, at: Date.now() } });
+  const label = `Accords (${({ block: 'son', arp: 'arpèges', rhythm: 'rythmique' })[style] || 'son'})`;
+  song.stems.push({ id, kind: instrument === 'piano' ? 'piano' : 'guitar', label, blobId, name: `accords-son.${blob.type.includes('ogg') ? 'ogg' : 'wav'}`, mime: blob.type, size: blob.size, auto: { fam: 'chords', instrument, style, at: Date.now() } });
   song.mix[id] = keep || { vol: 0.8, mute: false, solo: false, pan: 0 };
   song.stems = sortStems(song.stems);
   await db.putSong(song);
