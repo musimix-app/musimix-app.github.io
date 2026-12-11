@@ -15,6 +15,7 @@ export class ChordLive {
     this.voices = [];
     this.vol = 0.8;
     this.out = null;
+    this.offset = 0;        // s : réglage fin (+ = plus tard)
   }
 
   _ensureOut() {
@@ -71,7 +72,7 @@ export class ChordLive {
     if (!this.on || !this.notes.length) return;
     const e = this.engine, c = e.ctx, out = this._ensureOut();
     if (!c || !out) return;
-    const now = e.currentTime, horizon = now + 0.3 * e.rate;
+    const now = e.currentTime - this.offset, horizon = now + 0.3 * e.rate;
     const bank = sharedBank();
     // la musique passe par le changement de ton (léger retard) quand il est actif : on suit
     const lag = e.semitones ? (e.pitchLatency || 0) : 0;

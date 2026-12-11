@@ -211,55 +211,94 @@ export const CHORD_STYLES = [
   { id: 'r-bossa', group: 'Rythmiques', label: 'Bossa', ev: [[0, 'B', 0.9, 1.5], [0, 'C', 0.75, 1], [1.5, 'C', 0.65, 1], [2, 'F', 0.85, 1.5], [3, 'C', 0.7, 0.9]] },
 ];
 
-export function chordHitNotes({ chords, bars = [], instrument = 'piano', style = 'block' }) {
-  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano';
+/**
+ * Notes des accords joués, posées sur la grille des temps de l'audio : chaque accord démarre sur le temps
+ * (ou le demi-temps) le plus proche, et les motifs suivent les vrais temps du morceau (tempo qui bouge compris).
+ * chords : [{ name, s, e }] (temps audio) ; beats : temps détectés ; bars : débuts de mesure.
+ */
+export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block' }) {
+  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', uk = instrument === 'ukulele';
   const def = CHORD_STYLES.find((x) => x.id === style) || CHORD_STYLES[0];
-  const ev = (piano && def.piano) || def.ev;
-  const diffs = bars.slice(1).map((b, i) => b - bars[i]).filter((d) => d > 0.4 && d < 8).sort((x, y) => x - y);
-  const barLen = diffs.length ? diffs[diffs.length >> 1] : 2.4, beat = barLen / 4;
-  const kind = (ty) => (ty === 'B' || ty === 'F' ? 'b' : typeof ty === 'number' ? 'a' : 's');
+  const ev = ((piano && def.piano) || def.ev).slice().sort((x, y) => x[0] - y[0]);
   const out = [];
-  const push = (t, d, m, vel) => out.push({ t, d: Math.max(0.06, d), pitch: m, vel, program: prog });
-  for (const c of chords) {
+  if (!chords.length) return out;
+  // grille des temps
+  let B = beats.filter((t, i) => i === 0 || t > beats[i - 1] + 0.1);
+  if (B.length < 8) {
+    B = [];
+    const gaps = bars.slice(1).map((x, i) => x - bars[i]).filter((d) => d > 0.4 && d < 8).sort((x, y) => x - y);
+    if (bars.length > 2) bars.forEach((a, i) => { const z = bars[i + 1] ?? a + gaps[gaps.length >> 1]; for (let k = 0; k < bpb; k++) B.push(a + (k * (z - a)) / bpb); });
+    else { const bt = (gaps[gaps.length >> 1] || 2.4) / bpb; for (let t = chords[0].s; t < chords[chords.length - 1].e + bt; t += bt) B.push(t); }
+  }
+  const n = B.length;
+  const gap = (i) => (i <= 0 ? B[1] - B[0] : i >= n - 1 ? B[n - 1] - B[n - 2] : B[i + 1] - B[i]);
+  const timeAt = (f) => { const i = Math.max(0, Math.min(n - 2, Math.floor(f))); return B[i] + (f - i) * (B[i + 1] - B[i]); };
+  const idxAt = (t) => {
+    if (t <= B[0]) return (t - B[0]) / gap(0);
+    if (t >= B[n - 1]) return n - 1 + (t - B[n - 1]) / gap(n - 1);
+    let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (B[m] <= t) lo = m; else hi = m; }
+    return lo + (t - B[lo]) / (B[hi] - B[lo]);
+  };
+  // débuts de mesure (en n° de temps)
+  let barIdx = bars.map((t) => Math.round(idxAt(t))).filter((x, i, a) => x >= 0 && (i === 0 || x > a[i - 1]));
+  if (barIdx.length < 2) barIdx = []; 
+  const barStart = (f) => {
+    if (!barIdx.length) return Math.floor(f / bpb) * bpb;
+    let lo = 0, hi = barIdx.length - 1;
+    if (f < barIdx[0]) return barIdx[0] - Math.ceil((barIdx[0] - f) / bpb) * bpb;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (barIdx[m] <= f + 1e-6) lo = m; else hi = m; }
+    return barIdx[hi] <= f + 1e-6 ? barIdx[hi] : barIdx[lo];
+  };
+  const barLenAt = (b0) => { const k = barIdx.indexOf(b0); return k >= 0 && barIdx[k + 1] ? barIdx[k + 1] - b0 : bpb; };
+  const kind = (ty) => (ty === 'B' || ty === 'F' ? 'b' : typeof ty === 'number' ? 'a' : 's');
+  const push = (f, f2, m, vel, strum = 0) => { const t = timeAt(f) + strum; out.push({ t, d: Math.max(0.06, timeAt(f2) - t - 0.02), pitch: m, vel, program: prog }); };
+  const snap = (t) => Math.round(idxAt(t) * 2) / 2; // temps ou demi-temps le plus proche
+  for (let ci = 0; ci < chords.length; ci++) {
+    const c = chords[ci];
     const ch = parseChord(c.name);
-    if (!ch || !(c.e > c.s)) continue;
+    if (!ch) continue;
+    const js = snap(c.s), je = ci + 1 < chords.length ? snap(chords[ci + 1].s) : snap(c.e);
+    if (!(je > js)) continue;
     const pcs = chordPcs(ch);
     const upper = pcs.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((x, y) => x - y);
     const root = ch.bass ?? ch.root;
     const low = (piano ? 36 : 40) + ((root - (piano ? 0 : 4) + 12) % 12);
     const fifth = low + 7 > (piano ? 50 : 54) ? low - 5 : low + 7;
-    const uk = instrument === 'ukulele';
     const all = uk ? upper : [low, ...upper.filter((m) => m !== low)];
     const top = upper.slice(-3);
     const nth = (k) => (k === 0 ? all[0] : all[1 + ((k - 1) % Math.max(1, all.length - 1))] ?? all[0]);
-    // la mesure rejoue le motif : au changement d'accord, puis à chaque début de mesure
-    const hits = [c.s];
-    if (bars.length > 1) hits.push(...bars.filter((b) => b > c.s + 0.25 && b < c.e - 0.25));
-    else for (let t = c.s + barLen; t < c.e - 0.4; t += barLen) hits.push(t);
-    hits.forEach((t, k) => {
-      const end = hits[k + 1] ?? c.e;
-      const v0 = k ? 0.52 : 0.62;
-      for (let i = 0; i < ev.length; i++) {
-        const [x, ty, v = 1, dd] = ev[i];
-        const at = t + x * beat;
-        if (at >= end - 0.04) continue;
-        // durée : donnée, « résonne » jusqu'à la fin, ou jusqu'au prochain coup du même genre
-        let d;
-        if (dd === 'r') d = end - at - 0.02;
-        else if (dd != null) d = dd * beat;
-        else { const nx = ev.find((e2, j) => j > i && e2[0] > x && kind(e2[1]) === kind(ty)); d = (nx ? nx[0] - x : 4 - x) * beat - 0.02; }
-        d = Math.min(d, end - at - 0.01);
-        const vel = v0 * v;
-        if (ty === 'A' || ty === 'C') (ty === 'A' ? all : upper).forEach((m, j) => push(at + (piano ? 0 : j * 0.012), d, m, vel));
-        else if (ty === 'U') [...top].reverse().forEach((m, j) => push(at + (piano ? 0 : j * 0.009), d, m, vel * 0.9));
-        else if (ty === 'S') upper.forEach((m) => push(at, Math.min(d, beat * 0.28), m, vel));
-        else if (ty === 'B') { if (!uk) push(at, d, low, vel); }
-        else if (ty === 'F') { if (!uk) push(at, d, fifth, vel); }
-        else push(at, d, nth(ty), vel);
+    const play = (ty, f, f2, vel) => {
+      const st = piano ? 0 : 0.012;
+      if (ty === 'A' || ty === 'C') (ty === 'A' ? all : upper).forEach((m, j) => push(f, f2, m, vel, j * st));
+      else if (ty === 'U') [...top].reverse().forEach((m, j) => push(f, f2, m, vel * 0.9, piano ? 0 : j * 0.009));
+      else if (ty === 'S') upper.forEach((m) => push(f, Math.min(f2, f + 0.28), m, vel));
+      else if (ty === 'B') { if (!uk) push(f, f2, low, vel); }
+      else if (ty === 'F') { if (!uk) push(f, f2, fifth, vel); }
+      else push(f, f2, nth(ty), vel);
+    };
+    let first = true;
+    for (let b0 = barStart(js); b0 < je; ) {
+      const L = barLenAt(b0), b1 = b0 + L, sc = L / 4; // motifs écrits en 4 temps
+      const segEnd = Math.min(b1, je);
+      const inBar = ev.map((e, i) => ({ e, i, f: b0 + e[0] * sc })).filter((x) => x.f >= js - 1e-6 && x.f < segEnd - 0.01);
+      // l'accord arrive en cours de mesure, entre deux coups du motif : on le marque sur son temps
+      if (first && !inBar.some((x) => Math.abs(x.f - js) < 1e-6)) {
+        const ty0 = typeof ev[0][1] === 'number' ? 0 : ev.some((e) => e[1] === 'S') ? null : 'A';
+        const nx = inBar[0]?.f ?? segEnd;
+        if (ty0 != null) play(ty0, js, ty0 === 0 ? segEnd : nx, 0.62);
       }
-    });
+      for (const { e: [x, ty, v = 1, dd], i, f } of inBar) {
+        let f2;
+        if (dd === 'r') f2 = segEnd;
+        else if (dd != null) f2 = f + dd * sc;
+        else { const nx = ev.find((e2, j) => j > i && e2[0] > x && kind(e2[1]) === kind(ty)); f2 = nx ? b0 + nx[0] * sc : b1; }
+        play(ty, f, Math.min(f2, je), (first && Math.abs(f - js) < 1e-6 ? 0.62 : 0.52) * v);
+      }
+      first = false;
+      b0 = b1;
+    }
   }
-  return out;
+  return out.sort((x, y) => x.t - y.t);
 }
 
 /** Ajoute (ou refait) la piste « Accords (son) » ; les autres pistes ne bougent pas. */

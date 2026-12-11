@@ -2811,3 +2811,7 @@ dialog.fx-dialog[open] { display: flex; }
 .cl-solo { font: inherit; font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line-2, rgba(0,0,0,.2)); background: transparent; color: inherit; cursor: pointer; }
 .cl-solo.on { background: #2f80ed; border-color: #2f80ed; color: #fff; }
 .cl-solo:disabled { opacity: .4; cursor: default; }
+.cl-off { display: inline-flex; align-items: center; gap: 2px; font-size: .75rem; }
+.cl-off button { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2, rgba(0,0,0,.2)); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; padding: 0; line-height: 1; }
+.cl-off button:disabled { opacity: .4; cursor: default; }
+.cl-off small { min-width: 46px; text-align: center; opacity: .75; }

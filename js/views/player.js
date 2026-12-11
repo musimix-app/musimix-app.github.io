@@ -3629,6 +3629,7 @@ export class PlayerView {
       case 'fx-auto-all': autoAll(this); break;
       case 'chord-track': this.chordTrack(); break;
       case 'cl-on': this.chordLiveSet({ on: !this.chordLiveCfg().on }); break;
+      case 'cl-off': this.chordLiveSet({ offset: Math.max(-300, Math.min(300, (this.chordLiveCfg().offset || 0) + +b.dataset.v)) }); break;
       case 'cl-solo': this.chordLiveSet({ on: true, solo: !this.chordLiveCfg().solo }); break;
       case 'cl-style': {
         // retoucher le style choisi l'enlève : on revient aux accords plaqués
@@ -3689,6 +3690,7 @@ export class PlayerView {
     return `<div class="cl-box${c.on ? ' on' : ''}">
       <div class="cl-head"><button class="cl-sw${c.on ? ' on' : ''}" data-act="cl-on" aria-pressed="${c.on}">${icon('piano')} Accords joués <b>${c.on ? 'oui' : 'non'}</b></button>
         <button class="cl-solo${c.on && c.solo ? ' on' : ''}" data-act="cl-solo" title="N’entendre que les accords joués (les autres pistes sont coupées, ton mixage est gardé)" ${c.on ? '' : 'disabled'}>Solo</button>
+        <span class="cl-off" title="Si les accords joués sont un peu en avance ou en retard sur la musique"><button data-act="cl-off" data-v="-10" ${c.on ? '' : 'disabled'} aria-label="Accords plus tôt">−</button><small>${c.offset ? `${c.offset > 0 ? '+' : ''}${c.offset} ms` : 'calés'}</small><button data-act="cl-off" data-v="10" ${c.on ? '' : 'disabled'} aria-label="Accords plus tard">+</button></span>
         <input type="range" class="cl-vol" data-cl="vol" min="0" max="1.2" step="0.02" value="${c.vol}" aria-label="Volume des accords joués" ${c.on ? '' : 'disabled'}></div>
       ${groups.map((g) => `<div class="cl-row"><span>${g === 'Plaqués' ? '' : esc(g)}</span>${CHORD_STYLES.filter((x) => x.group === g).map((x) => `<button class="chip${c.on && c.style === x.id ? ' on' : ''}" data-act="cl-style" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>`).join('')}
     </div>`;
@@ -3732,15 +3734,16 @@ export class PlayerView {
     e.chordLive ||= new ChordLive(e);
     const cl = e.chordLive;
     cl.setVolume(c.vol);
+    cl.offset = (c.offset || 0) / 1000;
     const off = (s.prefs.offset || 0) / 1000;
     const tl = (this.timeline || []).filter((x) => x.t != null && x.name);
     const dur = s.duration || e.duration || (tl.length ? tl[tl.length - 1].t + 4 : 0);
     let ck = { bars: [] }; try { ck = this.masterClock() || ck; } catch { /* pas encore prêt */ }
-    const key = [c.style, this.instrument, off, tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
+    const key = [c.style, this.instrument, off, ck.beats?.length, ck.beats?.[0], tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
     if (key !== this._clKey) {
       this._clKey = key;
       const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
-      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], instrument: this.instrument, style: c.style }));
+      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats: ck.beats || [], bpb: ck.bpb || 4, instrument: this.instrument, style: c.style }));
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
