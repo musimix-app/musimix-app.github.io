@@ -5,6 +5,7 @@
 
 import FFT from './vendor/unblend/vendor/fft.js';
 import { decodeAt } from './wav.js';
+import { parseChord as pChord, chordPcs as pPcs } from './theory.js';
 
 const SR = 22050;
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -356,4 +357,49 @@ export async function refEnvelope(blobs) {
   }
   // daté au milieu de la fenêtre
   return { env, dt: hop / SR, t0: win / 2 / SR };
+}
+
+
+/**
+ * Place chaque changement d'accord sur le temps où on l'entend vraiment changer dans l'audio.
+ * Pour chaque changement : on essaie les temps voisins (±3) et on garde celui où les temps d'avant
+ * ressemblent le plus à l'accord d'avant et ceux d'après à l'accord d'après (chroma de la guitare,
+ * du piano, de la basse…). Les accords restent dans le même ordre ; un changement peu net ne bouge pas.
+ * chords : [{ name, s }] ; beats : grille des temps. Retourne les nouveaux débuts (s), même longueur.
+ */
+export async function alignChords(blobs, beats, chords, { duration } = {}) {
+  const x = await mono(blobs);
+  if (!x || beats.length < 8 || chords.length < 2) return chords.map((c) => c.s);
+  const ch = await chromaFrames(x, 55, 2500);
+  const dur = duration || x.length / SR;
+  const bs = beatSync(ch, beats, dur).map((b) => norm(b.c));
+  const tplCache = new Map();
+  const tpl = (name) => {
+    if (tplCache.has(name)) return tplCache.get(name);
+    const c = pChord(name); let v = null;
+    if (c) { v = new Float32Array(12); pPcs(c).forEach((pc, i) => { v[((pc % 12) + 12) % 12] += i === 0 ? 1.3 : 1; }); if (c.bass != null) v[c.bass % 12] += 0.6; v = norm(v); }
+    tplCache.set(name, v); return v;
+  };
+  const sim = (k, name) => { const t = tpl(name), b = bs[k]; if (!t || !b) return 0; let s0 = 0; for (let i = 0; i < 12; i++) s0 += t[i] * b[i]; return s0; };
+  const near = (t) => { let lo = 0, hi = beats.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (beats[m] <= t) lo = m; else hi = m; } return Math.abs(beats[lo] - t) <= Math.abs(beats[hi] - t) ? lo : hi; };
+  const j0 = chords.map((c) => near(c.s));
+  const out = j0.slice();
+  let prevJ = -1;
+  for (let i = 0; i < chords.length; i++) {
+    const a = i ? chords[i - 1].name : null, b = chords[i].name;
+    if (!i || a === b || !tpl(a) || !tpl(b)) { out[i] = Math.max(j0[i], prevJ + 1); prevJ = out[i]; continue; }
+    const gapL = j0[i] - (j0[i - 1] ?? j0[i] - 4), gapR = (j0[i + 1] ?? j0[i] + 4) - j0[i];
+    const W = Math.max(1, Math.min(4, gapL, gapR));
+    const score = (j) => { let s0 = 0; for (let k = j - W; k < j; k++) s0 += sim(k, a) - sim(k, b); for (let k = j; k < j + W; k++) s0 += sim(k, b) - sim(k, a); return s0 / W; };
+    const base = score(j0[i]);
+    let bj = j0[i], bv = base;
+    for (let j = j0[i] - 3; j <= j0[i] + 3; j++) {
+      if (j <= prevJ || j < W || j + W >= bs.length) continue;
+      const v = score(j) - 0.008 * Math.abs(j - j0[i]);
+      if (v > bv) { bv = v; bj = j; }
+    }
+    if (bj !== j0[i] && bv - base < 0.012) bj = j0[i]; // pas nettement mieux : on ne touche pas
+    out[i] = Math.max(bj, prevJ + 1); prevJ = out[i];
+  }
+  return out.map((j) => beats[Math.min(beats.length - 1, j)]);
 }

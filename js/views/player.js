@@ -3721,6 +3721,38 @@ export class PlayerView {
     this.el.querySelectorAll('.mixer-note .cl-box').forEach((b) => { b.outerHTML = this.chordLiveHtml(); });
   }
 
+  chordSig(chords) {
+    let h = 0;
+    for (const c of chords) { const k = `${c.name}@${Math.round(c.s * 20)}|`; for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0; }
+    return `${chords.length}:${h}`;
+  }
+
+  /** Une fois par grille d'accords : chaque changement d'accord placé sur le temps où on l'entend changer. */
+  async chordLiveAlign(chords, sig) {
+    const s = this.song;
+    if (this._clAlignBusy === sig) return;
+    this._clAlignBusy = sig;
+    try {
+      const real = s.stems.filter((x) => x.blobId && !x.auto && !x.lead && x.kind !== 'take');
+      let use = real.filter((x) => x.sep && ['guitar', 'piano', 'bass', 'other'].includes(x.kind));
+      if (!use.length) use = real.filter((x) => x.kind === 'instrumental').slice(0, 1);
+      if (!use.length) use = real.filter((x) => x.kind === 'mix').slice(0, 1);
+      if (!use.length) return;
+      const { alignChords } = await import('../analyze.js');
+      const blobs = (await Promise.all(use.map((x) => db.getBlob(x.blobId)))).filter(Boolean);
+      const times = await alignChords(blobs, s.liveBeats.beats, chords, { duration: s.duration || this.engine.duration });
+      if (this.song !== s || !s.liveBeats) return;
+      const moved = times.filter((t, i) => Math.abs(t - chords[i].s) > 0.12).length;
+      s.liveBeats.align = { sig, s: times.map((t) => Math.round(t * 1000) / 1000) };
+      this.saveSong();
+      this._clKey = null;
+      this.chordLiveSync();
+      if (moved) toast(`Accords joués : ${moved} changement${moved > 1 ? 's' : ''} d’accord recalé${moved > 1 ? 's' : ''} sur ce qu’on entend`, 4000);
+    } catch (err) {
+      console.warn('Recalage des accords joués', err);
+    } finally { if (this._clAlignBusy === sig) this._clAlignBusy = null; }
+  }
+
   /** Enveloppe d'attaques du morceau (en mémoire) : sert à mesurer le retard réel de la sortie son. */
   async chordLiveRef() {
     const s = this.song, cl = this.engine.chordLive;
@@ -3817,10 +3849,16 @@ export class PlayerView {
     const tl = (this.timeline || []).filter((x) => x.t != null && x.name);
     const dur = s.duration || e.duration || (tl.length ? tl[tl.length - 1].t + 4 : 0);
     let ck = { bars: [] }; try { ck = this.masterClock() || ck; } catch { /* pas encore prêt */ }
-    const key = [c.style, this.instrument, off, ck.beats?.length, ck.beats?.[0], s.liveBeats?.at, tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
+    const key = [c.style, this.instrument, off, ck.beats?.length, ck.beats?.[0], s.liveBeats?.at, s.liveBeats?.align?.sig, tl.length, tl[0]?.t, tl[tl.length - 1]?.t, tl.map((x) => x.name).join(), ck.bars?.length].join('|');
     if (key !== this._clKey) {
       this._clKey = key;
-      const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
+      let chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
+      // changements d'accords replacés là où on les entend dans l'audio (calculé une fois, gardé avec le morceau)
+      const sig = this.chordSig(chords), al = s.liveBeats?.align;
+      if (al?.sig === sig && al.s?.length === chords.length) {
+        chords = chords.map((x, i) => ({ ...x, s: al.s[i] }));
+        chords.forEach((x, i) => { x.e = chords[i + 1]?.s ?? x.e; });
+      } else if (s.liveBeats?.v === 3 && c.on) this.chordLiveAlign(chords, sig);
       // grille : temps suivis de près dans l'audio (calculés une fois), sinon temps détectés, sinon la grille des mesures
       const fb = s.liveBeats?.v === 3 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
       const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
