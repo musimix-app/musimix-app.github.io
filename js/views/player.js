@@ -3716,28 +3716,35 @@ export class PlayerView {
   /** Une seule fois par morceau : la grille des temps suivie de près dans l'audio (tempo qui bouge compris). */
   async chordLiveBeats(force = false) {
     const s = this.song;
-    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 1)) return;
-    const pick = (k) => s.stems.find((x) => x.kind === k && x.sep && !x.lead) || s.stems.find((x) => x.kind === k && !x.auto && !x.lead);
-    const st = pick('drums') || pick('mix') || pick('instrumental') || s.stems.find((x) => !x.auto && x.kind !== 'take' && x.kind !== 'vocals' && !x.lead);
-    if (!st?.blobId) return;
+    if (this._clBeatsBusy || (!force && s.liveBeats?.v === 2)) return;
+    // toutes les pistes instrumentales séparées (batterie, basse, guitare…) : le rythme est souvent porté
+    // par la guitare quand la batterie est discrète ; sinon l'instrumental ou le morceau
+    const real = s.stems.filter((x) => x.blobId && !x.auto && !x.lead && x.kind !== 'take');
+    const drumSt = real.find((x) => x.sep && x.kind === 'drums') || null;
+    let use = real.filter((x) => x.sep && ['bass', 'guitar', 'piano', 'other'].includes(x.kind));
+    if (!use.length && !drumSt) use = real.filter((x) => x.kind === 'instrumental').slice(0, 1);
+    if (!use.length && !drumSt) use = real.filter((x) => x.kind === 'mix').slice(0, 1);
+    if (!use.length && !drumSt) use = real.filter((x) => x.kind !== 'vocals' && x.kind !== 'backing').slice(0, 1);
+    if (!use.length && !drumSt) return;
     this._clBeatsBusy = true;
     const t0 = toast('Accords joués : je cale la grille sur le rythme du morceau…', 30000);
     try {
       const { followBeats } = await import('../analyze.js');
-      const blob = await db.getBlob(st.blobId);
+      const blobs = (await Promise.all(use.map((x) => db.getBlob(x.blobId)))).filter(Boolean);
       const ck = this.masterClock();
       const g = ck.beats?.length > 8 ? ck.beats.slice(1).map((x, i) => x - ck.beats[i]).sort((a, b) => a - b) : null;
       const bpm = g ? 60 / g[g.length >> 1] : s.bpm;
-      const beats = await followBeats([blob], { bpm });
+      const drums = drumSt ? await db.getBlob(drumSt.blobId) : null;
+      const { beats, swing } = await followBeats(blobs, { bpm, drums });
       if (this.song !== s) return;
       if (beats.length > 8) {
-        s.liveBeats = { v: 1, at: Date.now(), beats: beats.map((x) => Math.round(x * 1000) / 1000) };
+        s.liveBeats = { v: 2, at: Date.now(), swing, beats: beats.map((x) => Math.round(x * 1000) / 1000) };
         // l'ancien réglage à la main corrigeait l'ancienne grille : on repart de zéro
         if (s.prefs.chordLive?.offset) { s.prefs.chordLive.offset = 0; this.el.querySelectorAll('.mixer-note .cl-box').forEach((bx) => { bx.outerHTML = this.chordLiveHtml(); }); }
         this.saveSong();
         this._clKey = null;
         this.chordLiveSync();
-        toast('Accords joués calés sur le rythme de tout le morceau', 3500);
+        toast(`Accords joués calés sur le rythme de tout le morceau${swing > 0.56 ? ' (croches ternaires, façon shuffle)' : ''}`, 4000);
       }
     } catch (err) {
       console.warn('Grille des accords joués', err);
@@ -3778,13 +3785,13 @@ export class PlayerView {
       this._clKey = key;
       const chords = tl.map((x, i) => ({ name: x.name, s: x.t - off, e: Math.min(dur, (tl[i + 1]?.t ?? (x.e || x.t + 4)) - off) }));
       // grille : temps suivis de près dans l'audio (calculés une fois), sinon temps détectés, sinon la grille des mesures
-      const fb = s.liveBeats?.v === 1 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
+      const fb = s.liveBeats?.v === 2 && s.liveBeats.beats?.length > 8 ? s.liveBeats.beats : null;
       const beats = fb || (s.beats?.length > 8 && ck.src !== 'partition' ? s.beats : ck.beats || []);
-      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style }));
+      cl.setNotes(chordHitNotes({ chords, bars: ck.bars?.length > 1 ? ck.bars : [], beats, bpb: ck.bpb || 4, instrument: this.instrument, style: c.style, swing: fb ? s.liveBeats.swing : 0.5 }));
     }
     if (cl.on !== c.on) cl.setOn(c.on);
     this.chordLiveSolo();
-    if (c.on && tl.length && !(s.liveBeats?.v === 1)) this.chordLiveBeats();
+    if (c.on && tl.length && !(s.liveBeats?.v === 2)) this.chordLiveBeats();
     if (c.on && !tl.length && !this._clWarned) { this._clWarned = true; toast('Pas encore d’accords calés sur la musique : menu ⋯ → Caler paroles et accords sur l’audio', 6000); }
   }
 

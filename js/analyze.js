@@ -290,36 +290,47 @@ export async function analyzeAudio({ harmony, bass, drums }, { duration, onProgr
 // briques réutilisées par le calage des paroles et des accords (lyricsync.js)
 export { onsetEnvelope, tempo, trackBeats, chromaFrames, beatSync, SR as ANALYSIS_SR };
 
-/**
- * Grille des temps qui suit le morceau de près (pour les accords joués) : suivi des temps au tempo donné,
- * un peu plus souple que l'analyse de départ, puis chaque temps recalé sur l'attaque la plus proche (±45 ms).
- * blobs : pistes rythmiques (batterie, ou le morceau). Retourne [temps…] en secondes.
- */
 // une trame d'attaque est datée par son début alors que l'attaque tombe vers son milieu
 const LEAD = 512 / SR;
 
-export async function followBeats(blobs, { bpm } = {}) {
-  const x = await mono(blobs);
-  if (!x) return [];
-  const { env, fps } = await onsetEnvelope(x);
+/**
+ * Grille des temps qui suit le morceau de près (pour les accords joués) : suivi des temps au tempo donné,
+ * puis chaque temps recalé sur l'attaque la plus proche (±45 ms), et le « swing » mesuré (croches égales
+ * ou ternaires, comme dans un shuffle).
+ * blobs : toutes les pistes instrumentales (batterie, basse, guitare…, ou le morceau), additionnées.
+ * Retourne { beats: [s…], swing } — swing = place de la 2e croche dans le temps (0,5 = égales, ~0,67 = ternaire).
+ */
+export async function followBeats(blobs, { bpm, drums = null } = {}) {
+  // la batterie (grosse caisse, caisse claire) donne les temps : elle compte double ; les autres
+  // instruments prennent le relais là où elle se tait (intro, couplet calme…)
+  const parts = [];
+  if (drums) { const xd = await mono([drums]); if (xd) parts.push({ e: await onsetEnvelope(xd), w: 1 }); }
+  const xo = blobs.length ? await mono(blobs) : null;
+  if (xo) parts.push({ e: await onsetEnvelope(xo), w: drums ? 0.5 : 1 });
+  if (!parts.length) return { beats: [], swing: 0.5 };
+  const fps = parts[0].e.fps, len = Math.min(...parts.map((p) => p.e.env.length));
+  const env = new Float32Array(len);
+  for (const p of parts) for (let i = 0; i < len; i++) env[i] += p.w * p.e.env[i];
   let b = bpm && bpm > 40 && bpm < 240 ? bpm : tempo(env, fps);
   while (b < 70) b *= 2;
   while (b > 180) b /= 2;
   const raw = trackBeats(env, fps, b);
   const w = Math.round(0.045 * fps);
-  const out = raw.map((t) => {
-    const c = Math.round(t * fps);
+  const peak = (c, ww) => {
     let best = c, bv = -1;
-    for (let i = Math.max(1, c - w); i <= Math.min(env.length - 2, c + w); i++) {
-      // un pic d'attaque, pondéré pour préférer le temps prévu
-      if (env[i] >= env[i - 1] && env[i] >= env[i + 1]) {
-        const v = env[i] * (1 - 0.5 * Math.abs(i - c) / w);
-        if (v > bv) { bv = v; best = i; }
-      }
+    for (let i = Math.max(1, c - ww); i <= Math.min(env.length - 2, c + ww); i++) {
+      if (env[i] >= env[i - 1] && env[i] >= env[i + 1]) { const v = env[i] * (1 - 0.5 * Math.abs(i - c) / ww); if (v > bv) { bv = v; best = i; } }
     }
-    return (bv > 0.8 ? best / fps : t) + LEAD; // attaque nette : on la suit, sinon le temps prévu
-  });
-  // garde l'ordre et des écarts raisonnables
+    return { i: best, v: bv };
+  };
+  let beats = raw.map((t) => { const p = peak(Math.round(t * fps), w); return (p.v > 0.8 ? p.i / fps : t) + LEAD; });
   const per = 60 / b;
-  return out.filter((t, i) => i === 0 || t - out[i - 1] > per * 0.4);
+  beats = beats.filter((t, i) => i === 0 || t - beats[i - 1] > per * 0.4);
+  // swing : où tombe l'énergie entre deux temps ?
+  const at = (t) => { const f = Math.round((t - LEAD) * fps); let m = 0; for (let k = f - 1; k <= f + 1; k++) if (env[k] > m) m = env[k]; return m; };
+  const score = (u) => { let s0 = 0; for (let i = 0; i + 1 < beats.length; i++) s0 += at(beats[i] + u * (beats[i + 1] - beats[i])); return s0; };
+  let swing = 0.5, bestS = score(0.5);
+  for (let u = 0.55; u <= 0.75; u += 0.01) { const v = score(u); if (v > bestS) { bestS = v; swing = u; } }
+  if (bestS < 1.15 * score(0.5)) swing = 0.5; // pas net : croches égales
+  return { beats, swing: Math.round(swing * 100) / 100 };
 }

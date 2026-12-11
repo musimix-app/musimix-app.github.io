@@ -216,7 +216,7 @@ export const CHORD_STYLES = [
  * (ou le demi-temps) le plus proche, et les motifs suivent les vrais temps du morceau (tempo qui bouge compris).
  * chords : [{ name, s, e }] (temps audio) ; beats : temps détectés ; bars : débuts de mesure.
  */
-export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block' }) {
+export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block', swing = 0.5 }) {
   const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', uk = instrument === 'ukulele';
   const def = CHORD_STYLES.find((x) => x.id === style) || CHORD_STYLES[0];
   const ev = ((piano && def.piano) || def.ev).slice().sort((x, y) => x[0] - y[0]);
@@ -232,7 +232,10 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
   }
   const n = B.length;
   const gap = (i) => (i <= 0 ? B[1] - B[0] : i >= n - 1 ? B[n - 1] - B[n - 2] : B[i + 1] - B[i]);
-  const timeAt = (f) => { const i = Math.max(0, Math.min(n - 2, Math.floor(f))); return B[i] + (f - i) * (B[i + 1] - B[i]); };
+  // swing : la 2e croche du temps tombe à « swing » (0,5 = croches égales, ~0,67 = ternaire)
+  const sw = Math.max(0.5, Math.min(0.75, swing || 0.5));
+  const warp = (u) => (u < 0.5 ? u * 2 * sw : sw + (u - 0.5) * 2 * (1 - sw));
+  const timeAt = (f) => { const i = Math.max(0, Math.min(n - 2, Math.floor(f))); return B[i] + warp(f - i) * (B[i + 1] - B[i]); };
   const idxAt = (t) => {
     if (t <= B[0]) return (t - B[0]) / gap(0);
     if (t >= B[n - 1]) return n - 1 + (t - B[n - 1]) / gap(n - 1);
