@@ -3629,7 +3629,7 @@ export class PlayerView {
       case 'fx-auto-all': autoAll(this); break;
       case 'chord-track': this.chordTrack(); break;
       case 'cl-on': this.chordLiveSet({ on: !this.chordLiveCfg().on }); break;
-      case 'cl-off': this.chordLiveSet({ offset: Math.max(-300, Math.min(300, (this.chordLiveCfg().offset || 0) + +b.dataset.v)) }); break;
+      case 'cl-off': this.chordLiveSet({ offset: (this.chordLiveCfg().offset || 0) + +b.dataset.v }); break;
       case 'cl-solo': this.chordLiveSet({ on: true, solo: !this.chordLiveCfg().solo }); break;
       case 'cl-style': {
         // retoucher le style choisi l'enlève : on revient aux accords plaqués
@@ -3690,7 +3690,7 @@ export class PlayerView {
     return `<div class="cl-box${c.on ? ' on' : ''}">
       <div class="cl-head"><button class="cl-sw${c.on ? ' on' : ''}" data-act="cl-on" aria-pressed="${c.on}">${icon('piano')} Accords joués <b>${c.on ? 'oui' : 'non'}</b></button>
         <button class="cl-solo${c.on && c.solo ? ' on' : ''}" data-act="cl-solo" title="N’entendre que les accords joués (les autres pistes sont coupées, ton mixage est gardé)" ${c.on ? '' : 'disabled'}>Solo</button>
-        <span class="cl-off" title="Si les accords joués sont un peu en avance ou en retard sur la musique"><button data-act="cl-off" data-v="-10" ${c.on ? '' : 'disabled'} aria-label="Accords plus tôt">−</button><small>${c.offset ? `${c.offset > 0 ? '+' : ''}${c.offset} ms` : 'calés'}</small><button data-act="cl-off" data-v="10" ${c.on ? '' : 'disabled'} aria-label="Accords plus tard">+</button></span>
+        <span class="cl-off" title="Si les accords joués sont en avance ou en retard sur la musique : − = plus tôt, + = plus tard"><button data-act="cl-off" data-v="-100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tôt">«</button><button data-act="cl-off" data-v="-10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tôt">−</button><small>${c.offset ? `${c.offset > 0 ? '+' : ''}${Math.abs(c.offset) >= 1000 ? (c.offset / 1000).toFixed(2).replace('.', ',') + ' s' : c.offset + ' ms'}` : 'calés'}</small><button data-act="cl-off" data-v="10" ${c.on ? '' : 'disabled'} aria-label="Accords 10 ms plus tard">+</button><button data-act="cl-off" data-v="100" ${c.on ? '' : 'disabled'} aria-label="Accords 100 ms plus tard">»</button></span>
         <input type="range" class="cl-vol" data-cl="vol" min="0" max="1.2" step="0.02" value="${c.vol}" aria-label="Volume des accords joués" ${c.on ? '' : 'disabled'}></div>
       ${groups.map((g) => `<div class="cl-row"><span>${g === 'Plaqués' ? '' : esc(g)}</span>${CHORD_STYLES.filter((x) => x.group === g).map((x) => `<button class="chip${c.on && c.style === x.id ? ' on' : ''}" data-act="cl-style" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>`).join('')}
     </div>`;
