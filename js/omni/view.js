@@ -238,7 +238,7 @@ export class OmniView {
     const tabs = `<span class="om-tabs"><button data-lay="grid" class="${this.layout === 'grid' ? 'on' : ''}">Grille</button><button data-lay="pal" class="${this.layout === 'pal' ? 'on' : ''}">Ma palette</button></span>`;
     box.innerHTML = this.layout === 'grid'
       ? `${tabs}<span class="om-gest">${this.phone ? '' : 'Glisse sur un accord : '}<b>↑</b>maj7 <b>↓</b>m7 <b>←</b>sus4 <b>→</b>add9</span>`
-      : `${tabs}<button class="om-mod" data-pa="add" aria-label="Ajouter un accord">＋${this.phone ? '' : ' Ajouter'}</button><button class="om-mod" data-pa="song">${this.phone ? 'Morceau…' : 'Depuis un morceau…'}</button>${this.eng.p.palette.length ? `<button class="om-mod${this.palEdit ? ' on' : ''}" data-pa="edit" aria-label="Modifier la palette">${this.palEdit ? 'OK' : this.phone ? '✎' : 'Modifier'}</button>` : ''}`;
+      : `${tabs}<button class="om-mod${this.eng.p.palAuto ? ' on' : ''}" data-pa="auto" title="Auto : l’accord du morceau en cours se met tout seul, il ne reste qu’à gratter">Auto</button><button class="om-mod" data-pa="add" aria-label="Ajouter un accord">＋${this.phone ? '' : ' Ajouter'}</button><button class="om-mod" data-pa="song">${this.phone ? 'Morceau…' : 'Depuis un morceau…'}</button>${this.eng.p.palette.length ? `<button class="om-mod${this.palEdit ? ' on' : ''}" data-pa="edit" aria-label="Modifier la palette">${this.palEdit ? 'OK' : this.phone ? '✎' : 'Modifier'}</button>` : ''}`;
   }
 
   /** Accord d'un doigt posé (bouton de grille ou de palette), avec le type choisi en glissant. */
@@ -250,7 +250,8 @@ export class OmniView {
 
   resolveChord() {
     const all = [...this.pressed.values()];
-    if (!all.length) return null;
+    // mode Auto : sans doigt posé, c'est l'accord du morceau qui joue (un bouton touché passe devant, le temps de l'appui)
+    if (!all.length) return this.eng.p.palAuto && this.layout === 'pal' ? this.autoChord || null : null;
     const lastAny = all[all.length - 1];
     if (lastAny.gest || lastAny.pal != null) return this.entryChord(lastAny);
     const list = all.filter((x) => x.row != null && !x.gest);
@@ -385,6 +386,12 @@ export class OmniView {
       const t = e.target.closest('[data-lay]');
       if (t) { this.layout = t.dataset.lay; this.palEdit = false; try { localStorage.setItem('mmx-omni-layout', this.layout); } catch { /* */ } this.pressed.clear(); this.renderMods(); this.renderChords(); return; }
       const a = e.target.closest('[data-pa]')?.dataset.pa;
+      if (a === 'auto') {
+        this.eng.p.palAuto = !this.eng.p.palAuto; this.save(); this.renderMods();
+        if (this.eng.p.palAuto) { if (this.sv) { this.sv.i = -2; this.songTime(this.sv.eng.currentTime || 0); } else toast('Auto : choisis un morceau (« Depuis un morceau… ») et lance-le : l’accord se mettra tout seul', 5000); }
+        else { this.autoChord = null; this.updateChord(); }
+        return;
+      }
       if (a === 'add') this.palAdd();
       else if (a === 'song') this.palFromSong();
       else if (a === 'edit') { this.palEdit = !this.palEdit; this.renderMods(); this.renderChords(); }
@@ -670,6 +677,7 @@ export class OmniView {
     const sv = this.sv;
     if (!sv) return;
     this.sv = null;
+    this.autoChord = null;
     try { sv.eng.pause(); sv.eng.unload(); sv.eng.ctx?.close(); } catch { /* */ }
     const box = this.el?.querySelector('[data-r="songbox"]');
     if (box) box.innerHTML = '';
@@ -700,6 +708,12 @@ export class OmniView {
     const cur = sv.tl[i];
     let next = null;
     for (let k = i + 1; k < sv.tl.length; k++) if (idx(sv.tl[k]) !== idx(cur)) { next = sv.tl[k]; break; }
+    // mode Auto : l'accord du moment est « appuyé » tout seul
+    if (this.eng.p.palAuto) {
+      const k = idx(cur);
+      this.autoChord = cur?.pal ? (k >= 0 ? { ...pal[k] } : { ...cur.pal }) : null;
+      if (!this.pressed.size) this.updateChord();
+    }
     const btns = this.el.querySelectorAll('.om-pb');
     btns.forEach((b) => b.classList.remove('now', 'next'));
     if (cur) btns[idx(cur)]?.classList.add('now');
