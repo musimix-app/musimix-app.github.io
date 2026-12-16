@@ -6,7 +6,7 @@ import { parseSheet, parseLRC, attachTimings, docFromSongJson, docToSongJson, to
 import { parseMidi, familyOf, karaokeLines, chordsFromNotes, keyNameOf } from './midi.js';
 import { renderFamily, renderFamilyHQ, SYNTH_RATE } from './synth.js';
 import { encodeOpus, opusSupported } from './opus.js';
-import { encodeWav } from './wav.js';
+import { encodeWav, decodeAt } from './wav.js';
 
 export const STEM_KINDS = {
   take: { label: 'Ma prise', color: '#e5484d', order: -1 },
@@ -22,6 +22,36 @@ export const STEM_KINDS = {
 };
 
 const AUDIO_EXT = /\.(mp3|wav|flac|m4a|aac|ogg|oga|opus|webm|aif|aiff|mp4)$/i;
+/** Vidéos : on n'en garde que le son (extrait à l'import), la vidéo elle-même n'est pas stockée. */
+export const VIDEO_EXT = /\.(mp4|m4v|mov|mkv|webm|avi|3gp|3g2|mts|wmv)$/i;
+export const isVideoFile = (f) => VIDEO_EXT.test(f.name) || /^video\//.test(f.type || '');
+
+/** Le son d'une vidéo, en fichier audio (Opus haute qualité, sinon WAV), au même nom. */
+export async function videoToAudio(file) {
+  const tryDecode = (blob) => Promise.race([decodeAt(blob, 48000), new Promise((_, rej) => setTimeout(() => rej(new Error('délai')), 60000))]);
+  let buf = null;
+  try { buf = await tryDecode(file); } catch { /* essai suivant */ }
+  if (!buf) {
+    // vidéo QuickTime (.mov, iPhone…) : même format de boîte que le MP4, on la présente comme un MP4
+    try {
+      const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      if (String.fromCharCode(...head.slice(4, 8)) === 'ftyp') {
+        const patched = new Uint8Array(await file.arrayBuffer());
+        patched.set([105, 115, 111, 109], 8); // marque « isom »
+        buf = await tryDecode(new Blob([patched], { type: 'video/mp4' }));
+      }
+    } catch { /* */ }
+  }
+  if (!buf) throw new Error(`Pas de son lisible dans la vidéo « ${file.name} » (format non pris en charge par le navigateur)`);
+  const ch = [...Array(Math.min(2, buf.numberOfChannels))].map((_, i) => buf.getChannelData(i));
+  const base = file.name.replace(/\.[^.]+$/, '');
+  if (opusSupported()) {
+    const blob = await encodeOpus(ch, buf.sampleRate, { bitrate: 192000 });
+    return new File([blob], `${base}.opus`, { type: 'audio/ogg' });
+  }
+  const w = encodeWav(ch, buf.sampleRate, 16);
+  return new File([w], `${base}.wav`, { type: 'audio/wav' });
+}
 const MIDI_EXT = /\.(mid|midi|kar|rmi)$/i;
 const SHEET_EXT = /\.(cho|chopro|chordpro|crd|pro|txt)$/i;
 

@@ -12,7 +12,7 @@ import { esc, icon, toast, dialog, pickFiles, confirmBox } from './ui.js';
 import { setPreferredMic, explain } from './audio-core.js';
 
 const APK_URL = 'https://github.com/musimix-app/musimix-app.github.io/releases/download/android/MusiMix.apk';
-import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC, sepInfo, SEP_NAMES } from './songs.js';
+import { importFiles, importPack, importSingleAudio, guessTitleArtist, newSong, STEM_KINDS, applyLRC, sepInfo, SEP_NAMES, isVideoFile, videoToAudio } from './songs.js';
 import { parseSheet, docFromSongJson, fillLineEnds, looksLikeLRC } from './sheet.js';
 import { LibraryView, SetlistsView, askName } from './views/library.js';
 import { ComposeView } from './views/compose.js';
@@ -319,7 +319,7 @@ class App extends EventTarget {
   }
 
   async importDialog() {
-    const files = await pickFiles({ accept: 'audio/*,.mp3,.wav,.flac,.m4a,.ogg,.opus,.zip,.cho,.chopro,.txt,.lrc,.json,.mid,.midi,.kar', multiple: true });
+    const files = await pickFiles({ accept: 'audio/*,video/*,.mp3,.wav,.flac,.m4a,.ogg,.opus,.mp4,.mov,.mkv,.webm,.m4v,.avi,.zip,.cho,.chopro,.txt,.lrc,.json,.mid,.midi,.kar', multiple: true });
     if (files.length) this.handleFiles(files);
   }
 
@@ -352,6 +352,19 @@ class App extends EventTarget {
 
   async handleFiles(files) {
     files = [...files];
+    // une vidéo : on en extrait le son, qui se prépare ensuite comme n'importe quel morceau (séparation, accords, paroles)
+    const vids = files.filter((f) => isVideoFile(f) && !/^audio\//.test(f.type || ''));
+    if (vids.length) {
+      const out = [];
+      try {
+        for (let i = 0; i < vids.length; i++) {
+          this.busy(true, `Extraction du son de la vidéo${vids.length > 1 ? ` (${i + 1}/${vids.length})` : ''} : ${vids[i].name}`, (i + 0.3) / vids.length);
+          out.push(await videoToAudio(vids[i]));
+        }
+      } catch (e) { console.error(e); this.busy(false); toast(explain(e), 7000); return; }
+      this.busy(false);
+      files = files.map((f) => (vids.includes(f) ? out[vids.indexOf(f)] : f));
+    }
     const isMid = (f) => /\.(mid|midi|kar|rmi)$/i.test(f.name);
     const midis = files.filter(isMid);
     if (midis.length) {
