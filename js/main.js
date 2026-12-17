@@ -787,6 +787,8 @@ class App extends EventTarget {
       this.dispatchEvent(new Event('jobs'));
       const bits = [];
       if (report.separated) bits.push(`pistes séparées (${SEP_NAMES[report.sepQuality || opts.quality] || 'Max'})${opts.keepSep !== false && report.kept ? ', ancienne version gardée' : ''}`);
+      if (report.cleaned) bits.push('voix live nettoyée (public, bruit, réverbe)');
+      else if (report.cleanError) toast(`Voix live non nettoyée : ${report.cleanError}`, 7000);
       if (opts.lyrics) bits.push(report.lyrics ? (report.lyrics.source === 'fichier' ? 'paroles calées sur ton .lrc' : 'paroles synchronisées') : 'paroles introuvables sur LRCLIB');
       if (opts.chords) bits.push(report.keptChords ? `tempo ${report.bpm}` : `${report.chords} accords · ${report.key} · ${report.bpm} BPM`);
       if (report.tab) bits.push(`tablature calée (${report.tab.notes} notes)`);
