@@ -134,7 +134,9 @@ function mimeOf(name) {
 }
 
 export function sortStems(stems) {
-  return [...stems].sort((a, b) => (STEM_KINDS[a.kind]?.order ?? 9) - (STEM_KINDS[b.kind]?.order ?? 9));
+  // ordre choisi dans le mixage (st.ord) s'il y en a un, sinon l'ordre habituel des instruments
+  const key = (x) => (x.ord != null ? x.ord : (STEM_KINDS[x.kind]?.order ?? 9) * 100 + 50);
+  return stems.map((x, i) => [x, i]).sort((a, b) => key(a[0]) - key(b[0]) || a[1] - b[1]).map((a) => a[0]);
 }
 
 /** Applique une partition texte (ChordPro / grille / paroles) à un morceau. */

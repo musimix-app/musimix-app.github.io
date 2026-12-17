@@ -813,7 +813,7 @@ export class PlayerView {
         <span class="pct"></span>
         <div class="ms"><button class="m${m.mute ? ' on' : ''}" data-act="mute" title="Couper">M</button><button class="s${m.solo ? ' on' : ''}" data-act="solo" title="Seul">S</button></div>
         <button class="fx-b${fxActive(m.fx) ? ' on' : ''}" data-act="fx" title="Effets : égaliseur, réverbe, autotune…" aria-label="Effets ${esc(st.label)}">FX</button>
-        ${st.kind === 'take' ? `<button class="lbl lbl-take" data-act="take-menu" title="Renommer, refaire un passage, supprimer">${esc(st.label)} ${icon('edit')}</button>` : `<span class="lbl" title="${esc(st.label)}">${esc(st.label)}</span>`}
+        ${st.kind === 'take' ? `<button class="lbl lbl-take" data-act="take-menu" title="Renommer, déplacer, refaire un passage, supprimer">${esc(st.label)} ${icon('edit')}</button>` : `<button class="lbl lbl-stem" data-act="stem-menu" title="${esc(st.label)} — toucher pour renommer ou déplacer (ou glisser le nom)">${esc(st.label)}</button>`}
       </div>`;
     }).join('');
     const master = `<div class="strip master" data-id="master" style="--k:var(--chord)">
@@ -897,6 +897,29 @@ export class PlayerView {
     strip.querySelector('[data-act="mute"]')?.addEventListener('click', () => this.toggleMix(id, 'mute'));
     strip.querySelector('[data-act="solo"]')?.addEventListener('click', () => this.toggleMix(id, 'solo'));
     strip.querySelector('[data-act="take-menu"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.takeMenu(e.currentTarget, id); });
+    strip.querySelector('[data-act="stem-menu"]')?.addEventListener('click', (e) => { e.stopPropagation(); if (this._stemDragged) { this._stemDragged = false; return; } this.stemMenu(e.currentTarget, id); });
+    // glisser le nom d'une piste sur une autre : elle prend sa place
+    const lb = strip.querySelector('.lbl');
+    lb?.addEventListener('pointerdown', (e) => {
+      const x0 = e.clientX; let drag = false;
+      const mv = (ev) => {
+        if (!drag && Math.abs(ev.clientX - x0) > 14) { drag = true; strip.classList.add('dragging'); }
+        if (drag) { strip.style.transform = `translateX(${ev.clientX - x0}px)`; ev.preventDefault(); }
+      };
+      const up = (ev) => {
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+        strip.classList.remove('dragging'); strip.style.transform = '';
+        if (!drag) return;
+        this._stemDragged = true; setTimeout(() => { this._stemDragged = false; }, 300);
+        const strips = [...strip.parentElement.querySelectorAll('.strip[data-id]:not(.master)')];
+        let to = strips.findIndex((x) => { const r = x.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+        if (to < 0) to = strips.length;
+        const from = strips.indexOf(strip);
+        if (to > from) to--;
+        if (to !== from) this.moveStem(id, to - from);
+      };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    });
     strip.querySelector('[data-act="fx"]')?.addEventListener('click', (e) => { e.stopPropagation(); this.closeSheets?.(); openFxPanel(this, id); });
   }
 
@@ -2477,6 +2500,43 @@ export class PlayerView {
     toast(`Passage de ${fmtTime(a / sr)} à ${fmtTime(b / sr)} refait dans « ${st.label} »`, 5000);
   }
 
+  /** Renommer une piste du mixage. */
+  async renameStem(id) {
+    const s = this.song, st = s.stems.find((x) => x.id === id);
+    if (!st) return;
+    const d = dialog(`<form method="dialog" class="dlg"><h2>Nom de la piste</h2><input name="n" value="${esc(st.label)}" maxlength="40" style="width:100%"><div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">OK</button></div></form>`);
+    const inp = d.el.querySelector('input'); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    if ((await d.done) !== 'ok') return;
+    const v = inp.value.trim(); if (!v) return;
+    st.label = v; this.saveSong(); this.renderMixer();
+  }
+
+  /** Déplacer une piste dans le mixage (by : −1 à gauche, +1 à droite…) ; l'ordre est gardé avec le morceau. */
+  moveStem(id, by) {
+    const s = this.song;
+    const order = (this._mixStems || sortStems(s.stems)).map((x) => x.id);
+    const i = order.indexOf(id);
+    if (i < 0) return;
+    const j = Math.max(0, Math.min(order.length - 1, i + by));
+    if (j === i) return;
+    order.splice(i, 1); order.splice(j, 0, id);
+    // les pistes cachées (vides, morceau original) gardent leur place relative à la fin
+    const rest = sortStems(s.stems).map((x) => x.id).filter((x) => !order.includes(x));
+    [...order, ...rest].forEach((sid, k) => { const st = s.stems.find((x) => x.id === sid); if (st) st.ord = k * 10; });
+    this.saveSong(); this.renderMixer();
+  }
+
+  /** Menu d'une piste (toucher son nom dans le mixage). */
+  stemMenu(anchor, id) {
+    const order = (this._mixStems || []).map((x) => x.id), i = order.indexOf(id);
+    openMenu(anchor, [
+      { icon: 'edit', label: 'Renommer', action: () => this.renameStem(id) },
+      ...(i > 0 ? [{ icon: 'back', label: 'Déplacer à gauche', action: () => this.moveStem(id, -1) }] : []),
+      ...(i >= 0 && i < order.length - 1 ? [{ icon: 'play', label: 'Déplacer à droite', action: () => this.moveStem(id, 1) }] : []),
+      ...(this.song.stems.some((x) => x.ord != null) ? ['-', { icon: 'undo', label: 'Remettre l’ordre habituel', action: () => { this.song.stems.forEach((x) => { delete x.ord; }); this.saveSong(); this.renderMixer(); } }] : []),
+    ]);
+  }
+
   /** Menu d'une prise (toucher son nom dans le mixage). */
   takeMenu(anchor, id) {
     const s = this.song, st = s.stems.find((x) => x.id === id);
@@ -2489,6 +2549,8 @@ export class PlayerView {
         const v = inp.value.trim(); if (!v) return;
         st.label = v; await db.putSong(s); this.renderMixer();
       } },
+      { icon: 'back', label: 'Déplacer à gauche', action: () => this.moveStem(id, -1) },
+      { icon: 'play', label: 'Déplacer à droite', action: () => this.moveStem(id, 1) },
       { icon: 'sync', label: 'Recaler (avancer / retarder)', action: () => this.nudgeTake(id) },
       ...(!st.take?.group ? [{ icon: 'rec', label: 'Refaire un passage', action: () => this.takeDialog({ target: id }) }] : []),
       { icon: 'rec', label: 'Nouvelle prise (piste en plus)', action: () => this.takeDialog() },

@@ -2815,3 +2815,6 @@ dialog.fx-dialog[open] { display: flex; }
 .cl-off button { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2, rgba(0,0,0,.2)); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; padding: 0; line-height: 1; }
 .cl-off button:disabled { opacity: .4; cursor: default; }
 .cl-off small { min-width: 46px; text-align: center; opacity: .75; }
+.strip .lbl-stem { border: 0; background: transparent; padding: 2px 4px; border-radius: 6px; font-family: inherit; cursor: pointer; touch-action: pan-y; user-select: none; }
+.strip .lbl-stem:hover { background: color-mix(in srgb, var(--ink-2, #555) 10%, transparent); }
+.strip.dragging { z-index: 5; opacity: .85; box-shadow: 0 6px 20px rgba(0,0,0,.18); border-radius: 12px; transition: none; }
