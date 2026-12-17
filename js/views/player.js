@@ -3587,6 +3587,7 @@ export class PlayerView {
           // Journal de pratique mis de côté (04/12/2026) : page toujours là (#/journal), juste plus de bouton
           { icon: 'drum', label: 'Accompagnement auto (batterie, basse)…', action: () => this.accompDialog() },
           { icon: 'piano', label: 'Graver les accords joués dans une piste (pour l’export)…', action: () => this.chordTrack() },
+          { icon: 'sparkle', label: 'Nettoyer la voix (live : public, bruit, réverbe)…', action: () => this.cleanVoiceNow() },
           { icon: 'tuner', label: 'Accordeur', action: () => import('../tuner.js').then((m) => m.tunerDialog(this.app)) },
           { icon: 'layers', label: 'Looper', action: () => this.app.go('#/looper') },
           { icon: 'sync', label: 'Actualiser (synchro et mise à jour)', action: () => this.app.refresh() },
@@ -3679,6 +3680,31 @@ export class PlayerView {
       this.engine.setTrack(st.id, { mute: !!m.mute || off });
     }
     if (user && this.partMute && this.part !== 'all') toast(n ? 'Ta partie est coupée : à toi de jouer !' : 'Pas de piste séparée pour ta partie dans ce morceau (Préparation → Pistes)', 4000);
+  }
+
+  // ---------- Nettoyage de la voix (enregistrement live) ----------
+  async cleanVoiceNow() {
+    const s = this.song;
+    const { cleanVoice, voiceStem } = await import('../separate.js');
+    if (!voiceStem(s)) { toast('Pas de piste de voix à nettoyer : sépare d’abord le morceau (Tout préparer)', 5000); return; }
+    if (this._cleaning) { toast('Nettoyage déjà en cours…'); return; }
+    this._cleaning = true;
+    let t = toast('Nettoyage de la voix : envoi au Studio…', 600000);
+    try {
+      await cleanVoice(s.id, { studio: this.app.studio, onProgress: (p) => { t?.remove?.(); t = toast(`${p.message} (${Math.round((p.progress || 0) * 100)} %)`, 600000); } });
+      t?.remove?.();
+      if (this.song?.id !== s.id) return;
+      const { db } = await import('../db.js');
+      this.song = await db.getSong(s.id);
+      const pos = this.engine.currentTime;
+      await this.loadAudio();
+      this.engine.seek(pos);
+      this.renderMixer();
+      toast('Voix nettoyée ajoutée au mixage (l’ancienne voix est coupée, tu peux comparer avec M)', 6000);
+    } catch (err) {
+      t?.remove?.();
+      toast(`Nettoyage impossible : ${explain(err)}`, 8000);
+    } finally { this._cleaning = false; }
   }
 
   // ---------- Accords joués en direct (calés sur la lecture, style changeable sans pause) ----------

@@ -201,3 +201,79 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
   await db.putSong(fresh);
   return fresh;
 }
+
+// ───────────────────────────── nettoyage de la voix (enregistrements live) ──
+// Par le Studio (carte graphique du PC) : trois modèles Roformer à la suite sur la piste de voix —
+// public et bruit de salle, bruit de fond, réverbération de la salle — en qualité maximale.
+
+/** La piste de voix à nettoyer (la voix séparée d'origine, pas une voix déjà nettoyée). */
+export function voiceStem(song) {
+  const v = (song.stems || []).filter((x) => x.kind === 'vocals' && !x.auto && !x.cleanOf && x.blobId);
+  return v.find((x) => x.sep && !song.mix?.[x.id]?.mute) || v.find((x) => x.sep) || v[0] || null;
+}
+
+/**
+ * La voix a-t-elle un fond permanent (public, salle) ? On compare le niveau des passages les plus calmes
+ * (entre les phrases) à celui du chant : sur une voix studio, les silences sont 35 à 60 dB plus bas.
+ */
+export async function voiceNoisy(blob) {
+  try {
+    const buf = await decodeAt(blob, 8000);
+    const x = buf.getChannelData(0), F = 400, rms = [];
+    for (let i = 0; i + F <= x.length; i += F) { let e = 0; for (let k = i; k < i + F; k++) e += x[k] * x[k]; rms.push(Math.sqrt(e / F)); }
+    const s = rms.filter((v) => v > 1e-6).sort((a, b) => a - b);
+    if (s.length < 50) return { noisy: false };
+    const lo = s[Math.floor(s.length * 0.1)], hi = s[Math.floor(s.length * 0.95)];
+    const db_ = 20 * Math.log10(lo / hi);
+    return { noisy: db_ > -32, floorDb: Math.round(db_) };
+  } catch { return { noisy: false }; }
+}
+
+/** Le Studio sait-il nettoyer ? S'il est sur ce PC mais trop ancien, il se met à jour tout seul. */
+export async function studioCanClean(studio, onProgress = () => {}) {
+  if (!studioReady(studio)) return false;
+  if (studio.info?.clean) return true;
+  if (!studio.canControl) return false;
+  onProgress({ progress: 0.01, message: 'Mise à jour du Studio (nettoyage de la voix)…' });
+  try { await studio.update(); } catch { return false; }
+  for (let i = 0; i < 200; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try { if ((await studio.check()) === 'online' && studio.info?.clean) return true; } catch { /* redémarre */ }
+  }
+  return false;
+}
+
+/** Nettoie la voix du morceau par le Studio ; ajoute « Voix nettoyée » au mixage (l'ancienne est coupée, pas effacée). */
+export async function cleanVoice(songId, { studio, onProgress = () => {}, signal } = {}) {
+  const song = await db.getSong(songId);
+  const src = song && voiceStem(song);
+  if (!src) throw new Error('Pas de piste de voix à nettoyer : sépare d’abord le morceau.');
+  if (!(await studioCanClean(studio, onProgress))) throw new Error('Le nettoyage de la voix passe par MusiMix Studio sur ton PC (avec carte graphique) : lance-le, puis réessaie.');
+  const blob = await db.getBlob(src.blobId);
+  const file = new File([blob], src.name || 'voix.opus', { type: blob.type || 'audio/ogg' });
+  const zip = await studio.prepare(file, { title: song.title || '', mode: 'clean', only: 'clean' }, (st) => {
+    onProgress({ progress: 0.02 + 0.93 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || 'nettoyage de la voix…'}` });
+  }, { signal });
+  const files = await readZip(zip);
+  const byName = new Map(files.map((f) => [f.name.split('/').pop(), f]));
+  let meta = {};
+  try { meta = JSON.parse(await byName.get('song.json').text()); } catch { /* */ }
+  const name = meta.stems?.vocals, f = name && byName.get(name);
+  if (!f) throw new Error('Le Studio n’a pas renvoyé de voix nettoyée.');
+  const ext = (name.split('.').pop() || 'opus').toLowerCase();
+  const out = new Blob([await f.blob()], { type: { opus: 'audio/ogg; codecs=opus', flac: 'audio/flac', wav: 'audio/wav' }[ext] || 'audio/ogg' });
+  const fresh = await db.getSong(songId);
+  // une voix nettoyée précédente (de la même voix) est remplacée
+  for (const old of fresh.stems.filter((x) => x.cleanOf === src.id)) { if (old.blobId) await db.deleteBlob(old.blobId).catch(() => {}); delete fresh.mix?.[old.id]; }
+  fresh.stems = fresh.stems.filter((x) => x.cleanOf !== src.id);
+  const blobId = await db.putBlob(out), id = 'cv' + Date.now().toString(36);
+  const st = { id, kind: 'vocals', label: 'Voix nettoyée', blobId, name, mime: out.type, size: out.size, sep: src.sep, cleanOf: src.id, cleanNotes: meta.analysis?.notes || '' };
+  const at = fresh.stems.findIndex((x) => x.id === src.id);
+  fresh.stems.splice(at + 1, 0, st);
+  fresh.mix ||= {};
+  fresh.mix[id] = { vol: 1, pan: 0, solo: false, ...(fresh.mix[src.id] || {}), mute: false };
+  fresh.mix[src.id] = { ...(fresh.mix[src.id] || { vol: 1, pan: 0 }), mute: true, solo: false };
+  await db.putSong(fresh);
+  onProgress({ progress: 1, message: 'Voix nettoyée' });
+  return fresh;
+}

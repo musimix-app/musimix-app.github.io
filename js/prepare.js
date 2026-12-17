@@ -3,7 +3,7 @@
 // → accords placés sur les paroles. Une grille déjà saisie par l'utilisateur est gardée telle quelle.
 
 import { db } from './db.js';
-import { separateSong } from './separate.js';
+import { separateSong, voiceStem, voiceNoisy, cleanVoice } from './separate.js';
 import { analyzeAudio } from './analyze.js';
 import { lrclibSearch } from './songs.js';
 import { parseSheet, parseLRC, attachTimings, fillLineEnds, placeChords } from './sheet.js';
@@ -18,7 +18,7 @@ function pickLyrics(results, duration) {
   return best || null;
 }
 
-export async function prepareSong(songId, { separate = true, studio = null, quality = 'best', keepSep = true, lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
+export async function prepareSong(songId, { separate = true, clean = 'auto', studio = null, quality = 'best', keepSep = true, lyrics = true, chords = true, calibrate = true, tabsync = false, restart = false, sheet = '', lrc = '', title, artist, onProgress = () => {}, signal } = {}) {
   const report = { separated: false, lyrics: null, chords: 0, bpm: null, key: null };
   let song = await db.getSong(songId);
   if (!song) throw new Error('Morceau introuvable');
@@ -33,6 +33,17 @@ export async function prepareSong(songId, { separate = true, studio = null, qual
     song = await separateSong(songId, { quality, keep: keepSep, signal, studio, onProgress: (p) => onProgress({ step: 'sep', progress: p.progress * span, message: p.message }) });
     report.separated = true;
     report.sepQuality = song.separation?.quality;
+    // enregistrement live : voix avec un fond permanent (public, salle) → nettoyée par le Studio, en qualité max
+    if (clean && studio) {
+      const v = voiceStem(song);
+      const n = v && clean === 'auto' ? await voiceNoisy(await db.getBlob(v.blobId)) : { noisy: !!v };
+      if (n.noisy) {
+        try {
+          song = await cleanVoice(songId, { studio, signal, onProgress: (p) => onProgress({ step: 'sep', progress: span, message: `Voix live : ${p.message}` }) });
+          report.cleaned = true;
+        } catch (err) { if (err?.name === 'AbortError') throw err; report.cleanError = err?.message || String(err); }
+      }
+    }
   }
   if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
 
