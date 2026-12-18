@@ -63,6 +63,7 @@ class App extends EventTarget {
         this._msgN = n; this.msgBadge(n);
       });
       import('./views/shared.js').then((m) => m.checkShares({ force: true })).then((k) => { if (k) this.sync.dispatchEvent(new Event('pulled')); }).catch(() => {});
+      this.startChat();
     }
     await this.studio.init();
     persistStorage();
@@ -202,6 +203,46 @@ class App extends EventTarget {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#14161b' : '#f9f3ed');
   }
 
+  // ─────────────────────────────────────────────────────── messages ──
+
+  /** Messagerie : démarrée en fond (pastille des non-lus, petite alerte quand un message arrive). */
+  async startChat() {
+    const { ChatHub } = await import('./chat.js');
+    this.chat = new ChatHub(this);
+    let last = -1;
+    const known = new Set();
+    this.chat.addEventListener('change', () => {
+      const n = this.chat.unreadTotal();
+      document.querySelectorAll('[data-r="chat-badge"]').forEach((b) => { b.textContent = n > 99 ? '99+' : n; b.hidden = !n; });
+      // nouveau message reçu, hors de sa discussion : petite alerte
+      const fresh = [...this.chat.msgs.values()].filter((m) => m.from !== this.chat.me && !known.has(m.id));
+      for (const m of this.chat.msgs.values()) known.add(m.id);
+      if (last >= 0 && fresh.length) {
+        const m = fresh.sort((a, b) => b.at - a.at)[0];
+        const here = this.view?.conv === m.conv && document.visibilityState === 'visible';
+        if (!here && m.at > (this.chat.seen[m.conv] || 0)) {
+          const who = this.chat.name(m.from), where = m.conv.startsWith('g:') ? ` (${this.chat.convName(m.conv)})` : '';
+          const txt = m.text ? m.text.slice(0, 80) : '📎 Pièce jointe';
+          if (document.visibilityState === 'visible') this.chatToast(`${who}${where}`, txt, m.conv);
+          else if (window.Notification?.permission === 'granted') { try { const nt = new Notification(`${who}${where}`, { body: txt, tag: m.conv, icon: 'assets/icons/app-192.png' }); nt.onclick = () => { window.focus(); this.go('#/messages/' + encodeURIComponent(m.conv)); }; } catch { /* */ } }
+        }
+      }
+      last = n;
+    });
+    setTimeout(() => this.chat.start().catch((e) => console.warn('[messages]', e)), 1500);
+  }
+
+  chatToast(title, text, conv) {
+    document.querySelector('.chat-toast')?.remove();
+    const t = document.createElement('button');
+    t.className = 'chat-toast';
+    t.innerHTML = `<span>💬</span><span><b>${esc(title)}</b><small>${esc(text)}</small></span>`;
+    t.onclick = () => { t.remove(); this.go('#/messages/' + encodeURIComponent(conv)); };
+    document.body.appendChild(t);
+    setTimeout(() => t.classList.add('out'), 5200);
+    setTimeout(() => t.remove(), 5800);
+  }
+
   // ─────────────────────────────────────────────────────── navigation ──
 
   go(hash) { if (location.hash === hash) this.route(); else location.hash = hash; }
@@ -253,6 +294,13 @@ class App extends EventTarget {
     } else if (name === 'setlists') {
       this.view = new SetlistsView(this);
       await this.view.open(id);
+    } else if (name === 'messages') {
+      if (!this.chat) await this.startChat();
+      const { ChatView } = await import('./views/chat.js');
+      this.view = new ChatView(this);
+      document.title = 'Messages · MusiMix';
+      await this.view.open(id ? decodeURIComponent(id) : null);
+      if (window.Notification?.permission === 'default' && !this._askedNotif) { this._askedNotif = true; setTimeout(() => Notification.requestPermission().catch(() => {}), 4000); }
     } else if (name === 'partage' && id) {
       this.view = new SharedView(this);
       document.title = 'Morceaux partagés · MusiMix';
@@ -1036,8 +1084,12 @@ class App extends EventTarget {
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="takes-choose">${icon('folder')} Choisir le dossier</button><button class="btn ghost" data-act="takes-now">Copier maintenant</button><button class="btn ghost" data-act="takes-forget">Oublier ce dossier</button></div></div>` : ''}
         ${!this.isAdmin ? `<div class="group"><h2>Inviter quelqu’un</h2>
           <p class="note">Tu peux ouvrir MusiMix à quelqu’un : il lui faut un compte Google (souvent son Gmail).</p>
-          <form class="g-add" data-r="ginv"><input name="name" placeholder="Prénom" aria-label="Prénom"><input name="email" type="email" placeholder="son adresse Google" aria-label="Adresse e-mail" required><button class="btn primary small">Inviter</button></form>
-          <p class="note" data-r="ginv-l"></p></div>` : ''}
+          <form class="g-add" data-r="ginv"><input name="name" placeholder="Prénom" aria-label="Prénom"><input name="email" type="email" placeholder="son adresse Google" aria-label="Adresse e-mail" required><div class="ginv-groups" data-r="ginv-g" hidden></div><button class="btn primary small">Inviter</button></form>
+          <p class="note" data-r="ginv-l"></p></div>
+        <div class="group"><h2>Groupes</h2>
+          <p class="note">Crée tes groupes (amis, groupe de musique…) pour partager un morceau avec tous d’un coup. Chacun peut être dans plusieurs groupes.</p>
+          <div data-r="mygroups"></div>
+          <form class="g-add" data-r="gnew"><input name="n" placeholder="Nom du nouveau groupe" aria-label="Nom du groupe" required maxlength="40"><button class="btn small">Créer</button></form></div>` : ''}
         ${this.isAdmin ? `<div class="group"><h2>Invités</h2>
           <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
           <p class="note" data-r="guests-sum"></p>
@@ -1060,7 +1112,7 @@ class App extends EventTarget {
     this.settingsEl = el;
     this.mount(el);
     this.renderTakesDir(el);
-    if (!this.isAdmin) this.renderMyInvites(el);
+    if (!this.isAdmin) { this.renderMyInvites(el); this.renderMyGroups(el); }
     (async () => {
       const b = el.querySelector('[data-r="ver"]'); if (!b) return;
       const site = APP_VERSION;
@@ -1167,13 +1219,20 @@ class App extends EventTarget {
     if (!box || !form) return;
     const list = A.myInvites();
     box.innerHTML = list.length ? `Tu as invité : ${list.map((x) => esc(x.name || x.email)).join(', ')}` : '';
+    const gbox = form.querySelector('[data-r="ginv-g"]'), groups = await A.myGroups();
+    if (gbox && groups.length && !gbox.childElementCount) {
+      gbox.innerHTML = `<span class="note">L’ajouter aussi à ${groups.length > 1 ? 'tes groupes' : 'ton groupe'} :</span>${groups.map((g) => `<label class="check"><input type="checkbox" name="grp" value="${esc(g.id)}"> ${esc(g.n)}</label>`).join('')}`;
+      gbox.hidden = false;
+    }
     if (form._b) return;
     form._b = true;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = new FormData(form), email = String(f.get('email')).trim().toLowerCase(), name = String(f.get('name') || '').trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Adresse e-mail invalide'); return; }
-      A.addMyInvite(email, name);
+      const grp = f.getAll('grp').map(String);
+      A.addMyInvite(email, name, grp);
+      await A.addToOwnGroups(email, grp);
       A.sendReport({ force: true });
       const link = await A.guestInviteLink();
       form.reset();
@@ -1181,6 +1240,47 @@ class App extends EventTarget {
       if (!link) { toast('Invitation enregistrée'); return; }
       const me = A.state().email || 'Un ami';
       this.sendInvite(email, link, name ? me.split('@')[0] : me.split('@')[0]);
+    });
+  }
+
+  /** Invité : ses groupes (ceux qu'il a créés se modifient ici ; les autres sont affichés). */
+  async renderMyGroups(el) {
+    const A = await import('./access.js');
+    const box = el.querySelector('[data-r="mygroups"]'), form = el.querySelector('[data-r="gnew"]');
+    if (!box || !form) return;
+    const dir = await A.directory();
+    const name = (h) => (h === dir.me ? 'toi' : dir.people.find((p) => p.h === h)?.n || '…');
+    const mine = dir.groups.filter((g) => g.mine), others = dir.groups.filter((g) => !g.mine && (g.m || []).includes(dir.me));
+    box.innerHTML = (mine.map((g) => `<div class="g-mine" data-gid="${esc(g.id)}"><div class="g-mine-h"><b>${esc(g.n)}</b> <small class="note">${g.m.length} personne${g.m.length > 1 ? 's' : ''}</small>
+        <button type="button" class="btn ghost small" data-gm="ren">Renommer</button><button type="button" class="btn ghost small" data-gm="del">Supprimer</button></div>
+        <div class="g-grp">${dir.people.filter((p) => p.h !== dir.me).map((p) => `<label class="check small"><input type="checkbox" data-gp="${esc(p.h)}" ${g.m.includes(p.h) ? 'checked' : ''}> ${esc(p.n)}</label>`).join('') || '<span class="note">Personne d’autre pour l’instant.</span>'}</div></div>`).join('')
+      + (others.length ? `<p class="note">Tu fais aussi partie de : ${others.map((g) => `<b>${esc(g.n)}</b> (${g.m.map(name).join(', ')})`).join(' · ')}</p>` : '')) || '<p class="note">Aucun groupe pour l’instant.</p>';
+    if (form._b) return;
+    form._b = true;
+    const changed = () => { A.sendReport({ force: true }); this.renderMyGroups(el); };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const n = String(new FormData(form).get('n') || '').trim();
+      if (!n) return;
+      await A.putOwnGroup({ n, m: [] });
+      form.reset(); toast(`Groupe « ${n} » créé : coche ses membres`); changed();
+    });
+    box.addEventListener('change', async (e) => {
+      const cb = e.target.closest('[data-gp]'); if (!cb) return;
+      const g = A.ownGroups().find((x) => x.id === cb.closest('[data-gid]').dataset.gid); if (!g) return;
+      g.m = cb.checked ? [...new Set([...g.m, cb.dataset.gp])] : g.m.filter((h) => h !== cb.dataset.gp);
+      await A.putOwnGroup(g); changed();
+    });
+    box.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-gm]'); if (!b) return;
+      const g = A.ownGroups().find((x) => x.id === b.closest('[data-gid]').dataset.gid); if (!g) return;
+      if (b.dataset.gm === 'del') {
+        if (!(await confirmBox('Supprimer ce groupe ?', `Le groupe « ${g.n} » disparaît pour tout le monde.`, { ok: 'Supprimer', danger: true }))) return;
+        A.deleteOwnGroup(g.id); changed();
+      } else {
+        const d = dialog(`<form class="dlg"><h2>Renommer le groupe</h2><input name="n" maxlength="40" required value="${esc(g.n)}" style="font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:12px"><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Renommer</button></div></form>`);
+        d.el.querySelector('form').addEventListener('submit', async (ev) => { ev.preventDefault(); const n = String(new FormData(ev.target).get('n') || '').trim(); d.close(); if (n) { g.n = n; await A.putOwnGroup(g); changed(); } });
+      }
     });
   }
 
@@ -1212,7 +1312,7 @@ class App extends EventTarget {
       el.querySelector('[data-r="link"]').innerHTML = !sy.enabled ? '<p class="callout">Connecte d’abord la synchronisation Google Drive : la liste des invités passe par ton Drive.</p>'
         : link ? `<p class="note">Envoie ce <b>lien d’invitation</b> à chaque invité (le même pour tous) : il l’ouvre une fois, puis se connecte avec son compte Google.</p><div class="g-link"><input readonly value="${esc(link)}" data-r="lk"><button class="btn small" data-g="copy">Copier</button>${navigator.share ? '<button class="btn small" data-g="send">Envoyer…</button>' : ''}</div>`
           : '<p class="note">Le lien d’invitation apparaîtra après la prochaine synchro (quelques secondes après avoir ajouté un invité).</p>';
-      el.querySelector('[data-r="groups"]').innerHTML = doc.groups.length ? `<div class="g-chips">${doc.groups.map((g) => `<span class="g-chip">${esc(g.name)} <small>${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length}</small><button type="button" data-gdel="${g.id}" aria-label="Supprimer le groupe ${esc(g.name)}">×</button></span>`).join('')}</div>` : '<p class="note">Aucun groupe.</p>';
+      el.querySelector('[data-r="groups"]').innerHTML = doc.groups.length ? `<div class="g-chips">${doc.groups.map((g) => `<span class="g-chip">${esc(g.name)}${g.owner ? ` <small class="note">de ${esc(doc.guests.find((x) => x.id === g.owner)?.name || 'un invité')}</small>` : ''} <small>${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length}</small><button type="button" data-gdel="${g.id}" aria-label="Supprimer le groupe ${esc(g.name)}">×</button></span>`).join('')}</div>` : '<p class="note">Aucun groupe.</p>';
       const when = (t) => { if (!t) return 'jamais connecté'; const d = (Date.now() - t) / 864e5; return d < 1 / 24 ? 'à l’instant' : d < 1 ? `il y a ${Math.round(d * 24)} h` : d < 2 ? 'hier' : `il y a ${Math.round(d)} jours`; };
       const by = (g) => (g.by ? doc.guests.find((x) => x.id === g.by)?.name || 'un invité' : null);
       const order = [...doc.guests].sort((a, b) => (a.status === 'pending' ? -1 : 0) - (b.status === 'pending' ? -1 : 0) || (b.seen || 0) - (a.seen || 0));
@@ -1263,6 +1363,7 @@ class App extends EventTarget {
         if (!(await confirmBox('Supprimer ce groupe ?', `Le groupe « ${gr.name} » disparaît ; les morceaux partagés seulement par ce groupe ne seront plus partagés à ses membres.`, { ok: 'Supprimer', danger: true }))) return;
         doc.groups = doc.groups.filter((x) => x.id !== gr.id);
         for (const g of doc.guests) g.groups = (g.groups || []).filter((x) => x !== gr.id);
+        if (gr.owner) doc.removedGroups = [...new Set([...(doc.removedGroups || []), gr.id])];
         await commit();
         return;
       }

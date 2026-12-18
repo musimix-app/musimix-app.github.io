@@ -727,7 +727,7 @@ export class Sync extends EventTarget {
     if (admin) {
       const dirA = await A.directory();
       const acc = { format: 'musimix-acces-1', topic: gdoc.topic, key: gdoc.keys?.pub, invites: gdoc.guestInvites !== false, auto: gdoc.autoAccept !== false, guests: {},
-        dir: [{ h: dirA.me, n: 'Gabriel', o: null, admin: true }, ...dirA.people.map(({ h, n, o }) => ({ h, n, o }))], groups: dirA.groups };
+        dir: [{ h: dirA.me, n: 'Gabriel', o: null, c: folder, admin: true }, ...dirA.people.map(({ h, n, o }) => ({ h, n, o }))], groups: dirA.groups };
       for (const h of gdoc.removed || []) acc.guests[h] = { s: 'removed' };
       for (const g of guests) if (g.email) acc.guests[await hashEmail(g.email)] = { s: ['suspended', 'pending'].includes(g.status) ? g.status : 'active', f: g.status === 'pending' ? null : g.share };
       const sig = JSON.stringify(acc);
