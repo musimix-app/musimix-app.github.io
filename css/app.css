@@ -3003,3 +3003,20 @@ dialog.fx-dialog[open] { display: flex; }
   .msg-more { display: none; }
   .chat-down { bottom: 84px; }
 }
+
+/* composer : deux accords dans une même mesure — tout tient dans la case, même sur téléphone */
+.compose .cp-bar, .compose .cp-bars.narrow .cp-bar { grid-template-columns: minmax(0, 1fr) auto; }
+.compose .cp-bars.narrow .cp-bar { grid-template-columns: minmax(0, 1fr); }
+.compose .cp-bar > .cp-dg { min-width: 0; max-width: 100%; }
+.compose .cp-bar > .cp-dg svg { flex: 0 1 auto; min-width: 0; }
+.compose .cp-bar .cp-split { min-width: 0; }
+.compose .cp-bar .cp-split b { max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
+@media (max-width: 960px) {
+  .compose .cp-bar { grid-template-columns: minmax(0, 1fr); }
+  .compose .cp-bar > .cp-dg { gap: 3px; justify-content: space-around; }
+  .compose .cp-bar > .cp-dg svg { width: 34px; max-width: calc(50% - 2px); }
+  .compose .cp-bar .cp-split { max-width: none; height: 40px; }
+  .compose .cp-bar .cp-split b { font-size: 15px; }
+}
+.compose .cp-bar .cp-split b.lg { font-size: 13px; max-width: 78%; }
+@media (max-width: 960px) { .compose .cp-bar .cp-split b.lg { font-size: 11px; } }

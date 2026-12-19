@@ -381,7 +381,7 @@ export class ComposeView {
         const sg = (h) => (b.s?.[h] && b.c[h] ? ' sug' : '');
         if (!b.c.length || !cs.length) inner = '<span class="cp-empty">+</span>';
         else if (b.c.length === 1) inner = `<b class="cp-ch${sg(0)}">${esc(b.c[0])}</b>`;
-        else inner = `<span class="cp-split"><b class="c1${sg(0)}${sel && isSel && sel.h === 0 ? ' hsel' : ''}">${esc(b.c[0] || '·')}</b><b class="c2${sg(1)}${sel && isSel && sel.h === 1 ? ' hsel' : ''}">${esc(b.c[1] || '·')}</b></span>`;
+        else inner = `<span class="cp-split"><b class="c1${sg(0)}${(b.c[0] || '').length > 4 ? ' lg' : ''}${sel && isSel && sel.h === 0 ? ' hsel' : ''}">${esc(b.c[0] || '·')}</b><b class="c2${sg(1)}${(b.c[1] || '').length > 4 ? ' lg' : ''}${sel && isSel && sel.h === 1 ? ' hsel' : ''}">${esc(b.c[1] || '·')}</b></span>`;
         const hasSug = b.c.some((nm, h) => nm && b.s?.[h]);
         if (hasSug) inner += `<button class="cp-ok" data-a="ok" data-si="${si}" data-bi="${bi}" title="Valider ${b.c.length > 1 ? 'ces accords' : 'cet accord'}" aria-label="Valider">${icon('check')}</button>`;
         const dg = cs.length ? `<span class="cp-dg">${b.c.map((nm, h) => (nm ? diagramSVG(nm, inst, { index: this.vAt(si, bi, h), ...this.own(si, bi, h) }) : '')).join('')}</span>` : '';
