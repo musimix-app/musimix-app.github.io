@@ -1886,7 +1886,7 @@ html, body { touch-action: pan-x pan-y; }
   .transport .t-views { display: contents; }
   .transport .t-views .mode-btn { grid-area: m; justify-self: center; }
   .transport .t-views-r { grid-area: r; justify-self: end; display: flex; align-items: center; gap: 6px; }
-  .transport .t-quick { grid-area: q; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 2px 0 4px; border-bottom: 1px solid var(--line); }
+  .transport .t-quick { grid-area: q; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 2px 0 4px; border-bottom: 1px solid var(--line); }
   .t-quick .q-only { display: inline-flex; }
   .transport .t-quick > button, .transport .t-quick .icon-btn, .transport .t-quick .rec-btn, .transport .t-quick [data-act="metro"] {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;

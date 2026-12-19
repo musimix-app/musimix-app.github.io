@@ -262,6 +262,7 @@ export class PlayerView {
             <button class="icon-btn mon-q" data-act="mon" aria-label="M’entendre avec effets" title="M’entendre au micro avec effets, sans enregistrer"><span class="mq-i">🎧</span><small class="ql">Effets micro</small></button>
             <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
             <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}<small class="ql">Boucle</small></button>
+            <button class="icon-btn" data-act="tuner" aria-label="Accordeur" title="Accordeur (T)">${icon('tuner')}<small class="ql">Accordeur</small></button>
           </div>
           <div class="t-views">
             <button class="icon-btn only-m mode-btn" data-act="mode-menu" aria-label="Affichage : paroles, scène, grille, partition"></button>
