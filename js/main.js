@@ -937,8 +937,9 @@ class App extends EventTarget {
   /** Copie personnelle d'un morceau : même contenu, pistes recopiées, pas partagée (pour garder ma version). */
   async copySong(song) {
     const d = dialog(`<form class="dlg" data-r="cp"><h2>Faire une copie</h2>
-      <p class="note">La copie est <b>à toi seul</b> : elle n’est pas partagée${song.sharedFrom || song.sharedWith || song.shared ? ' et ne bouge plus quand les autres modifient l’original' : ''}. Tu peux la modifier librement ; l’original ne change pas.</p>
+      <p class="note">La copie est indépendante${song.sharedFrom || song.sharedWith || song.shared ? ' : elle ne bouge plus quand les autres modifient l’original' : ''}. Tu peux la modifier librement ; l’original ne change pas.</p>
       <label class="field">Nom de la copie<input name="t" value="${esc(`${song.title || 'Morceau'} (ma version)`)}" required></label>
+      <label class="check"><input type="checkbox" name="sh"> Partager cette copie <small class="note">(choix des invités et/ou des groupes juste après ; sinon elle reste à toi seul)</small></label>
       <div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Copier</button></div></form>`);
     const form = d.el.querySelector('form');
     form.addEventListener('submit', (ev) => { ev.preventDefault(); d.close('ok'); });
@@ -951,6 +952,7 @@ class App extends EventTarget {
       const copy = await duplicateSong(fresh, form.t.value.trim() || `${fresh.title} (ma version)`);
       toast(`« ${copy.title} » ajouté à ta bibliothèque`, 5000);
       if (this.view instanceof LibraryView) this.route();
+      if (form.sh.checked) await this.shareWithDialog(copy);
       return copy;
     } catch (e) { toast(`Échec de la copie : ${e.message || e}`, 6000); return null; }
   }
