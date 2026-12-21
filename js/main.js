@@ -62,6 +62,7 @@ class App extends EventTarget {
         if (n && n !== this._msgN) toast(`${n} message${n > 1 ? 's' : ''} d’invité${n > 1 ? 's' : ''} : Aide → Messages`, 6000);
         this._msgN = n; this.msgBadge(n);
       });
+      if (acc.role === 'admin') this.listenReports();
       import('./views/shared.js').then((m) => m.checkShares({ force: true })).then((k) => { if (k) this.sync.dispatchEvent(new Event('pulled')); }).catch(() => {});
       this.startChat();
     }
@@ -1618,6 +1619,23 @@ async function filesFromDrop(dt) {
 }
 
 showVersionInTitle();
+/** Administrateur : les messages d'aide des invités arrivent en direct (sans attendre la synchro du Drive). */
+App.prototype.listenReports = async function () {
+  if (this._repES) return;
+  const A = await import('./access.js');
+  const doc = await A.guestsDoc();
+  if (!doc.topic) { setTimeout(() => { this._repES = null; this.listenReports(); }, 60000); this._repES = 1; return; }
+  let t = null;
+  const pull = async () => {
+    const d = await A.guestsDoc();
+    if (await A.readReports(d)) { await A.saveGuestsDoc(d); this.sync.dispatchEvent(new Event('messages')); }
+  };
+  try {
+    this._repES = new EventSource(`https://ntfy.sh/${doc.topic}/sse`);
+    this._repES.onmessage = () => { clearTimeout(t); t = setTimeout(() => pull().catch((e) => console.warn('[aide]', e)), 400); };
+  } catch (e) { console.warn('[aide] direct', e); }
+};
+
 /** Ce qu'on partage : un morceau (par défaut) ou une composition (opts.compo). */
 function shareKind(item, opts = {}) {
   if (opts.load) return opts;
