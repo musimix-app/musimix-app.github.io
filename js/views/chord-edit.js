@@ -33,6 +33,8 @@ export class LyricsEditing {
   stored(display) { return this.shift ? transposeChord(display, -this.shift, this.p.display.key) : display; }
 
   toggle(on = !this.on) {
+    // morceau reçu : seul son propriétaire le modifie → on propose sa propre version
+    if (on && this.p.song?.sharedFrom) { this.p.app.guardReceived(this.p.song).then((c) => c && this.p.app.go(`#/play/${c.id}`)); return; }
     const was = this.on;
     this.on = on;
     if (was !== on && this.p.song.score?.chords?.length) this.p.renderLyrics(); // en modification : les accords du texte, pas ceux de la partition

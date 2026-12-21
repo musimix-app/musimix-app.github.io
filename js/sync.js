@@ -596,7 +596,8 @@ export class Sync extends EventTarget {
     // édition partagée : les copies reçues que j'ai modifiées repartent vers le propriétaire et tous ceux qui les ont
     const C = await import('./collab.js');
     const ct = await C.times();
-    const fwdSongs = songs.filter(C.editedCopy), fwdCompos = allCompos.filter(C.editedCopy);
+    // (désactivé : seul le propriétaire modifie un morceau partagé ; les autres font leur version)
+    const fwdSongs = [], fwdCompos = [];
     const meH = this.conf.email ? await hashEmail(this.conf.email) : null;
     let n = 0;
     // liste privée des invités, synchronisée entre les appareils de l'administrateur

@@ -283,6 +283,11 @@ class App extends EventTarget {
     } else if (name === 'edit' && id) {
       const song = await db.getSong(id);
       if (!song) { this.go('#/biblio'); return; }
+      if (song.sharedFrom) { // morceau reçu : on modifie sa propre version
+        const c = await this.guardReceived(song);
+        this.go(c ? `#/edit/${c.id}${extra ? '/' + extra : ''}` : `#/play/${id}`);
+        return;
+      }
       this.view = new EditorView(this);
       await this.view.open(song, extra || 'text');
     } else if (name === 'looper') {
@@ -706,6 +711,7 @@ class App extends EventTarget {
 
   /** « Tout préparer » dans le navigateur (sans le Studio) : pistes, paroles synchronisées, accords. */
   async separateDialog(song, pre = {}) {
+    if (song?.sharedFrom) { const c = await this.guardReceived(song); if (c) this.go(`#/play/${c.id}?prep=1`); return; }
     if ([...this.jobs.values()].some((j) => j.songId === song.id)) { toast('Préparation déjà en cours pour ce morceau'); return; }
     const cur = sepInfo(song);
     const already = !!cur || !!song.separation;
@@ -932,6 +938,43 @@ class App extends EventTarget {
     } else {
       const song = await importPack(zip); song.source = 'studio'; await db.putSong(song); toast(`Prêt : ${song.title}`);
     }
+  }
+
+  /** Mon prénom (pour nommer mes versions : « Titre (version Luzyan) »). */
+  async myFirstName() {
+    try {
+      const A = await import('./access.js');
+      const dir = await A.directory();
+      const n = dir?.people?.find((p) => p.h === dir.me)?.n;
+      if (n) return n.split(/\s+/)[0];
+    } catch { /* */ }
+    if (this.isAdmin) return 'Gabriel';
+    const e = this.sync?.conf?.email || '';
+    return e ? e.split('@')[0] : 'moi';
+  }
+
+  /**
+   * Morceau reçu d'un partage : seul son propriétaire le modifie (ses changements arrivent chez tous).
+   * Pour le changer, on fait sa copie « Titre (version Prénom) » (non partagée par défaut).
+   * Rend le morceau à modifier (le mien, ou la copie), ou null si on renonce.
+   */
+  async guardReceived(song) {
+    if (!song?.sharedFrom) return song;
+    const name = await this.myFirstName();
+    const title = `${song.title || 'Morceau'} (version ${name})`;
+    const mine = (await db.allSongs()).find((x) => !x.sharedFrom && x.title === title);
+    const from = song.sharedFrom.from ? `de ${song.sharedFrom.from}` : 'partagé avec toi';
+    const ok = await confirmBox('Morceau partagé', mine
+      ? `« ${song.title} » est le morceau ${from} : seul son propriétaire le modifie. Tu as déjà ta version « ${title} » : l’ouvrir pour la modifier ?`
+      : `« ${song.title} » est le morceau ${from} : seul son propriétaire le modifie (tu gardes tes réglages : mixage, transposition…). Faire ta copie « ${title} » pour la modifier ? Elle reste à toi seul, sauf si tu la partages.`,
+    { ok: mine ? 'Ouvrir ma version' : 'Faire ma copie' });
+    if (!ok) return null;
+    if (mine) return mine;
+    toast('Copie du morceau…', 60000);
+    const { duplicateSong } = await import('./songs.js');
+    const copy = await duplicateSong((await db.getSong(song.id)) || song, title);
+    toast(`« ${copy.title} » : ta version, à modifier librement`, 5000);
+    return copy;
   }
 
   /** Copie personnelle d'un morceau : même contenu, pistes recopiées, pas partagée (pour garder ma version). */

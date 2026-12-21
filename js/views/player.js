@@ -3126,6 +3126,7 @@ export class PlayerView {
 
   /** Écran « Préparation » : à faire une fois à l'ajout du morceau, puis retouches si besoin. */
   prepDialog() {
+    if (this.song.sharedFrom) { this.app.guardReceived(this.song).then((c) => c && this.app.go(`#/play/${c.id}?prep=1`)); return; }
     const s = this.song, p = s.prefs;
     const st = prepStatus(s);
     const job = [...this.app.jobs.values()].find((j) => j.songId === s.id);

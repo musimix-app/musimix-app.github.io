@@ -40,15 +40,12 @@ export function decide(it, local, ct) {
   if (!local) return 'new';
   const own = it.own ?? true; // ancienne version de l'appli : seul le propriétaire publiait
   const mine = contentSig(local);
-  if (!local.sharedFrom) {
-    if (own || !it.sig || it.sig === mine) return null;
-    return it.upd > ctime(local, ct) ? 'owner' : null;
-  }
+  if (!local.sharedFrom) return null; // c'est le mien : personne d'autre ne le modifie
   // même contenu : on met juste à jour la fiche (dont la liste des personnes : nouveaux membres d'un groupe)
   const audCh = own && it.aud && [...it.aud].sort().join() !== [...(local.sharedFrom.aud || [])].sort().join();
   if (it.sig && it.sig === mine) return !local.sharedFrom.sig || it.upd > (local.sharedFrom.upd || 0) || (own && local.sharedFrom.origin == null) || audCh ? 'touch' : null;
   if (it.upd <= (local.sharedFrom.upd || 0)) return null;
-  if (editedCopy(local) && ctime(local, ct) >= it.upd) return null; // ma modification est plus récente : elle part chez les autres
+  if (!own) return null; // seules les mises à jour de son propriétaire comptent
   return 'update';
 }
 

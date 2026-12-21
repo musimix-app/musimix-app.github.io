@@ -66,13 +66,36 @@ export class ComposeView {
     this.keyH = (e) => this.onKey(e);
     document.addEventListener('keydown', this.keyH);
     const deb = debounce(() => this.persist(), 400);
-    this.save = () => { this.setSaved(false); deb(); };
+    this.save = () => { if (this.c?.sharedFrom) { this.toMyVersion(); return; } this.setSaved(false); deb(); };
     this.redo = [];
     this.view2 = this.c?.impro?.on ? 'impro' : 'compose';
     try { const vv = localStorage.getItem('mm-compo-vol'); if (vv != null) setVolume(+vv); } catch { /* */ }
     this.render();
     this.bindDrag();
 
+  }
+
+  /** Composition reçue : seul son propriétaire la modifie. Ma modification part dans ma version (copie). */
+  async toMyVersion() {
+    if (this._toMine) return;
+    this._toMine = true;
+    try {
+      const mod = JSON.parse(JSON.stringify(this.c));
+      const orig = ((await db.allCompos()) || []).find((x) => x.id === this.c.id);
+      const i = this.list.findIndex((x) => x.id === this.c.id);
+      if (orig && i >= 0) this.list[i] = orig; // l'original ne bouge pas
+      const name = await this.app.myFirstName();
+      const from = mod.sharedFrom?.from ? ` de ${mod.sharedFrom.from}` : '';
+      if (!(await confirmBox('Composition partagée', `« ${mod.name} » est la composition${from} : seul son propriétaire la modifie. Faire ta copie « ${mod.name} (version ${name}) » avec ta modification ? Elle reste à toi seul, sauf si tu la partages.`, { ok: 'Faire ma copie' }))) {
+        this.c = orig || this.c; this.undo = []; this.render(); return;
+      }
+      delete mod.sharedFrom; delete mod.sharedWith;
+      mod.id = uid(); mod.name = `${mod.name} (version ${name})`; mod.updatedAt = Date.now();
+      this.list.unshift(mod);
+      await db.putCompos(this.list);
+      toast(`« ${mod.name} » : ta version, à modifier librement`, 5000);
+      this.app.go(`#/compo/${mod.id}`);
+    } finally { this._toMine = false; }
   }
 
   close() { this.app.sync?.removeEventListener('pulled', this._pull); cancelAnimationFrame(this._raf); this.player.stop(); document.removeEventListener('keydown', this.keyH); this.capStop(); this.midiOff(true); this.listener?.stop(); this.el?.remove(); }

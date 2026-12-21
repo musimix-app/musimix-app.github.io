@@ -42,7 +42,9 @@ export async function addShared(folder, it, sh = { folder }, mode = null) {
   // une mise à jour garde les réglages de la personne (mixage, transposition…)
   if (local) { const off = song.prefs?.offset; song.mix = local.mix || song.mix; song.master = local.master ?? song.master; song.prefs = { ...(local.prefs || song.prefs || {}), offset: off }; song.playCount = local.playCount; song.lastPlayedAt = local.lastPlayedAt; } // le calage des paroles suit le partage
   if (mode !== 'owner') {
-    for (const st of local?.stems || []) if (st.blobId && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
+    for (const st of local?.stems || []) if (st.blobId && !st.take && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
+    // mes prises (enregistrements) sur ce morceau restent à moi
+    for (const st of local?.stems || []) if (st.take && !(song.stems || []).some((x) => x.id === st.id)) (song.stems ||= []).push(st);
     if (local?.score?.blobId && local.score.blobId !== song.score?.blobId) await db.deleteBlob(local.score.blobId);
   }
   if (song.score && !files.has(song.score.blobId) && !(await db.getBlob(song.score.blobId))) delete song.score; // partition pas encore partagée
