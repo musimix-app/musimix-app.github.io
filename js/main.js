@@ -1390,24 +1390,25 @@ class App extends EventTarget {
   }
 
   /** Partager un morceau avec des invités ou des groupes (cases à cocher). */
-  async shareWithDialog(song) {
+  async shareWithDialog(song, opts) {
     const A = await import('./access.js');
-    if (!this.isAdmin) return this.guestShareDialog(song, A);
+    opts = shareKind(song, opts);
+    if (!this.isAdmin) return this.guestShareDialog(song, A, opts);
     const doc = await A.guestsDoc();
     if (!doc.guests.length) { if (await confirmBox('Aucun invité', 'Ajoute d’abord tes invités (Réglages → Invités).', { ok: 'Ouvrir les invités' })) this.guestsDialog(); return; }
     const w = song.sharedWith || { guests: [], groups: [] };
-    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(song.title || 'Sans titre')} »</h2>
-      <p class="note">Le morceau (paroles, accords, pistes) arrive tout seul chez les personnes cochées ; décoche pour le retirer de chez elles.</p>
+    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(opts.title)} »</h2>
+      <p class="note">${opts.what} arrive tout seul chez les personnes cochées ; décoche pour le retirer de chez elles.</p>
       ${doc.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${doc.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${g.id}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name)} <small class="note">(${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length})</small></label>`).join('')}</div>` : ''}
       <h3 class="prep-h">Invités</h3><div class="sw-l">${doc.guests.map((g) => `<label class="check"><input type="checkbox" name="gu" value="${g.id}" ${(w.guests || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name || g.email)}${g.status === 'suspended' ? ' <small class="note">(suspendu)</small>' : ''}</label>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
     const form = d.el.querySelector('form');
     if ((await d.done) !== 'ok') return;
     const fd = new FormData(form);
-    const fresh = await db.getSong(song.id);
+    const fresh = await opts.load();
     fresh.sharedWith = { guests: fd.getAll('gu'), groups: fd.getAll('gr') };
     if (!fresh.sharedWith.guests.length && !fresh.sharedWith.groups.length) delete fresh.sharedWith;
-    await db.putSong(fresh);
+    await opts.store(fresh);
     Object.assign(song, { sharedWith: fresh.sharedWith, updatedAt: fresh.updatedAt });
     const n = A.recipients(fresh, doc).length;
     toast(n ? `Partagé avec ${n} personne${n > 1 ? 's' : ''} : ça part à la prochaine synchro` : 'Plus partagé avec tes invités', 5000);
@@ -1415,23 +1416,23 @@ class App extends EventTarget {
   }
 
   /** Invité : partager un morceau avec d'autres invités ou un groupe (annuaire publié par l'administrateur). */
-  async guestShareDialog(song, A) {
+  async guestShareDialog(song, A, opts = shareKind(song)) {
     const dir = await A.directory();
     const people = dir.people.filter((p) => p.h !== dir.me).sort((a, b) => (b.admin ? 1 : 0) - (a.admin ? 1 : 0) || a.n.localeCompare(b.n, 'fr'));
     if (!people.length) { toast('Personne d’autre pour l’instant : invite quelqu’un dans les Réglages', 5000); return; }
     const w = song.sharedWith || {};
-    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(song.title || 'Sans titre')} »</h2>
-      <p class="note">Le morceau (paroles, accords, pistes) arrive tout seul chez les personnes cochées, à leur prochaine ouverture de MusiMix. Décoche pour le retirer de chez elles.</p>
+    const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(opts.title)} »</h2>
+      <p class="note">${opts.what} arrive tout seul chez les personnes cochées, à leur prochaine ouverture de MusiMix. Décoche pour le retirer de chez elles.</p>
       ${dir.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${dir.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${esc(g.id)}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.n)} <small class="note">(${g.m.length})</small></label>`).join('')}</div>` : ''}
       <h3 class="prep-h">Personnes</h3><div class="sw-l">${people.map((p) => `<label class="check"><input type="checkbox" name="pe" value="${esc(p.h)}" ${(w.people || []).includes(p.h) ? 'checked' : ''}> ${esc(p.n)}</label>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
     const form = d.el.querySelector('form');
     if ((await d.done) !== 'ok') return;
     const fd = new FormData(form);
-    const fresh = await db.getSong(song.id);
+    const fresh = await opts.load();
     fresh.sharedWith = { people: fd.getAll('pe'), groups: fd.getAll('gr') };
     if (!fresh.sharedWith.people.length && !fresh.sharedWith.groups.length) delete fresh.sharedWith;
-    await db.putSong(fresh);
+    await opts.store(fresh);
     Object.assign(song, { sharedWith: fresh.sharedWith, updatedAt: fresh.updatedAt });
     const n = A.recipientHashes(fresh, dir).length;
     if (n && !this.sync.enabled) { toast('Connecte d’abord Google Drive (Réglages) : le partage passe par ton Drive', 6000); return; }
@@ -1607,6 +1608,17 @@ async function filesFromDrop(dt) {
 }
 
 showVersionInTitle();
+/** Ce qu'on partage : un morceau (par défaut) ou une composition (opts.compo). */
+function shareKind(item, opts = {}) {
+  if (opts.load) return opts;
+  if (opts.compo) return {
+    title: item.name || 'Composition', what: 'La composition (grille d’accords, rythmes, doigtés)',
+    load: async () => ((await db.allCompos()) || []).find((x) => x.id === item.id) || item,
+    store: async (fresh) => { fresh.updatedAt = Date.now(); const l = (await db.allCompos()) || []; const i = l.findIndex((x) => x.id === fresh.id); if (i >= 0) l[i] = fresh; else l.unshift(fresh); await db.putCompos(l); },
+  };
+  return { title: item.title || 'Sans titre', what: 'Le morceau (paroles, accords, pistes)', load: () => db.getSong(item.id), store: (fresh) => db.putSong(fresh) };
+}
+
 const app = new App();
 window.musimix = app;
 app.start();

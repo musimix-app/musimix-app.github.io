@@ -48,6 +48,32 @@ export async function addShared(folder, it) {
   return song;
 }
 
+/** Compositions reçues d'un partage : ajoutées ou mises à jour ; retirées si la personne ne les partage plus. */
+async function syncSharedCompos(sh, index) {
+  const got = index.compos || [];
+  if (!got.length && !sh.managed) return 0;
+  let list = (await db.allCompos()) || [];
+  let n = 0;
+  const ids = new Set(got.map((x) => x.id));
+  if (sh.managed) {
+    const gone = list.filter((x) => x.sharedFrom?.folder === sh.folder && !ids.has(x.id));
+    for (const x of gone) { await db.tombCompo(x.id); n++; }
+    if (gone.length) list = list.filter((x) => !gone.includes(x));
+  }
+  for (const it of got) {
+    const i = list.findIndex((x) => x.id === it.id);
+    const loc = list[i];
+    if (loc && !loc.sharedFrom) continue; // c'est la mienne
+    if (loc && (loc.sharedFrom.upd || 0) >= it.upd) continue;
+    const c = { ...it.data, sharedFrom: { folder: sh.folder, upd: it.upd, at: Date.now(), from: sh.from || '' } };
+    c.updatedAt = Math.max(it.upd || 0, Date.now());
+    if (i >= 0) list[i] = c; else list.unshift(c);
+    n++;
+  }
+  if (n) await db.putCompos(list);
+  return n;
+}
+
 let checking = null;
 /** Va voir les partages suivis : nouveaux morceaux ajoutés, morceaux modifiés mis à jour. Renvoie le nombre de changements. */
 let inboxAt = 0;
@@ -79,6 +105,7 @@ export function checkShares({ force = false, onItem } = {}) {
           const ids = new Set((index.songs || []).map((x) => x.id));
           for (const loc of await db.allSongs()) if (loc.sharedFrom?.folder === sh.folder && !ids.has(loc.id)) { await db.deleteSong(loc.id); n++; }
         }
+        n += await syncSharedCompos(sh, index);
         for (const it of index.songs || []) {
           const st = await shareStatus(it);
           if (st !== 'new' && st !== 'update') continue;

@@ -839,7 +839,7 @@ export class ComposeView {
     this.el.innerHTML = `<header class="topbar"><button class="icon-btn" data-a="home" aria-label="Retour">${icon('back')}</button>
       <div class="song-title"><b>Composer</b><span>Grilles d’accords avec suggestions et écoute</span></div><div class="spacer"></div></header>
       <main class="library"><div class="lib-head"><div><h1>Mes compositions</h1></div><div class="spacer"></div><button class="btn primary" data-a="new">${icon('plus')} Nouvelle composition</button></div>
-      ${items.length ? `<ul class="songs">${items.map((x) => { const n = x.sections.reduce((a, s) => a + s.bars.filter((b) => b.c.some(Boolean)).length, 0); return `<li class="song-row" data-open="${x.id}"><div class="t"><b>${esc(x.name)}</b><span>${esc(STYLES[x.style]?.label || '')} · ${esc(x.sections.map((s) => s.label).join(', '))}</span></div><div class="meta">${n} mesure${n > 1 ? 's' : ''}</div><button class="icon-btn" data-a="del" data-v="${x.id}" aria-label="Supprimer">${icon('trash')}</button></li>`; }).join('')}</ul>`
+      ${items.length ? `<ul class="songs">${items.map((x) => { const n = x.sections.reduce((a, s) => a + s.bars.filter((b) => b.c.some(Boolean)).length, 0); return `<li class="song-row" data-open="${x.id}"><div class="t"><b>${esc(x.name)}</b><span>${x.sharedFrom ? `Partagée${x.sharedFrom.from ? ` par ${esc(x.sharedFrom.from)}` : ''} · ` : x.sharedWith ? 'Partagée · ' : ''}${esc(STYLES[x.style]?.label || '')} · ${esc(x.sections.map((s) => s.label).join(', '))}</span></div><div class="meta">${n} mesure${n > 1 ? 's' : ''}</div><button class="icon-btn" data-a="del" data-v="${x.id}" aria-label="Supprimer">${icon('trash')}</button></li>`; }).join('')}</ul>`
         : `<div class="empty"><h2>Aucune composition</h2><p>Pars d’une grille vierge (intro, couplet, refrain…), mets quelques accords, et laisse MusiMix te proposer la suite, des transitions, des variantes et les doigtés les plus pratiques.</p><div class="row"><button class="btn primary" data-a="new">Commencer</button></div></div>`}
       </main>`;
   }
@@ -1187,6 +1187,7 @@ export class ComposeView {
       case 'more': openMenu(t, [
         { icon: 'list', label: 'Copier la grille (texte)', action: async () => { try { await navigator.clipboard.writeText(this.exportText()); toast('Grille copiée : colle-la dans l’éditeur d’un morceau'); } catch { toast('Copie impossible'); } } },
         { icon: 'plus', label: 'Créer un morceau avec cette grille', action: () => this.toSong() },
+        ...[{ icon: 'users', label: `Partager avec…${c.sharedWith && ((c.sharedWith.guests || c.sharedWith.people || []).length + (c.sharedWith.groups || []).length) ? ' (partagé)' : ''}`, action: async () => { await this.persist(); await this.app.shareWithDialog(c, { compo: true }); } }],
         { icon: 'edit', label: 'Dupliquer la composition', action: async () => { const x = JSON.parse(JSON.stringify(c)); x.id = uid(); x.name += ' (copie)'; x.updatedAt = Date.now(); this.list.unshift(x); await db.putCompos(this.list); this.app.go(`#/compo/${x.id}`); } },
       ]); break;
       case 'inst': this._soundReady = false; c.instrument = v; if (c.sound !== 'synth') c.sound = undefined; this.changed(); break;
