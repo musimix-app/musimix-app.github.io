@@ -238,7 +238,8 @@ export function voicingOptions(nm, prevV, nextV, instrument = 'guitar') {
 export function voicingOf(nm, idx, instrument = 'guitar') { return voicings(nm, instrument)[idx || 0] || null; }
 
 // ──────────────────────────────────────────────────────────────── son ──
-const OPEN = { guitar: [40, 45, 50, 55, 59, 64], ukulele: [67, 60, 64, 69] };
+const OPEN = { guitar: [40, 45, 50, 55, 59, 64], ukulele: [67, 60, 64, 69], bass: [28, 33, 38, 43] };
+const FRETTED = new Set(['guitar', 'ukulele', 'bass']);
 let ctx = null, master = null, noiseBuf = null, VOLUME = 0.8;
 export function setVolume(v) { VOLUME = v; if (master) master.gain.value = v; }
 export function getVolume() { return VOLUME; }
@@ -259,10 +260,10 @@ function audio() {
 /** Notes MIDI d'un accord pour l'instrument (doigté choisi pour la guitare). */
 export function chordMidi(nm, instrument = 'guitar', vIdx = 0, { frets = null, notes = null } = {}) {
   if (notes?.length && instrument === 'piano') return [...notes].sort((a, b) => a - b);
-  if (frets && (instrument === 'guitar' || instrument === 'ukulele')) return frets.map((f, i) => (f >= 0 ? OPEN[instrument][i] + f : null)).filter((x) => x != null);
+  if (frets && FRETTED.has(instrument)) return frets.map((f, i) => (f >= 0 ? OPEN[instrument][i] + f : null)).filter((x) => x != null);
   const ch = parseChord(nm);
   if (!ch) return [];
-  if (instrument === 'guitar' || instrument === 'ukulele') {
+  if (FRETTED.has(instrument)) {
     const v = voicings(nm, instrument)[vIdx || 0];
     if (v) return v.frets.map((f, i) => (f >= 0 ? OPEN[instrument][i] + f : null)).filter((x) => x != null);
   }
@@ -278,6 +279,7 @@ const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 // Piano à queue Salamander (Yamaha C5, 8 nuances), guitares Iowa / Karoryfer, etc.
 export const SOUNDS = {
   guitar: [['steel', 'Guitare folk (cordes acier)'], ['nylon', 'Guitare classique (nylon)'], ['eguitar', 'Guitare électrique (clean)'], ['distguitar', 'Guitare saturée'], ['harp', 'Harpe']],
+  bass: [['ebass', 'Basse électrique'], ['abass', 'Contrebasse'], ['slapbass', 'Basse slap'], ['synthbass', 'Basse synthé']],
   piano: [['grand', 'Piano à queue (Yamaha C5)'], ['epiano', 'Piano électrique (Rhodes)'], ['dx', 'Piano électrique (FM)'], ['organ', 'Orgue Hammond'], ['church', 'Grand orgue'], ['harpsichord', 'Clavecin'], ['strings', 'Cordes'], ['pad', 'Nappe synthé']],
 };
 const SOUND = { real: true, guitar: 'steel', piano: 'grand', bass: 'ebass' };
@@ -413,8 +415,9 @@ export async function playChord(nm, instrument = 'guitar', vIdx = 0, { dur = 1.8
   audio();
   if (SOUND.real) await Promise.race([prepareSounds(instrument), new Promise((r) => setTimeout(r, 6000))]);
   const c = audio(), notes = chordMidi(nm, instrument, vIdx, { frets, notes: own }), t = c.currentTime + 0.02;
-  const tone = instrument === 'piano' ? 'piano' : 'guitar';
-  notes.forEach((m, i) => pluck(t + (tone === 'piano' ? 0 : i * 0.018), m, { dur, vel: 0.55, tone }));
+  const tone = instrument === 'piano' ? 'piano' : instrument === 'bass' ? 'bass' : 'guitar';
+  // basse : les notes de l'accord l'une après l'autre (arpège), comme on le joue
+  notes.forEach((m, i) => pluck(t + (tone === 'piano' ? 0 : tone === 'bass' ? i * 0.28 : i * 0.018), m, { dur: tone === 'bass' ? Math.max(0.5, dur - i * 0.28) : dur, vel: 0.55, tone }));
 }
 
 // rythmes : [temps dans la mesure (en noires), type] — d = coup vers le bas, u = vers le haut, p = étouffé,

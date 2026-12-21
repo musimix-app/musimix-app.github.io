@@ -12,6 +12,8 @@ export const TUNINGS = {
   half: { label: '½ ton plus bas', sub: 'E♭ A♭ D♭ G♭ B♭ E♭', strings: [39, 44, 49, 54, 58, 63] },
   dropd: { label: 'Drop D', sub: 'D A D G B E', strings: [38, 45, 50, 55, 59, 64] },
   ukulele: { label: 'Ukulélé', sub: 'G C E A', strings: [67, 60, 64, 69] },
+  bass: { label: 'Basse', sub: 'E A D G', strings: [28, 33, 38, 43] },
+  bass5: { label: 'Basse 5 cordes', sub: 'B E A D G', strings: [23, 28, 33, 38, 43] },
   chroma: { label: 'Chromatique', sub: 'toutes les notes', strings: null },
 };
 const FLATS = { 'C♯': 'D♭', 'D♯': 'E♭', 'F♯': 'G♭', 'G♯': 'A♭', 'A♯': 'B♭' };
@@ -252,7 +254,8 @@ export async function tunerDialog(app) {
     for (let i = 0; i < half.length; i++) { const v = (big[2 * i] + big[2 * i + 1]) * 0.5; half[i] = v; rms += v * v; }
     rms = Math.sqrt(rms / half.length);
     if (rms < 0.004) return silence(now);
-    const r = yin(half, sr2);
+    const lo = Math.min(...(cur().strings || [40]));
+    const r = yin(half, sr2, lo < 36 ? { min: 26 } : undefined); // basse : jusqu'au si grave (31 Hz)
     if (!r || r.conf < 0.8) return silence(now);
     let f = r.f;
     // garde anti-octave : un saut d'octave isolé est replié sur la note tenue

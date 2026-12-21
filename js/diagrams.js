@@ -29,6 +29,7 @@ const DB_SUFFIX = {
 const TUNINGS = {
   guitar: { strings: [40, 45, 50, 55, 59, 64], frets: 15, span: 4, label: 'Guitare' },
   ukulele: { strings: [67, 60, 64, 69], frets: 12, span: 4, label: 'Ukulélé', reentrant: true },
+  bass: { strings: [28, 33, 38, 43], frets: 12, span: 4, label: 'Basse' },
 };
 
 const cache = new Map();
@@ -65,6 +66,7 @@ export function voicings(name, instrument = 'guitar') {
   if (cache.has(ck)) return cache.get(ck);
   const ch = parseChord(name);
   let list = [];
+  if (ch && instrument === 'bass') { list = bassShapes(ch); cache.set(ck, list); return list; }
   if (ch) {
     if (instrument === 'guitar' && GUITAR_DB) list = fromDb(ch);
     const gen = generate(ch, TUNINGS[instrument] || TUNINGS.guitar);
@@ -125,6 +127,55 @@ function validVoicing(frets, ch) {
 }
 
 /** Générateur de doigtés jouables (≤ 4 doigts, barré possible, basse correcte). */
+/**
+ * Basse : les formes que joue un bassiste, une note par corde, jouées l'une après l'autre :
+ * fondamentale (corde de mi ou de la), quinte, octave (ou septième), et la dixième (tierce) sur la corde de sol.
+ * Accord avec basse (D/F#) : la note de basse en bas, puis les notes de l'accord.
+ */
+function bassShapes(ch) {
+  const iv = ch.intervals;
+  const fifth = iv.includes(7) ? 2 : iv.includes(6) ? 1 : iv.includes(8) ? 3 : null;
+  const third = iv.includes(4) ? 1 : iv.includes(3) ? 0 : null;          // sur la corde de sol, depuis la fondamentale sur mi
+  const sev = iv.includes(10) ? 0 : iv.includes(11) ? 1 : iv.includes(9) && iv.length >= 4 ? -1 : null; // 7e (ou 6te) sur la corde de ré
+  const low = ch.bass ?? ch.root, slash = ch.bass !== null && ch.bass !== ch.root;
+  const out = [];
+  const add = (frets) => { if (frets.every((f) => f <= 12) && frets.some((f) => f > 0 || f === 0) && !out.some((o) => o.frets.join() === frets.join())) out.push({ ...customVoicing(frets), source: 'bass' }); };
+  const posOn = (open) => { const r = ((low - open) % 12 + 12) % 12; return r; };
+  if (slash) {
+    // basse imposée sur mi ou la, puis la fondamentale de l'accord et sa quinte au plus près
+    for (const s of [0, 1]) {
+      const open = [28, 33][s];
+      for (const r of [posOn(open), posOn(open) + 12]) {
+        if (r > 10) continue;
+        const f = [-1, -1, -1, -1]; f[s] = r;
+        for (let k = s + 1; k < 4; k++) {
+          const o = [28, 33, 38, 43][k];
+          let best = null;
+          for (let x = Math.max(0, r - 2); x <= r + 3; x++) if (chordPcs(ch).includes((o + x) % 12) && (best === null || Math.abs(x - r) < Math.abs(best - r))) best = x;
+          f[k] = best ?? -1;
+        }
+        add(f);
+      }
+    }
+    return out.slice(0, 6);
+  }
+  // fondamentale sur mi : [R, 5te, 8ve ou 7e, 10e]
+  for (const r of [posOn(28), posOn(28) + 12]) {
+    if (r > 9) continue;
+    const octOrSev = sev != null ? r + sev : r + 2;
+    const g = third != null ? r + third : -1;
+    add([r, fifth != null ? r + fifth : -1, octOrSev, g].map((x) => (x < 0 && x !== -1 ? -1 : x)));
+    if (sev != null) add([r, fifth != null ? r + fifth : -1, r + 2, g]);
+  }
+  // fondamentale sur la : [x, R, 5te, 8ve] (+ 7e sur sol)
+  for (const r of [posOn(33), posOn(33) + 12]) {
+    if (r > 9) continue;
+    add([-1, r, fifth != null ? r + fifth : -1, sev != null ? r + sev : r + 2]);
+  }
+  out.sort((a, b) => Math.max(...a.frets) - Math.max(...b.frets));
+  return out.slice(0, 6);
+}
+
 function generate(ch, tuning, limit = 5) {
   const pcs = new Set(chordPcs(ch));
   const bass = ch.bass !== null ? ch.bass : ch.root;
@@ -235,7 +286,7 @@ export function fretboardSVG(name, instrument = 'guitar', index = 0, { showName 
   const W = 24 + (n - 1) * 18 + 24, top = showName ? 40 : 22, rows = 5, rowH = 22;
   const H = top + rows * rowH + 14;
   const x = (i) => 24 + i * 18;
-  let s = `<svg class="fretboard" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(name)} — ${instrument === 'ukulele' ? 'ukulélé' : 'guitare'}">`;
+  let s = `<svg class="fretboard" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(name)} — ${instrument === 'ukulele' ? 'ukulélé' : instrument === 'bass' ? 'basse' : 'guitare'}">`;
   if (showName) s += `<text class="d-name" x="${W / 2}" y="16" text-anchor="middle">${esc(name)}</text>`;
   if (!v) {
     s += `<text class="d-none" x="${W / 2}" y="${top + 50}" text-anchor="middle">?</text></svg>`;
@@ -368,7 +419,7 @@ export function allVoicings(name, instrument = 'guitar') {
   const ch = parseChord(name);
   if (!ch) return [];
   const list = [...voicings(name, instrument)];
-  for (const v of generate(ch, TUNINGS[instrument] || TUNINGS.guitar, 16)) if (!list.some((x) => x.frets.join() === v.frets.join())) list.push(v);
+  if (instrument !== 'bass') for (const v of generate(ch, TUNINGS[instrument] || TUNINGS.guitar, 16)) if (!list.some((x) => x.frets.join() === v.frets.join())) list.push(v);
   const pos = (v) => { const f = v.frets.filter((x) => x > 0); return f.length ? Math.min(...f) : 0; };
   return list.map((v) => ({ ...v, pos: pos(v) })).sort((a, b) => a.pos - b.pos);
 }

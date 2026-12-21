@@ -35,10 +35,10 @@ import { explain } from '../audio-core.js';
 import { ChordLive } from '../chordlive.js';
 import { chordHitNotes, CHORD_STYLES } from '../accomp.js';
 
-const INSTS = ['guitar', 'ukulele', 'piano'];
-const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' };
+const INSTS = ['guitar', 'ukulele', 'bass', 'piano'];
+const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', bass: 'Basse', piano: 'Piano' };
 // sons proposés pour chaque instrument (banque MusiMix) ; ukulélé : la guitare nylon est la plus proche
-const soundList = (inst) => (inst === 'piano' ? SOUNDS.piano : inst === 'ukulele' ? [...SOUNDS.guitar].sort((a) => (a[0] === 'nylon' ? -1 : 0)) : SOUNDS.guitar);
+const soundList = (inst) => (inst === 'piano' ? SOUNDS.piano : inst === 'bass' ? SOUNDS.bass : inst === 'ukulele' ? [...SOUNDS.guitar].sort((a) => (a[0] === 'nylon' ? -1 : 0)) : SOUNDS.guitar);
 
 const MODE_NAMES = { lyrics: 'Paroles', stage: 'Scène', grid: 'Grille', score: 'Partition' };
 const MODE_ICONS = { lyrics: 'lyrics', stage: 'stage', grid: 'grid', score: 'neck' };
@@ -218,7 +218,7 @@ export class PlayerView {
         <div class="rail-sec" data-r="chords-sec">
           <h3><span>Accord</span>
             <span class="seg" role="tablist" aria-label="Instrument">
-              <button data-inst="guitar">Guitare</button><button data-inst="ukulele">Ukulélé</button><button data-inst="piano">Piano</button>
+              <button data-inst="guitar">Guitare</button><button data-inst="ukulele">Ukulélé</button><button data-inst="bass">Basse</button><button data-inst="piano">Piano</button>
             </span></h3>
           <div class="now-next">
             <div class="now-chord" data-r="now"></div>
@@ -757,7 +757,7 @@ export class PlayerView {
   renderCapoSug() {
     const boxes = this.el.querySelectorAll('[data-r="capo-sug"]');
     if (!boxes.length) return;
-    const sug = this.instrument === 'piano' ? null : suggestCapo(this.song, { instrument: this.instrument });
+    const sug = this.instrument === 'piano' || this.instrument === 'bass' ? null : suggestCapo(this.song, { instrument: this.instrument });
     boxes.forEach((b) => {
       b.hidden = !sug;
       if (!sug) return;
@@ -2107,7 +2107,7 @@ export class PlayerView {
         <label class="im-key">Tonalité <select data-im-key><option value="" ${auto ? 'selected' : ''}>${esc(keyLabelFr(this.display.soundingKey || songKey(this.song) || key))} (auto)</option>${keyOpts}</select></label>
         <span class="im-now">${chord ? `Accord : <b>${esc(this.display(this._improChord))}</b>` : ''}</span>
         <span class="im-sp"></span>
-        <span class="seg im-inst">${['guitar', 'ukulele', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${{ guitar: 'Guitare', ukulele: 'Ukulélé', piano: 'Piano' }[i]}</button>`).join('')}</span>
+        <span class="seg im-inst">${['guitar', 'ukulele', 'bass', 'piano'].map((i) => `<button type="button" data-im="inst:${i}" class="${inst === i ? 'on' : ''}">${INST_NAMES[i]}</button>`).join('')}</span>
         <button type="button" class="icon-btn im-x" data-im="close" aria-label="Fermer l’impro">✕</button>
       </div>
       <div class="im-legend">
@@ -2889,7 +2889,7 @@ export class PlayerView {
     let cur = name;
     const d = dialog(`<div class="dlg chord-sheet">
       <div class="cs-head"><b class="cs-name"></b>
-        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="ukulele">Ukulélé</button><button data-i="piano">Piano</button></span></div>
+        <span class="seg" role="tablist" aria-label="Instrument"><button data-i="guitar">Guitare</button><button data-i="ukulele">Ukulélé</button><button data-i="bass">Basse</button><button data-i="piano">Piano</button></span></div>
       <div class="cs-diag" role="button" tabindex="0"></div>
       <div class="cs-alt"></div>
       <div class="cs-notes"></div>
@@ -3051,9 +3051,9 @@ export class PlayerView {
   /** Son choisi pour l'instrument en cours (mémorisé par morceau). */
   chordSound() {
     const list = soundList(this.instrument);
-    const fam = this.instrument === 'piano' ? 'piano' : 'guitar';
+    const fam = this.instrument === 'piano' ? 'piano' : this.instrument === 'bass' ? 'bass' : 'guitar';
     const v = this.song.prefs.sounds?.[this.instrument] || this.prefsCache?.sounds?.[this.instrument];
-    return list.some(([k]) => k === v) ? v : (fam === 'piano' ? 'grand' : list[0][0]);
+    return list.some(([k]) => k === v) ? v : (fam === 'piano' ? 'grand' : fam === 'bass' ? 'ebass' : list[0][0]);
   }
 
   soundOptions() {
@@ -3331,7 +3331,7 @@ export class PlayerView {
   /** Fait entendre un accord avec l'instrument et le son choisis. */
   hearChord(name) {
     if (!name || name === '–') return;
-    const fam = this.instrument === 'piano' ? 'piano' : 'guitar';
+    const fam = this.instrument === 'piano' ? 'piano' : this.instrument === 'bass' ? 'bass' : 'guitar';
     setSounds({ real: true, [fam]: this.chordSound() });
     playChord(name, this.instrument, this.voicingIdx[name] || 0).catch(() => toast('Son indisponible pour le moment'));
   }
@@ -3727,6 +3727,7 @@ export class PlayerView {
     this.$lyrics.classList.toggle('part-voice', part === 'voice');
     if (part === 'guitar' && this.instrument !== 'guitar' && this.instrument !== 'ukulele') this.setInstrument('guitar', false);
     if (part === 'piano' && this.instrument !== 'piano') this.setInstrument('piano', false);
+    if (part === 'bass' && this.instrument !== 'bass') this.setInstrument('bass', false);
     this._display = null; this._diagKey = null; this._hudKey = null;
     if (user || part === 'bass') { this.renderLyrics(); this.lastChordIdx = -2; this.frame(true); }
     if (part === 'voice' && user && this.learn && this.song.melody && !this.learn.bandOn) this.learn.toggleBand(true);

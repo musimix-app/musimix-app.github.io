@@ -182,7 +182,7 @@ export async function addAccompaniment(song, opts) {
 }
 
 // ───────────────────────── accords en son (piste « Accords (son) ») ──
-const CHORD_PROG = { piano: 0, guitar: 25, ukulele: 24 };
+const CHORD_PROG = { piano: 0, guitar: 25, ukulele: 24, bass: 33 };
 
 /**
  * Notes des accords du morceau, calées sur leur minutage : l'accord est plaqué à chaque changement,
@@ -217,7 +217,7 @@ export const CHORD_STYLES = [
  * chords : [{ name, s, e }] (temps audio) ; beats : temps détectés ; bars : débuts de mesure.
  */
 export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrument = 'piano', style = 'block', swing = 0.5, free = [] }) {
-  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', uk = instrument === 'ukulele';
+  const prog = CHORD_PROG[instrument] ?? 0, piano = instrument === 'piano', uk = instrument === 'ukulele', bs = instrument === 'bass';
   const def = CHORD_STYLES.find((x) => x.id === style) || CHORD_STYLES[0];
   const ev = ((piano && def.piano) || def.ev).slice().sort((x, y) => x[0] - y[0]);
   const out = [];
@@ -281,7 +281,7 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
       const pcs0 = chordPcs(ch);
       const up0 = pcs0.map((pc) => { let m = 55 + ((pc - 7 + 12) % 12); if (m > 66) m -= 12; return m; }).sort((p, q) => p - q);
       const r0 = ch.bass ?? ch.root, lo0 = (piano ? 36 : 40) + ((r0 - (piano ? 0 : 4) + 12) % 12);
-      const ns = uk ? up0 : [lo0, ...up0.filter((m) => m !== lo0)];
+      const ns = bs ? [28 + ((r0 - 4 + 12) % 12)] : uk ? up0 : [lo0, ...up0.filter((m) => m !== lo0)];
       const end = Math.min(chords[ci + 1]?.s ?? c.e, c.s + 6);
       ns.forEach((m, j) => out.push({ t: c.s + (piano ? 0 : j * 0.018), d: Math.max(0.1, end - c.s - 0.03), pitch: m, vel: 0.55, program: prog }));
       continue;
@@ -296,7 +296,17 @@ export function chordHitNotes({ chords, bars = [], beats = [], bpb = 4, instrume
     const all = uk ? upper : [low, ...upper.filter((m) => m !== low)];
     const top = upper.slice(-3);
     const nth = (k) => (k === 0 ? all[0] : all[1 + ((k - 1) % Math.max(1, all.length - 1))] ?? all[0]);
+    // basse : une note à la fois (fondamentale, quinte, tierce, octave), dans le grave
+    const bLow = 28 + ((root - 4 + 12) % 12), third = ch.intervals.find((i) => i === 3 || i === 4) ?? (ch.intervals.includes(5) ? 5 : 2);
+    const bAll = [bLow, bLow + 7, bLow + 12, bLow + third + 12, bLow + 12, bLow + 7];
+    const playBass = (ty, f, f2, vel) => {
+      if (ty === 'S' || ty === 'U') return; // coups brefs de la main droite : pas pour la basse
+      const m = ty === 'F' ? bLow + 7 : typeof ty === 'number' ? bAll[ty % bAll.length] : bLow;
+      if (out.some((o) => Math.abs(o.t - timeAt(f)) < 0.02)) return;
+      push(f, f2, m, vel * 1.1);
+    };
     const play = (ty, f, f2, vel) => {
+      if (bs) return playBass(ty, f, f2, vel);
       const st = piano ? 0 : 0.012;
       if (ty === 'A' || ty === 'C') (ty === 'A' ? all : upper).forEach((m, j) => push(f, f2, m, vel, j * st));
       else if (ty === 'U') [...top].reverse().forEach((m, j) => push(f, f2, m, vel * 0.9, piano ? 0 : j * 0.009));

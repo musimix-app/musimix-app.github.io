@@ -12,7 +12,7 @@ export const SCALES = {
   major: { scale: [0, 2, 4, 5, 7, 9, 11], penta: [0, 2, 4, 7, 9], blues: 3, label: 'majeure' },
   minor: { scale: [0, 2, 3, 5, 7, 8, 10], penta: [0, 3, 5, 7, 10], blues: 6, label: 'mineure' },
 };
-const NECKS = { guitar: [40, 45, 50, 55, 59, 64], ukulele: [67, 60, 64, 69] };
+const NECKS = { guitar: [40, 45, 50, 55, 59, 64], ukulele: [67, 60, 64, 69], bass: [28, 33, 38, 43] };
 const DEG_MAJ = ['1', '♭2', '2', '♭3', '3', '4', '♭5', '5', '♭6', '6', '♭7', '7'];
 const FR = { C: 'Do', D: 'Ré', E: 'Mi', F: 'Fa', G: 'Sol', A: 'La', B: 'Si' };
 export const frName = (n) => (FR[n[0]] || n[0]) + n.slice(1).replace('#', '♯').replace('b', '♭');
