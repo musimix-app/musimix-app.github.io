@@ -170,7 +170,7 @@ export class PlayerView {
           ${this.app.isAdmin ? `<button class="icon-btn mel-btn" data-act="melody" aria-label="Mélodie du chant" title="Mélodie du chant : courbe de la voix, chanter avec le micro">♪</button>` : ''}
           <button class="icon-btn" data-act="impro" aria-label="Impro" title="Impro : notes qui vont avec le morceau (I)">${icon('impro')}</button>
           <button class="icon-btn" data-act="text" aria-label="Taille du texte">${icon('textsize')}</button>
-          <button class="work-tg" data-act="work" title="Jouer : écran épuré · Travailler : mixage détaillé, enregistrement, effets micro"><span class="w-play">Jouer</span><span class="w-work">Travailler</span></button>
+          <button class="work-tg" data-act="work" title="Jouer : simple, avec la table de mixage · Travailler : tout le détail (accords joués, effets, réglages du morceau, enregistrement)"><span class="w-play">Jouer</span><span class="w-work">Travailler</span></button>
           <button class="icon-btn" data-act="menu" aria-label="Plus d’actions">${icon('more')}</button>
         </div>
       </header>
@@ -3579,7 +3579,7 @@ export class PlayerView {
         const w = !this.el.classList.contains('work');
         this.el.classList.toggle('work', w); this.el.classList.toggle('play-mode', !w);
         try { localStorage.setItem('mmx-work', w ? '1' : '0'); } catch { /* */ }
-        toast(w ? 'Travailler : mixage détaillé, enregistrement et effets micro' : 'Jouer : écran épuré pour jouer et chanter', 3000);
+        toast(w ? 'Travailler : tout le détail (accords joués, effets, réglages, enregistrement)' : 'Jouer : simple, avec la table de mixage', 3000);
         break;
       }
       case 'capo+': p.capo = Math.min(11, (p.capo || 0) + 1); this.updateOptionOutputs(); this.refreshChords(); this.saveSong(); break;

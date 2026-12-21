@@ -2782,7 +2782,7 @@ dialog.fx-dialog[open] { display: flex; }
 .player .work-tg { border: 1px solid var(--line); border-radius: 999px; padding: 4px; display: inline-flex; gap: 2px; background: var(--card, transparent); font: 600 13px var(--font-ui); cursor: pointer; }
 .player .work-tg span { padding: 4px 10px; border-radius: 999px; color: var(--ink-3); }
 .player.play-mode .work-tg .w-play, .player.work .work-tg .w-work { background: var(--ink); color: var(--bg); }
-.player.play-mode .rec-btn, .player.play-mode .mon-q, .player.play-mode [data-r="mix-sec"] .mixer, .player.play-mode .impro-panel { display: none !important; }
+.player.play-mode .rec-btn, .player.play-mode .mon-q, .player.play-mode .impro-panel { display: none !important; }
 .player.play-mode [data-r="mix-sec"] .presets { margin-top: 4px; }
 @media (max-width: 700px) { .player .work-tg span { padding: 4px 7px; font-size: 12px; } }
 .player.play-mode [data-r="mix-sec"] .mix-export, .player.play-mode [data-r="mix-sec"] .mix-note, .player.play-mode [data-r="mix-sec"] h3 .btn { display: none !important; }
@@ -3020,3 +3020,6 @@ dialog.fx-dialog[open] { display: flex; }
 }
 .compose .cp-bar .cp-split b.lg { font-size: 13px; max-width: 78%; }
 @media (max-width: 960px) { .compose .cp-bar .cp-split b.lg { font-size: 11px; } }
+/* Jouer : simple (table de mixage : volumes, couper / seul, raccourcis) · Travailler : tout le détail
+   (accords joués, effets des pistes, réglages du morceau) */
+.player.play-mode .cl-box, .player.play-mode .strip .fx-b, .player.play-mode .rail [data-r="opts-sec"], .player.play-mode aside [data-r="opts-sec"] { display: none !important; }
