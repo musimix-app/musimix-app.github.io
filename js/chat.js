@@ -5,8 +5,10 @@
 // Tout est CHIFFRÉ de bout en bout : chaque message a sa clé, « emballée » pour chaque destinataire avec sa clé
 // publique (ECDH P-256 → AES-GCM). Seuls les membres de la discussion peuvent lire le texte et les pièces jointes.
 // La clé privée de chacun est gardée sur l'appareil et dans le dossier privé MusiMix de son Drive (pour ses
-// autres appareils). Un petit signal par ntfy.sh (sans contenu) prévient les destinataires : le message arrive
-// en une ou deux secondes ; sinon une vérification régulière tant que l'appli est ouverte.
+// autres appareils). Le message lui-même (toujours chiffré) part aussi tout de suite par ntfy.sh, avant même
+// d'être rangé dans le Drive : il arrive en une seconde, même si le Drive de l'envoyeur doit être reconnecté.
+// À l'ouverture de l'appli, les messages arrivés pendant qu'elle était fermée sont rattrapés (ntfy les garde 12 h) ;
+// le Drive reste la copie de sûreté (vérification régulière tant que l'appli est ouverte).
 //
 // Discussions : « d:<a>:<b> » (deux personnes, empreintes triées) ou « g:<id du groupe> ».
 
@@ -48,6 +50,7 @@ export class ChatHub extends EventTarget {
     this.me = null;
     this.dir = null;
     this.typing = new Map();   // conv → Map(h → jusqu'à quand)
+    this.live = new Map();     // h → Map(id → rec) : messages reçus en direct, pas encore lus dans son Drive
     this.ready = false;
     this._busy = null;
   }
@@ -175,6 +178,8 @@ export class ChatHub extends EventTarget {
           if (!j || j.format !== 'musimix-chat-1') return;
           if (old?.pub && JSON.stringify(old.pub) !== JSON.stringify(j.pub)) this.pairKeys.delete(p.h);
           this.remote.set(p.h, { pub: j.pub, recs: j.msgs || [], mod: f.modifiedTime, fileId: f.id });
+          const lv = this.live.get(p.h);
+          if (lv) for (const x of j.msgs || []) if ((x.ed || x.at) >= (lv.get(x.id)?.ed || lv.get(x.id)?.at || Infinity)) lv.delete(x.id);
           changed = true;
         } catch (e) { console.warn('[messages] lecture', p.n, e); }
       }));
@@ -196,6 +201,7 @@ export class ChatHub extends EventTarget {
     const mine = new Map(this.out.map((o) => [o.rec.id, o]));
     // mes messages : ceux de cet appareil d'abord (même pas encore envoyés), puis ceux de mes autres appareils
     const sources = [[this.me, this.out.map((o) => o.rec)], ...[...this.remote.entries()].map(([h, v]) => [h, v.recs])];
+    for (const [h, l] of this.live) if (l.size) sources.push([h, [...l.values()]]);
     const seenIds = new Set();
     for (const [h, recs] of sources) {
       for (const rec of recs || []) {
@@ -203,7 +209,7 @@ export class ChatHub extends EventTarget {
         if (!rec.k?.[this.me]) continue;
         seenIds.add(rec.id);
         const cached = this._dec?.get(rec.id);
-        if (cached && cached.sig === (rec.ed || rec.at)) { cached.m.pending = !!mine.get(rec.id)?.pending; all.push(cached.m); continue; }
+        if (cached && cached.sig === (rec.ed || rec.at)) { cached.m.pending = (!!mine.get(rec.id)?.pending && !mine.get(rec.id)?.live); all.push(cached.m); continue; }
         try {
           let kraw = mine.get(rec.id)?.kraw ? unb64(mine.get(rec.id).kraw) : null;
           if (!kraw) {
@@ -214,7 +220,7 @@ export class ChatHub extends EventTarget {
           }
           const ck = await crypto.subtle.importKey('raw', kraw, 'AES-GCM', false, ['decrypt']);
           const body = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(rec.iv) }, ck, unb64(rec.d))));
-          const m = { ...body, id: rec.id, at: rec.at, from: h, ck, kraw: b64(kraw), pending: !!mine.get(rec.id)?.pending };
+          const m = { ...body, id: rec.id, at: rec.at, from: h, ck, kraw: b64(kraw), pending: (!!mine.get(rec.id)?.pending && !mine.get(rec.id)?.live) };
           (this._dec ||= new Map()).set(rec.id, { sig: rec.ed || rec.at, m });
           all.push(m);
         } catch { /* pas pour moi, ou abîmé */ }
@@ -312,7 +318,10 @@ export class ChatHub extends EventTarget {
     await this.saveOut();
     await this.rebuild();
     if (!quiet) this.emit();
-    await this.publish({ onProgress }).catch((e) => { console.warn('[messages] envoi', e); if (!quiet) throw e; });
+    const live = !att.length && this.pingRec(o); // tout de suite, sans attendre le Drive
+    if (live) { o.live = true; await this.saveOut(); await this.rebuild(); }
+    // parti en direct chez tout le monde : le Drive (copie de sûreté) suivra dès qu'il sera reconnecté
+    await this.publish({ onProgress }).catch((e) => { console.warn('[messages] envoi', e); if (!quiet && !live) throw e; });
     return id;
   }
 
@@ -364,6 +373,7 @@ export class ChatHub extends EventTarget {
           o.rec.d = ''; // à rechiffrer avec l'identifiant du fichier
           o.rec.k = {};
           o.rec.ed = Date.now();
+          o._liveAtt = true;
         }
       }
       for (const o of this.out) await this.seal(o);
@@ -388,6 +398,7 @@ export class ChatHub extends EventTarget {
       onProgress?.('');
       await this.rebuild();
       for (const h of to) this.ping(h, { f: this.me });
+      for (const o of this.out) if (o._liveAtt) { delete o._liveAtt; this.pingRec(o); }
     })();
     try { await this._pub; } finally { this._pub = null; }
     if (this._pubAgain) { this._pubAgain = false; return this.publish({ onProgress }); }
@@ -432,11 +443,18 @@ export class ChatHub extends EventTarget {
   listen() {
     if (this.es || !this.me) return;
     try {
-      this.es = new EventSource(`${NTFY}/${topicFor(this.me)}/sse`);
+      const LSE = 'mmx-chat-since-' + this.me;
+      let since = '12h';
+      try { const v = localStorage.getItem(LSE); if (v) since = v; } catch { /* */ }
+      this.es = new EventSource(`${NTFY}/${topicFor(this.me)}/sse?since=${encodeURIComponent(since)}`);
       this.es.onmessage = (ev) => {
-        let d = null;
-        try { d = JSON.parse(JSON.parse(ev.data).message || '{}'); } catch { return; }
+        let d = null, e = null;
+        try { e = JSON.parse(ev.data); d = JSON.parse(e.message || '{}'); } catch { return; }
+        if (e?.id) try { localStorage.setItem(LSE, e.id); } catch { /* */ }
         if (!d?.f) return;
+        const old = e?.time && Date.now() / 1000 - e.time > 20; // rattrapé à l'ouverture
+        if (d.r) { this.takeLive(d.f, d.r); return; }
+        if (old) { this.refresh(d.f).catch(() => {}); return; }
         if (d.t) {
           if (d.f === this.me) return;
           if (!this.typing.has(d.t)) this.typing.set(d.t, new Map());
@@ -450,6 +468,34 @@ export class ChatHub extends EventTarget {
     } catch (e) { console.warn('[messages] direct', e); }
   }
   ping(h, obj) { fetch(`${NTFY}/${topicFor(h)}`, { method: 'POST', body: JSON.stringify(obj) }).catch(() => {}); }
+  /** Envoie le message chiffré directement à chaque membre dont la clé est connue (le Drive suit). */
+  pingRec(o) {
+    let all = true;
+    for (const h of o.to) {
+      if (h === this.me) continue;
+      if (!o.rec.k[h] || !o.rec.d) { all = false; continue; }
+      const rec = { ...o.rec, k: { [h]: o.rec.k[h] } };
+      const body = JSON.stringify({ f: this.me, r: rec });
+      if (body.length < 3800) this.ping(h, JSON.parse(body)); else { all = false; this.ping(h, { f: this.me }); }
+    }
+    // mes autres appareils
+    if (o.rec.k[this.me] && o.rec.d) { const b = JSON.stringify({ f: this.me, r: { ...o.rec, k: { [this.me]: o.rec.k[this.me] } } }); if (b.length < 3800) this.ping(this.me, JSON.parse(b)); }
+    return all;
+  }
+  /** Message reçu en direct : déchiffrable seulement avec la clé partagée avec l'envoyeur (impossible à imiter). */
+  async takeLive(h, rec) {
+    if (!rec?.id || !rec.d || !rec.k?.[this.me]) return;
+    if (h === this.me && this.out.some((o) => o.rec.id === rec.id)) return; // envoyé d'ici
+    if (h !== this.me && !this.remote.get(h)?.pub) { this.refresh(h).catch(() => {}); return; } // clé pas encore connue : on lit son Drive
+    const known = h === this.me ? null : this.remote.get(h)?.recs?.find((x) => x.id === rec.id);
+    if (known && (known.ed || known.at) >= (rec.ed || rec.at)) return;
+    if (!this.live.has(h)) this.live.set(h, new Map());
+    const l = this.live.get(h), cur = l.get(rec.id);
+    if (cur && (cur.ed || cur.at) >= (rec.ed || rec.at)) return;
+    l.set(rec.id, rec);
+    clearTimeout(this._liveT);
+    this._liveT = setTimeout(() => this.rebuild().catch(() => {}), 50);
+  }
   /** « … écrit » : signalé au plus toutes les 4 s. */
   typingNow(conv) {
     if (Date.now() - (this._typAt || 0) < 4000) return;
