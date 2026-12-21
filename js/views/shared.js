@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { esc, icon, fmtTime, toast } from '../ui.js';
 import { readShare, fetchShareFile, readShareFile } from '../sync.js';
 import { explain } from '../audio-core.js';
+import * as C from '../collab.js';
 
 /** Partages suivis (liens ouverts) : leurs morceaux arrivent et se mettent à jour tout seuls dans la bibliothèque. */
 export async function followedShares() { return (await db.get('shares', [])) || []; }
@@ -22,10 +23,11 @@ export async function shareStatus(item) {
   return (local.sharedFrom.upd || 0) < item.upd ? 'update' : 'ok';
 }
 
-/** Ajoute (ou met à jour) un morceau d'un partage dans la bibliothèque de cet appareil. */
-export async function addShared(folder, it) {
+/** Ajoute (ou met à jour) un morceau d'un partage dans la bibliothèque de cet appareil.
+ *  mode 'owner' : c'est mon morceau, modifié par quelqu'un à qui je l'ai partagé (mes réglages et mes partages restent). */
+export async function addShared(folder, it, sh = { folder }, mode = null) {
   const song = await fetchShareFile(it.json);
-  const files = new Map(it.stems.map((x) => [x.bid, x.file]));
+  const files = new Map((it.stems || []).map((x) => [x.bid, x.file]));
   if (it.score) files.set(it.score.bid, it.score.file);
   const wanted = [...(song.stems || []), ...(song.score?.blobId ? [{ blobId: song.score.blobId, mime: song.score.mime }] : [])];
   for (const st of wanted) {
@@ -36,41 +38,59 @@ export async function addShared(folder, it) {
     await db.putBlob(st.mime && blob.type !== st.mime ? new Blob([blob], { type: st.mime }) : blob, st.blobId);
   }
   const local = await db.getSong(it.id);
-  if (local && !local.sharedFrom) throw new Error('Un morceau avec le même identifiant existe déjà');
+  if (local && !local.sharedFrom && mode !== 'owner') throw new Error('Un morceau avec le même identifiant existe déjà');
   // une mise à jour garde les réglages de la personne (mixage, transposition…)
-  if (local) { const off = song.prefs?.offset; song.mix = local.mix || song.mix; song.prefs = { ...(local.prefs || song.prefs || {}), offset: off }; song.playCount = local.playCount; } // le calage des paroles suit celui qui partage
-  for (const st of local?.stems || []) if (st.blobId && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
-  if (local?.score?.blobId && local.score.blobId !== song.score?.blobId) await db.deleteBlob(local.score.blobId);
+  if (local) { const off = song.prefs?.offset; song.mix = local.mix || song.mix; song.master = local.master ?? song.master; song.prefs = { ...(local.prefs || song.prefs || {}), offset: off }; song.playCount = local.playCount; song.lastPlayedAt = local.lastPlayedAt; } // le calage des paroles suit le partage
+  if (mode !== 'owner') {
+    for (const st of local?.stems || []) if (st.blobId && !(song.stems || []).some((x) => x.blobId === st.blobId)) await db.deleteBlob(st.blobId);
+    if (local?.score?.blobId && local.score.blobId !== song.score?.blobId) await db.deleteBlob(local.score.blobId);
+  }
   if (song.score && !files.has(song.score.blobId) && !(await db.getBlob(song.score.blobId))) delete song.score; // partition pas encore partagée
-  song.sharedFrom = { folder, upd: it.upd, at: Date.now() };
-  delete song.shared;
+  delete song.shared; delete song.sharedWith; delete song.sharedFrom;
+  const sig = C.contentSig(song);
+  if (mode === 'owner') {
+    if (local.shared) song.shared = local.shared;
+    if (local.sharedWith) song.sharedWith = local.sharedWith;
+    if (local.sepVersions) song.sepVersions = local.sepVersions;
+  } else {
+    song.sharedFrom = C.receivedMeta(it, sh, local, sig, { bids: wanted.map((x) => x.blobId).filter(Boolean) });
+  }
+  const ct = await C.times(); C.setTime(it.id, sig, it.upd || Date.now(), ct); await C.saveTimes();
   await db.putSong(song);
   return song;
 }
 
-/** Compositions reçues d'un partage : ajoutées ou mises à jour ; retirées si la personne ne les partage plus. */
+/** Compositions reçues : ajoutées ou mises à jour (y compris les miennes modifiées par d'autres) ;
+ *  retirées si leur propriétaire ne les partage plus. */
 async function syncSharedCompos(sh, index) {
   const got = index.compos || [];
   if (!got.length && !sh.managed) return 0;
   let list = (await db.allCompos()) || [];
+  const ct = await C.times();
   let n = 0;
   const ids = new Set(got.map((x) => x.id));
   if (sh.managed) {
-    const gone = list.filter((x) => x.sharedFrom?.folder === sh.folder && !ids.has(x.id));
+    const gone = list.filter((x) => x.sharedFrom && C.originOf(x.sharedFrom) === sh.folder && !ids.has(x.id));
     for (const x of gone) { await db.tombCompo(x.id); n++; }
     if (gone.length) list = list.filter((x) => !gone.includes(x));
   }
   for (const it of got) {
     const i = list.findIndex((x) => x.id === it.id);
     const loc = list[i];
-    if (loc && !loc.sharedFrom) continue; // c'est la mienne
-    if (loc && (loc.sharedFrom.upd || 0) >= it.upd) continue;
-    const c = { ...it.data, sharedFrom: { folder: sh.folder, upd: it.upd, at: Date.now(), from: sh.from || '' } };
+    const what = C.decide(it, loc, ct);
+    if (!what) continue;
+    const data = { ...it.data }; delete data.sharedFrom; delete data.sharedWith;
+    const sig = C.contentSig(data);
+    let c;
+    if (what === 'touch') c = { ...loc, sharedFrom: C.receivedMeta(it, sh, loc, sig) };
+    else if (what === 'owner') c = { ...data, ...(loc.sharedWith ? { sharedWith: loc.sharedWith } : {}) };
+    else c = { ...data, sharedFrom: C.receivedMeta(it, sh, loc, sig) };
+    if (what !== 'touch') C.setTime(it.id, sig, it.upd, ct);
     c.updatedAt = Math.max(it.upd || 0, Date.now());
     if (i >= 0) list[i] = c; else list.unshift(c);
     n++;
   }
-  if (n) await db.putCompos(list);
+  if (n) { await db.putCompos(list); await C.saveTimes(); }
   return n;
 }
 
@@ -103,16 +123,20 @@ export function checkShares({ force = false, onItem } = {}) {
         // partage choisi par l'administrateur : un morceau qu'il ne te partage plus disparaît de chez toi
         if (sh.managed) {
           const ids = new Set((index.songs || []).map((x) => x.id));
-          for (const loc of await db.allSongs()) if (loc.sharedFrom?.folder === sh.folder && !ids.has(loc.id)) { await db.deleteSong(loc.id); n++; }
+          for (const loc of await db.allSongs()) if (loc.sharedFrom && C.originOf(loc.sharedFrom) === sh.folder && !ids.has(loc.id)) { await db.deleteSong(loc.id); n++; }
         }
         n += await syncSharedCompos(sh, index);
+        const ct = await C.times();
         for (const it of index.songs || []) {
-          const st = await shareStatus(it);
-          if (st !== 'new' && st !== 'update') continue;
+          const local = await db.getSong(it.id);
+          const what = C.decide(it, local, ct);
+          if (!what) continue;
+          if (what === 'touch') { local.sharedFrom = C.receivedMeta(it, sh, local, C.contentSig(local), { bids: local.sharedFrom?.bids || (local.stems || []).map((x) => x.blobId).filter(Boolean) }); await db.putSongRaw(local); continue; }
           onItem?.(it);
-          try { await addShared(sh.folder, it); n++; } catch (e) { console.warn('[partage suivi]', it.title, e); }
+          try { await addShared(sh.folder, it, sh, what === 'owner' ? 'owner' : null); n++; } catch (e) { console.warn('[partage suivi]', it.title, e); }
         }
         sh.checked = Date.now();
+        await C.saveTimes();
       } catch (e) { console.warn('[partage suivi]', e); }
     }
     if (list.length) await db.set('shares', list);

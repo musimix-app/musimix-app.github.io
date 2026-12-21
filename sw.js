@@ -1,6 +1,6 @@
 // MusiMix — service worker : l'appli fonctionne hors ligne une fois ouverte.
 // Les morceaux sont stockés dans l'appareil (IndexedDB), pas dans ce cache.
-const VERSION = 'musimix-5.18.0';
+const VERSION = 'musimix-5.19.0';
 const SHELL = [
   './',
   'assets/fonts/Atkinson.ttf',
@@ -36,6 +36,7 @@ const SHELL = [
   'js/songs.js',
   'js/studio.js',
   'js/sync.js',
+  'js/collab.js',
   'js/levels.js',
   'js/tuner.js',
   'js/capo.js',
