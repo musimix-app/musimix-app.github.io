@@ -168,11 +168,12 @@ export class Studio extends EventTarget {
    * Envoie un audio au Studio et suit la préparation.
    * onProgress({ step, progress, message }) ; retourne le ZIP (File).
    */
-  async prepare(file, fields, onProgress, { signal } = {}) {
+  async prepare(file, fields, onProgress, { signal, ctx = null } = {}) {
     if (this.mode === 'bridge') await this.openBridge();
     const job = await this._submit(file, fields);
     const jobs = await db.get('jobs', []);
-    jobs.push({ id: job.id, title: fields.title || file.name, url: this.url, at: Date.now() });
+    // ctx : à quel morceau rendre le résultat si l'appli est fermée avant la fin (reprise à la réouverture)
+    jobs.push({ id: job.id, title: fields.title || file.name, url: this.url, at: Date.now(), ...(ctx ? { ctx } : {}) });
     await db.set('jobs', jobs);
     return this.follow(job.id, onProgress, { signal });
   }

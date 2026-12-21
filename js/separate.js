@@ -179,8 +179,13 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
   if (studio.info?.device === 'Processeur') return null;
   zip = await studio.prepare(file, fields, (st) => {
     onProgress({ progress: 0.02 + 0.88 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || (st.status === 'queued' ? 'en attente…' : 'préparation…')}` });
-  }, { signal });
+  }, { signal, ctx: { kind: 'sep', songId: song.id, srcId: src.id, pro, fq: fields.quality, keep } });
   onProgress({ progress: 0.92, message: 'Réception des pistes…' });
+  return applyStudioStems(song.id, src.id, zip, { pro, fq: fields.quality, keep });
+}
+
+/** Pistes renvoyées par le Studio : ajoutées au morceau comme nouvelle version séparée (avec sa qualité). */
+export async function applyStudioStems(songId, srcId, zip, { pro = true, fq = null, keep = true } = {}) {
   const files = await readZip(zip);
   const byName = new Map(files.map((f) => [f.name.split('/').pop(), f]));
   let meta = {};
@@ -196,10 +201,67 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
     out.push({ kind, blob: new Blob([b], { type }), name: `${k}.${ext}` });
   }
   if (!out.length) throw new Error('Le Studio n’a renvoyé aucune piste séparée.');
-  const fresh = await db.getSong(song.id);
-  await addSeparatedStems(fresh, out, src.id, `studio${pro && fields.quality !== 'fast' ? ' roformer' : ''}: ${meta.analysis?.notes?.match(/Séparation : ([^·]+)/)?.[1]?.trim() || 'Roformer + Demucs'}`, { keep, quality: !pro ? 'other' : fields.quality === 'pro' ? 'expert' : fields.quality });
+  const fresh = await db.getSong(songId);
+  if (!fresh) throw new Error('Le morceau a été supprimé entre-temps.');
+  const desc = meta.analysis?.notes?.match(/Séparation : ([^·]+)/)?.[1]?.trim() || '';
+  if (!fq) fq = studioQualityOf(desc); // reprise d'une ancienne tâche : la qualité se lit dans le compte rendu du Studio
+  if (/passages\)/.test(desc)) pro = true; // moteur Roformer du Studio : vraie qualité Max / Pro
+  await addSeparatedStems(fresh, out, srcId || fresh.stems.find((x) => !x.sep && x.blobId)?.id, `studio${pro && fq !== 'fast' ? ' roformer' : ''}: ${desc || 'Roformer + Demucs'}`, { keep, quality: !pro ? 'other' : fq === 'pro' ? 'expert' : fq });
   await db.putSong(fresh);
   return fresh;
+}
+
+/** Qualité d'une séparation Studio d'après son compte rendu (« … (4+2 passages) » = Pro). */
+export function studioQualityOf(desc = '') {
+  const m = desc.match(/\((\d+)\+(\d+) passages\)/);
+  if (m) return +m[1] >= 4 ? 'pro' : 'best';
+  if (/htdemucs_6s|RoFormer|Roformer/.test(desc)) return 'best';
+  return desc ? 'fast' : 'best';
+}
+
+/**
+ * Réparation (une fois) : avant la 5.22.1, une séparation du Studio terminée pendant que l'appli était fermée
+ * arrivait comme un NOUVEAU morceau (sans qualité affichée). On rattache ces pistes à leur morceau d'origine,
+ * comme une version séparée avec sa qualité (lue dans le compte rendu du Studio), puis on retire le doublon.
+ */
+export async function repairStudioDuplicates() {
+  const all = await db.allSongs();
+  const norm = (t) => (t || '').trim().toLowerCase();
+  const dups = all.filter((d) => d.source === 'studio' && !d.sharedFrom && /Séparation : /.test(d.analysis?.notes || '') && d.stems?.length && !d.stems.some((x) => x.sep || x.kind === 'mix'))
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  let n = 0;
+  for (const d of dups) {
+    const o = all.find((x) => x.id !== d.id && x.source !== 'studio' && !x.sharedFrom && norm(x.title) === norm(d.title)
+      && (x.stems || []).some((y) => y.blobId && !y.sep) && (!x.duration || !d.duration || Math.abs(x.duration - d.duration) < 2.5));
+    if (!o) continue;
+    try {
+      const fresh = await db.getSong(o.id);
+      const desc = d.analysis.notes.match(/Séparation : ([^·]+)/)?.[1]?.trim() || '';
+      const q = studioQualityOf(desc);
+      const out = [];
+      for (const st of d.stems) { const b = st.blobId && (await db.getBlob(st.blobId)); if (b) out.push({ kind: st.kind, blob: b, name: st.name }); }
+      if (!out.length) continue;
+      const src = fresh.stems.find((y) => !y.sep && y.blobId && y.kind === 'mix') || fresh.stems.find((y) => !y.sep && y.blobId);
+      await addSeparatedStems(fresh, out, src.id, `studio roformer: ${desc}`, { keep: true, quality: q === 'pro' ? 'expert' : q });
+      // l'analyse du Studio (accords, tempo, tonalité) si le morceau d'origine n'en avait pas encore
+      if (!fresh.doc?.lines?.some((l) => l.chords?.length) && d.doc?.lines?.length) fresh.doc = d.doc;
+      for (const k of ['key', 'bpm', 'beats', 'downbeats', 'detectedChords', 'analysis', 'peaks', 'lang']) {
+        const v = fresh[k];
+        if ((v == null || v === '' || (Array.isArray(v) && !v.length)) && d[k] != null) fresh[k] = d[k];
+      }
+      if (d.shared && !fresh.shared) fresh.shared = d.shared;
+      if (d.sharedWith) {
+        const w = fresh.sharedWith || {};
+        const u = (k) => [...new Set([...(w[k] || []), ...(d.sharedWith[k] || [])])];
+        fresh.sharedWith = { guests: u('guests'), people: u('people'), groups: u('groups') };
+      }
+      await db.putSong(fresh);
+      await db.deleteSong(d.id);
+      o.stems = fresh.stems; // pour un 2e doublon du même morceau
+      n++;
+    } catch (e) { console.warn('[réparation studio]', d.title, e); }
+  }
+  return n;
 }
 
 // ───────────────────────────── nettoyage de la voix (enregistrements live) ──
@@ -253,7 +315,14 @@ export async function cleanVoice(songId, { studio, onProgress = () => {}, signal
   const file = new File([blob], src.name || 'voix.opus', { type: blob.type || 'audio/ogg' });
   const zip = await studio.prepare(file, { title: song.title || '', mode: 'clean', only: 'clean' }, (st) => {
     onProgress({ progress: 0.02 + 0.93 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || 'nettoyage de la voix…'}` });
-  }, { signal });
+  }, { signal, ctx: { kind: 'clean', songId, srcId: src.id } });
+  const fresh = await applyCleanVoice(songId, src.id, zip);
+  onProgress({ progress: 1, message: 'Voix nettoyée' });
+  return fresh;
+}
+
+/** Voix nettoyée renvoyée par le Studio : ajoutée au mixage, l'ancienne voix coupée (pas effacée). */
+export async function applyCleanVoice(songId, srcId, zip) {
   const files = await readZip(zip);
   const byName = new Map(files.map((f) => [f.name.split('/').pop(), f]));
   let meta = {};
@@ -263,6 +332,8 @@ export async function cleanVoice(songId, { studio, onProgress = () => {}, signal
   const ext = (name.split('.').pop() || 'opus').toLowerCase();
   const out = new Blob([await f.blob()], { type: { opus: 'audio/ogg; codecs=opus', flac: 'audio/flac', wav: 'audio/wav' }[ext] || 'audio/ogg' });
   const fresh = await db.getSong(songId);
+  const src = fresh?.stems.find((x) => x.id === srcId);
+  if (!src) throw new Error('Le morceau ou sa voix a été supprimé entre-temps.');
   // une voix nettoyée précédente (de la même voix) est remplacée
   for (const old of fresh.stems.filter((x) => x.cleanOf === src.id)) { if (old.blobId) await db.deleteBlob(old.blobId).catch(() => {}); delete fresh.mix?.[old.id]; }
   fresh.stems = fresh.stems.filter((x) => x.cleanOf !== src.id);
@@ -274,6 +345,5 @@ export async function cleanVoice(songId, { studio, onProgress = () => {}, signal
   fresh.mix[id] = { vol: 1, pan: 0, solo: false, ...(fresh.mix[src.id] || {}), mute: false };
   fresh.mix[src.id] = { ...(fresh.mix[src.id] || { vol: 1, pan: 0 }), mute: true, solo: false };
   await db.putSong(fresh);
-  onProgress({ progress: 1, message: 'Voix nettoyée' });
   return fresh;
 }

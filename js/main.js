@@ -72,6 +72,13 @@ class App extends EventTarget {
     this.setupDrop();
     this.route();
     this.resumeJobs();
+    // doublons laissés par l'ancienne reprise des séparations du Studio : rattachés à leur morceau (une fois)
+    db.get('fix-studio-dups', 0).then(async (done) => {
+      if (done) return;
+      const n = await (await import('./separate.js')).repairStudioDuplicates();
+      await db.set('fix-studio-dups', 1);
+      if (n) { toast(`${n} séparation${n > 1 ? 's' : ''} du Studio rattachée${n > 1 ? 's' : ''} à ${n > 1 ? 'leurs morceaux' : 'son morceau'}`, 6000); if (this.view instanceof LibraryView) this.route(); }
+    }).catch((e) => console.warn('[réparation studio]', e));
     try {
       const rt = JSON.parse(sessionStorage.getItem('mm-retry') || 'null');
       sessionStorage.removeItem('mm-retry');
@@ -626,7 +633,7 @@ class App extends EventTarget {
         job.progress = s.progress ?? job.progress;
         job.message = s.message || stepLabel(s.step) || job.message;
         this.dispatchEvent(new Event('jobs'));
-      });
+      }, { ctx: { kind: 'import' } });
       job.message = 'Import dans la bibliothèque…';
       this.dispatchEvent(new Event('jobs'));
       const song = await importPack(zip);
@@ -880,9 +887,34 @@ class App extends EventTarget {
       this.jobs.set(key, job);
       this.dispatchEvent(new Event('jobs'));
       this.studio.follow(j.id, (s) => { job.progress = s.progress ?? 0; job.message = s.message || stepLabel(s.step); this.dispatchEvent(new Event('jobs')); })
-        .then(async (zip) => { const song = await importPack(zip); song.source = 'studio'; await db.putSong(song); toast(`Prêt : ${song.title}`); })
-        .catch(() => {})
+        .then((zip) => this.finishStudioJob(j, zip))
+        .catch((e) => console.warn('[studio] reprise', e))
         .finally(() => { this.jobs.delete(key); this.dispatchEvent(new Event('jobs')); if (this.view instanceof LibraryView) this.route(); });
+    }
+  }
+
+  /**
+   * Résultat d'une tâche du Studio terminée pendant que l'appli était fermée : rendu au bon morceau
+   * (séparation → nouvelle version de ses pistes, avec sa qualité ; voix nettoyée), ou nouveau morceau pour un import.
+   */
+  async finishStudioJob(j, zip) {
+    const S = await import('./separate.js');
+    let ctx = j.ctx;
+    if (!ctx) { // tâche lancée avant cette version : on retrouve le morceau par son titre
+      const t = (j.title || '').trim().toLowerCase();
+      const cand = (await db.allSongs()).filter((x) => (x.title || '').trim().toLowerCase() === t && x.source !== 'studio' && (x.stems || []).some((s) => s.blobId));
+      cand.sort((a, b) => (a.stems.some((s) => s.sep) ? 1 : 0) - (b.stems.some((s) => s.sep) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
+      if (cand[0]) ctx = { kind: 'sep', songId: cand[0].id };
+    }
+    if (ctx?.kind === 'sep') {
+      const s = await S.applyStudioStems(ctx.songId, ctx.srcId, zip, { pro: ctx.pro ?? !!this.studio.info?.pro, fq: ctx.fq || null, keep: ctx.keep !== false });
+      const q = s.stems.find((x) => x.sep)?.sep?.quality;
+      toast(`Pistes séparées${q ? ` (${SEP_NAMES[q] || q})` : ''} : ${s.title}`, 5000);
+    } else if (ctx?.kind === 'clean') {
+      const s = await S.applyCleanVoice(ctx.songId, ctx.srcId, zip);
+      toast(`Voix nettoyée : ${s.title}`, 5000);
+    } else {
+      const song = await importPack(zip); song.source = 'studio'; await db.putSong(song); toast(`Prêt : ${song.title}`);
     }
   }
 
