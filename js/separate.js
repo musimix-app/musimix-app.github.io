@@ -170,6 +170,7 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
   const file = new File([blob], src.name || 'morceau', { type: blob.type || 'audio/mpeg' });
   const pro = !!studio.info?.pro;
   const fields = { title: song.title || '', artist: song.artist || '', quality: quality === 'fast' ? 'fast' : quality === 'expert' && pro ? 'pro' : 'best', only: 'stems' };
+  const qName = { fast: 'Rapide', pro: 'Pro', best: 'Max' }[fields.quality]; // affiché du début à la fin
   let zip;
   try {
     if (studio.mode === 'bridge') await studio.openBridge();
@@ -178,7 +179,7 @@ async function separateWithStudio(studio, song, src, blob, { quality, keep, onPr
   // Studio sans carte graphique (PC AMD, Intel…) : l'appli sépare mieux elle-même, sur la carte, par le navigateur
   if (studio.info?.device === 'Processeur') return null;
   zip = await studio.prepare(file, fields, (st) => {
-    onProgress({ progress: 0.02 + 0.88 * Math.min(1, st.progress || 0), message: `Studio (PC) : ${st.message || (st.status === 'queued' ? 'en attente…' : 'préparation…')}` });
+    onProgress({ progress: 0.02 + 0.88 * Math.min(1, st.progress || 0), message: `Studio (PC) · ${qName} : ${st.message || (st.status === 'queued' ? 'en attente…' : 'préparation…')}` });
   }, { signal, ctx: { kind: 'sep', songId: song.id, srcId: src.id, pro, fq: fields.quality, keep } });
   onProgress({ progress: 0.92, message: 'Réception des pistes…' });
   return applyStudioStems(song.id, src.id, zip, { pro, fq: fields.quality, keep });

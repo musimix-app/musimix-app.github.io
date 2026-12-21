@@ -9,7 +9,7 @@ import { db } from './db.js';
 
 const DEFAULT_URL = 'http://localhost:8765';
 /** Dernière version du Studio publiée sur le site (téléchargement et mise à jour depuis l'appli). */
-export const STUDIO_LATEST = '1.3.0';
+export const STUDIO_LATEST = '1.3.1';
 export const newer = (a = '0', b = '0') => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
 export class Studio extends EventTarget {
