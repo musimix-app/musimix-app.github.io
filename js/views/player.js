@@ -3664,6 +3664,7 @@ export class PlayerView {
           this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(this.song) },
           this.app.isAdmin && { icon: 'upload', label: 'Importer mes prises de la R20…', action: () => this.importR20Takes() },
           { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(this.song) },
+          { icon: 'plus', label: 'Faire une copie (ma version)…', action: async () => { const c = await this.app.copySong(this.song); if (c && await confirmBox('Copie prête', `Ouvrir « ${c.title} » ?`, { ok: 'Ouvrir' })) this.app.go(`#/play/${c.id}`); } },
           { icon: 'users', label: 'Partager avec…', action: () => this.app.shareWithDialog(this.song) },
           { icon: 'upload', label: this.song.shared ? 'Ne plus partager par lien' : 'Partager par lien', action: () => this.app.toggleShare(this.song) },
           { icon: 'download', label: 'Télécharger le pack (ZIP)', action: async () => { toast('Préparation du pack…'); const { blob, name } = await exportPack(this.song); download(blob, name); } },

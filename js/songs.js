@@ -301,6 +301,8 @@ export async function duplicateSong(song, title) {
   copy.id = uid();
   copy.title = title || `${song.title} (copie)`;
   delete copy.shared; delete copy.calUndo; delete copy.sepVersions; // les versions gardées restent dans l'original
+  // une copie est à moi, indépendante : ni partagée, ni reçue (l'original reçu continue, lui, de se mettre à jour)
+  delete copy.sharedWith; delete copy.sharedFrom; copy.playCount = 0; delete copy.lastPlayedAt;
   const ids = new Map();
   for (const st of copy.stems) {
     if (!st.blobId) continue;

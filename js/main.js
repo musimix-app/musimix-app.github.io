@@ -934,6 +934,27 @@ class App extends EventTarget {
     }
   }
 
+  /** Copie personnelle d'un morceau : même contenu, pistes recopiées, pas partagée (pour garder ma version). */
+  async copySong(song) {
+    const d = dialog(`<form class="dlg" data-r="cp"><h2>Faire une copie</h2>
+      <p class="note">La copie est <b>à toi seul</b> : elle n’est pas partagée${song.sharedFrom || song.sharedWith || song.shared ? ' et ne bouge plus quand les autres modifient l’original' : ''}. Tu peux la modifier librement ; l’original ne change pas.</p>
+      <label class="field">Nom de la copie<input name="t" value="${esc(`${song.title || 'Morceau'} (ma version)`)}" required></label>
+      <div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Copier</button></div></form>`);
+    const form = d.el.querySelector('form');
+    form.addEventListener('submit', (ev) => { ev.preventDefault(); d.close('ok'); });
+    form.t.select();
+    if ((await d.done) !== 'ok') return null;
+    toast('Copie du morceau…', 60000);
+    try {
+      const { duplicateSong } = await import('./songs.js');
+      const fresh = (await db.getSong(song.id)) || song;
+      const copy = await duplicateSong(fresh, form.t.value.trim() || `${fresh.title} (ma version)`);
+      toast(`« ${copy.title} » ajouté à ta bibliothèque`, 5000);
+      if (this.view instanceof LibraryView) this.route();
+      return copy;
+    } catch (e) { toast(`Échec de la copie : ${e.message || e}`, 6000); return null; }
+  }
+
   /** Tout ce qui concerne la Zoom R20, au même endroit, dans l'ordre de la méthode conseillée. */
   r20Dialog() {
     const native = window.Capacitor?.isNativePlatform?.() && this.isAdmin;
