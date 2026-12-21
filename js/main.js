@@ -483,7 +483,23 @@ class App extends EventTarget {
   }
 
   /** Qualité de séparation selon l'appareil : Max sur ordinateur (avec carte graphique), Rapide sur tablette ou téléphone. */
+  /**
+   * Qualité de la séparation lancée à l'ajout d'un morceau (réglage « Séparation à l'ajout »).
+   * Auto : Pro par MusiMix Studio dès que le PC est joignable (la meilleure qualité), sinon Max sur cet appareil.
+   */
   async autoQuality() {
+    const pref = (await this.prefs())?.sepq || 'auto';
+    let studio = false;
+    try {
+      const { studioReady } = await import('./separate.js');
+      if (this.studio && !this.studio.needsBridge && this.studio.state !== 'online') await this.studio.check();
+      studio = studioReady(this.studio);
+    } catch { /* */ }
+    if (studio) {
+      if (pref === 'auto' || pref === 'expert') return this.studio.info?.pro ? 'expert' : 'best';
+      return pref;
+    }
+    if (pref === 'fast') return 'fast';
     if (isMobileDevice()) return 'fast';
     try { const m = await modelInfo('best'); return m.usable ? 'best' : 'fast'; } catch { return 'fast'; }
   }
@@ -1084,6 +1100,7 @@ class App extends EventTarget {
         <div class="group"><h2>Apparence</h2>
           <div class="opt-row"><span>Thème</span><span class="seg" data-g="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
           <div class="opt-row"><span>Instrument par défaut<br><small class="note">pour les nouveaux morceaux</small></span><span class="seg" data-g="instrument"><button data-v="guitar">Guitare</button><button data-v="ukulele">Ukulélé</button><button data-v="bass">Basse</button><button data-v="piano">Piano</button></span></div>
+          <div class="opt-row"><span>Séparation à l’ajout d’un morceau<br><small class="note">Auto : <b>Pro</b> par MusiMix Studio dès que le PC est joignable, sinon Max sur cet appareil</small></span><span class="seg" data-g="sepq"><button data-v="auto">Auto</button><button data-v="expert">Pro</button><button data-v="best">Max</button><button data-v="fast">Rapide</button></span></div>
         </div>
         <div class="group"><h2>Son</h2>
           <div class="opt-row"><span>Compensation de latence<br><small class="note">utile avec un casque ou une enceinte Bluetooth : avance les paroles</small></span>
@@ -1157,7 +1174,7 @@ class App extends EventTarget {
     })();
     if (this.isAdmin) import('./access.js').then(async (A) => { const d = await A.guestsDoc(); const b = el.querySelector('[data-r="guests-sum"]'); if (b) b.textContent = d.guests.length ? `${d.guests.length} invité${d.guests.length > 1 ? 's' : ''} · ${d.guests.filter((g) => g.status === 'suspended').length} suspendu${d.guests.filter((g) => g.status === 'suspended').length > 1 ? 's' : ''}` : 'Aucun invité pour l’instant.'; });
     const sync = () => {
-      el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || (g.dataset.g === 'theme' ? 'auto' : 'guitar')))));
+      el.querySelectorAll('[data-g]').forEach((g) => g.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (p[g.dataset.g] || ({ theme: 'auto', sepq: 'auto' }[g.dataset.g] || 'guitar')))));
       el.querySelector('[data-r="lat"]').textContent = `${p.latency || 0} ms`;
     };
     sync();
