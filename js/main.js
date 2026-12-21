@@ -1233,6 +1233,9 @@ class App extends EventTarget {
       const grp = f.getAll('grp').map(String);
       A.addMyInvite(email, name, grp);
       await A.addToOwnGroups(email, grp);
+      // groupes créés par d'autres dont je fais partie : la personne y entre aussi (même si elle est déjà sur MusiMix)
+      const own = new Set(A.ownGroups().map((x) => x.id)), h = await A.hashEmail(email);
+      for (const gid of grp) if (!own.has(gid)) A.addToGroup(gid, h);
       A.sendReport({ force: true });
       const link = await A.guestInviteLink();
       form.reset();
@@ -1254,7 +1257,8 @@ class App extends EventTarget {
     box.innerHTML = (mine.map((g) => `<div class="g-mine" data-gid="${esc(g.id)}"><div class="g-mine-h"><b>${esc(g.n)}</b> <small class="note">${g.m.length} personne${g.m.length > 1 ? 's' : ''}</small>
         <button type="button" class="btn ghost small" data-gm="ren">Renommer</button><button type="button" class="btn ghost small" data-gm="del">Supprimer</button></div>
         <div class="g-grp">${dir.people.filter((p) => p.h !== dir.me).map((p) => `<label class="check small"><input type="checkbox" data-gp="${esc(p.h)}" ${g.m.includes(p.h) ? 'checked' : ''}> ${esc(p.n)}</label>`).join('') || '<span class="note">Personne d’autre pour l’instant.</span>'}</div></div>`).join('')
-      + (others.length ? `<p class="note">Tu fais aussi partie de : ${others.map((g) => `<b>${esc(g.n)}</b> (${g.m.map(name).join(', ')})`).join(' · ')}</p>` : '')) || '<p class="note">Aucun groupe pour l’instant.</p>';
+      + (others.length ? `<p class="note">Tu fais aussi partie de ces groupes : tu peux y ajouter quelqu’un (seul le créateur du groupe peut en retirer).</p>${others.map((g) => { const pend = A.groupAdds().filter((x) => x.g === g.id).map((x) => x.h); return `<div class="g-mine" data-ogid="${esc(g.id)}"><div class="g-mine-h"><b>${esc(g.n)}</b> <small class="note">${g.m.length} personne${g.m.length > 1 ? 's' : ''}</small></div>
+        <div class="g-grp">${dir.people.filter((p) => p.h !== dir.me).map((p) => { const inG = g.m.includes(p.h), asked = pend.includes(p.h); return `<label class="check small"><input type="checkbox" data-ogp="${esc(p.h)}" ${inG || asked ? 'checked disabled' : ''}> ${esc(p.n)}${asked && !inG ? ' <small class="note">(ajout en cours)</small>' : ''}</label>`; }).join('') || '<span class="note">Personne d’autre pour l’instant.</span>'}</div></div>`; }).join('')}` : '')) || '<p class="note">Aucun groupe pour l’instant.</p>';
     if (form._b) return;
     form._b = true;
     const changed = () => { A.sendReport({ force: true }); this.renderMyGroups(el); };
@@ -1266,6 +1270,12 @@ class App extends EventTarget {
       form.reset(); toast(`Groupe « ${n} » créé : coche ses membres`); changed();
     });
     box.addEventListener('change', async (e) => {
+      const ocb = e.target.closest('[data-ogp]');
+      if (ocb && ocb.checked) {
+        const gid = ocb.closest('[data-ogid]').dataset.ogid, nm = ocb.closest('label').textContent.trim();
+        if (!(await confirmBox('Ajouter au groupe ?', `${nm} recevra tout ce qui est partagé avec ce groupe.`, { ok: 'Ajouter' }))) { ocb.checked = false; return; }
+        A.addToGroup(gid, ocb.dataset.ogp); toast('Ajout envoyé : il sera pris en compte à la prochaine synchro', 5000); changed(); return;
+      }
       const cb = e.target.closest('[data-gp]'); if (!cb) return;
       const g = A.ownGroups().find((x) => x.id === cb.closest('[data-gid]').dataset.gid); if (!g) return;
       g.m = cb.checked ? [...new Set([...g.m, cb.dataset.gp])] : g.m.filter((h) => h !== cb.dataset.gp);

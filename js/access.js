@@ -163,6 +163,14 @@ export async function addToOwnGroups(email, ids) {
   saveOwnGroups(l);
 }
 
+/** Invité : ajoute quelqu'un (déjà sur MusiMix) à un groupe dont il fait partie, même créé par un autre.
+ *  Envoyé dans le rapport ; l'administrateur l'applique une seule fois (s'il retire ensuite la personne, elle n'y revient pas). */
+export function groupAdds() { return state().gAdds || []; }
+export function addToGroup(gid, h) {
+  const st = state(), l = st.gAdds || [];
+  if (!l.some((x) => x.g === gid && x.h === h)) save({ ...st, gAdds: [...l, { g: gid, h, at: Date.now() }].slice(-200) });
+}
+
 /** Invité : les groupes dont il fait partie (pour y mettre directement les personnes qu'il invite). */
 export async function myGroups() {
   const st = state();
@@ -189,7 +197,7 @@ export async function sendReport({ force = false, list = null } = {}) {
     const body = await seal({
       email: st.email, by: st.sponsor || null, seen: Date.now(), o: st.out || null, msgs: (await db.get('outMsgs', [])).slice(-10),
       app: window.Capacitor?.isNativePlatform?.() ? 'android' : /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'ordinateur',
-      invites: myInvites(), groups: ownGroups(),
+      invites: myInvites(), groups: ownGroups(), adds: groupAdds(),
     }, list.key);
     await fetch(`${NTFY}/${list.topic}`, { method: 'POST', body });
     save({ ...state(), reported: Date.now() });
@@ -239,6 +247,20 @@ export async function readReports(doc) {
     }
     // les groupes créés par cet invité : il en choisit le nom et les membres (n'importe qui peut être dans plusieurs groupes)
     if (g && g.status === 'active' && Array.isArray(r.groups) && await applyGuestGroups(doc, g, r.groups)) changed = true;
+    // personnes qu'un membre ajoute à un groupe dont il fait partie (même créé par quelqu'un d'autre) : une seule fois chacune
+    if (g && g.status === 'active' && Array.isArray(r.adds)) {
+      const done = new Set(doc.groupAddsDone || []);
+      for (const a of r.adds.slice(-200)) {
+        const key = `${g.id}:${a.g}:${a.h}`;
+        if (done.has(key) || !(g.groups || []).includes(a.g) || !doc.groups.some((x) => x.id === a.g)) continue;
+        const who = doc.guests.find((x) => x.hash === a.h);
+        if (!who) continue; // pas encore sur MusiMix : on réessaiera au prochain rapport
+        done.add(key);
+        if (!(who.groups || []).includes(a.g)) who.groups = [...(who.groups || []), a.g];
+        changed = true;
+      }
+      doc.groupAddsDone = [...done].slice(-2000);
+    }
   }
   return changed;
 }
