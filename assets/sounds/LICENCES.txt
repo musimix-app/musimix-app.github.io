@@ -1,0 +1,14 @@
+Sons ajoutés le 22/12/2026 (préparés par tools/sounds-pack.py : micros mixés, sons raccourcis, justesse et niveaux ajustés, Ogg Opus)
+
+kit-studio      DRSKit v1.0, équipe DrumGizmo (Lars Muldjord, Bent Bisballe Nyeng), batterie de Jes Eiler / DRSDrums
+                Creative Commons Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/
+                https://github.com/sfzinstruments/DrumGizmo.DRSKit — https://drumgizmo.org
+kit-rock        MuldjordKit v1.0, Lars Muldjord — Creative Commons Attribution 4.0
+                https://github.com/sfzinstruments/DrumGizmo.MuldjordKit
+guitar-clean    Black And Green Guitars, Karoryfer Samples — CC0 1.0
+bass-jazz       Growlybass, Karoryfer Samples — CC0 1.0
+contrabass      Meatbass, Karoryfer Samples — CC0 1.0
+                https://github.com/sfzinstruments
+rhodes          jRhodes3d, Jeff Learman — Creative Commons Attribution
+                https://github.com/sfzinstruments/jlearman.jRhodes3d
+Autres sons : voir les crédits dans js/keys/sounds.js et OMNI84-LISEZMOI.txt.

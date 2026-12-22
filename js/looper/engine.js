@@ -11,7 +11,7 @@ export const COLORS = ['#fe50ad', '#ffaf1b', '#1cc0ca', '#7c6cff', '#3fbf6a', '#
 export const DRUM_STYLES = [['pop', 'Pop'], ['rock', 'Rock'], ['ballad', 'Ballade'], ['half', 'Demi-tempo'], ['funk', 'Funk'], ['shuffle', 'Shuffle'], ['bossa', 'Bossa'], ['reggae', 'Reggae'], ['waltz', 'Valse (3 temps)']];
 export const BASS_STYLES = [['roots', 'Fondamentales'], ['eighths', 'Croches (pop-rock)'], ['octaves', 'Octaves (disco)'], ['walk', 'Walking (jazz)']];
 export const PAD_SOUNDS = [['strings', 'Cordes'], ['pad', 'Nappe chaude'], ['choir', 'Chœur'], ['organ', 'Orgue'], ['epiano', 'Piano électrique'], ['polysynth', 'Synthé']];
-export const KITS = [['drums', 'Acoustique'], ['drums-linn', 'Années 80'], ['drums-cr78', 'Vintage'], ['drums-techno', 'Électro']];
+export const KITS = [['drums', 'Studio'], ['drums-rock', 'Rock'], ['drums-linn', 'Années 80'], ['drums-cr78', 'Vintage'], ['drums-techno', 'Électro']];
 
 const H8 = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], H16 = [...Array(16)].map((_, i) => i / 4), SW = [0, 0.67, 1, 1.67, 2, 2.67, 3, 3.67];
 const DRUMS = {

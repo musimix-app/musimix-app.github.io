@@ -9,7 +9,7 @@
 
 export const INSTRUMENTS = [
   { id: 'grand', name: 'Piano à queue (Yamaha C5)', group: 'Pianos', files: ['grand-v9', 'grand-v13', 'grand-v6', 'grand-v16', 'grand-v11', 'grand-v3', 'grand-v14', 'grand-v1', 'grand-rel'], gm: [0, 1, 2, 3], star: true },
-  { id: 'epiano', name: 'Piano électrique (Rhodes)', group: 'Pianos', files: ['epiano'], gm: [4] },
+  { id: 'epiano', name: 'Piano électrique (Rhodes)', group: 'Pianos', files: ['rhodes'], gm: [4] },
   { id: 'dx', name: 'Piano électrique FM', group: 'Pianos', files: ['dx'], gm: [5] },
   { id: 'harpsichord', name: 'Clavecin', group: 'Pianos', files: ['harpsichord'], gm: [6, 7] },
   { id: 'organ', name: 'Orgue Hammond', group: 'Orgues', files: ['organ'], gm: [16, 17, 18], sustain: true },
@@ -21,10 +21,10 @@ export const INSTRUMENTS = [
   { id: 'musicbox', name: 'Boîte à musique', group: 'Percussions', files: ['musicbox'], gm: [10] },
   { id: 'nylon', name: 'Guitare classique', group: 'Guitares', files: ['nylon'], gm: [24, 104, 105, 106, 107] },
   { id: 'steel', name: 'Guitare folk', group: 'Guitares', files: ['steel'], gm: [25] },
-  { id: 'eguitar', name: 'Guitare électrique', group: 'Guitares', files: ['eguitar'], gm: [26, 27, 28, 31] },
+  { id: 'eguitar', name: 'Guitare électrique', group: 'Guitares', files: ['guitar-clean', 'guitar-clean-2'], gm: [26, 27, 28, 31] },
   { id: 'distguitar', name: 'Guitare saturée', group: 'Guitares', files: ['distguitar'], gm: [29, 30] },
-  { id: 'abass', name: 'Contrebasse', group: 'Basses', files: ['abass'], gm: [32] },
-  { id: 'ebass', name: 'Basse électrique', group: 'Basses', files: ['ebass'], gm: [33, 34] },
+  { id: 'abass', name: 'Contrebasse', group: 'Basses', files: ['contrabass', 'contrabass-2'], gm: [32] },
+  { id: 'ebass', name: 'Basse électrique', group: 'Basses', files: ['bass-jazz', 'bass-jazz-2'], gm: [33, 34] },
   { id: 'fretless', name: 'Basse fretless', group: 'Basses', files: ['fretless'], gm: [35] },
   { id: 'slapbass', name: 'Basse slap', group: 'Basses', files: ['slapbass'], gm: [36, 37] },
   { id: 'violin', name: 'Violon', group: 'Cordes', files: ['violin'], gm: [40, 41, 110], sustain: true },
@@ -54,14 +54,15 @@ export const INSTRUMENTS = [
 ];
 
 export const DRUM_KITS = [
-  { id: 'drums', name: 'Batterie acoustique', group: 'Batteries', files: ['drums'] },
+  { id: 'drums', name: 'Batterie studio (jazz à rock)', group: 'Batteries', files: ['kit-studio', 'kit-studio-2'] },
+  { id: 'drums-rock', name: 'Batterie rock / métal', group: 'Batteries', files: ['kit-rock', 'kit-rock-2'] },
   { id: 'drums-techno', name: 'Boîte à rythmes techno', group: 'Batteries', files: ['drums-techno'] },
   { id: 'drums-linn', name: 'Boîte à rythmes années 80', group: 'Batteries', files: ['drums-linn'] },
   { id: 'drums-cr78', name: 'Boîte à rythmes vintage', group: 'Batteries', files: ['drums-cr78'] },
 ];
 
 
-export const CREDITS = 'Piano : Salamander Grand Piano V3 (Yamaha C5), Alexander Holm, CC BY 3.0. Guitares, basse, cordes, vents et cuivres : tonejs-instruments (Université de l’Iowa, Karoryfer, VSCO 2 Community), CC BY 3.0. Autres sons : MusyngKite (gleitz/midi-js-soundfonts), CC BY-SA 3.0. Batteries : Tone.js.';
+export const CREDITS = 'Piano : Salamander Grand Piano V3 (Yamaha C5), Alexander Holm, CC BY 3.0. Batterie studio : DRSKit, DrumGizmo (Lars Muldjord, Bent Bisballe Nyeng, Jes Eiler / DRSDrums), CC BY 4.0. Batterie rock : MuldjordKit, Lars Muldjord, CC BY 4.0 (micros mixés et sons raccourcis pour MusiMix). Guitare électrique, basse électrique et contrebasse : Karoryfer Samples, CC0. Piano électrique : jRhodes3d, Jeff Learman, CC BY. Guitares acoustiques, cordes, vents et cuivres : tonejs-instruments (Université de l’Iowa, Karoryfer, VSCO 2 Community), CC BY 3.0. Autres sons : MusyngKite (gleitz/midi-js-soundfonts), CC BY-SA 3.0. Boîtes à rythmes : Tone.js.';
 
 // Omnichord OM-84 : vrais enregistrements de Benjamin Dehli (Omni-84, licence GPL 3.0, avec son accord) —
 // cordes Voice1 (tremolo) / Voice2 (mellow), basse et batterie. Utilisés seulement par l'Omnichord.
@@ -122,7 +123,9 @@ export class SoundBank extends EventTarget {
     this.inst.set(id, inst);
     const p = (async () => {
       let done = 0;
-      for (const f of def.files) {
+      // appareil modeste (4 Go ou moins) : le premier fichier d'une batterie ou d'une guitare suffit (moins de variantes)
+      const files = navigator.deviceMemory <= 4 && /-2$/.test(def.files[1] || '') ? def.files.slice(0, 1) : def.files;
+      for (const f of files) {
         try {
           const [meta, buf] = await Promise.all([
             fetch(this.base + f + '.json').then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
@@ -131,7 +134,7 @@ export class SoundBank extends EventTarget {
           await inst.addPack(this.ctx, meta, buf);
         } catch (e) { console.warn('Son non chargé', f, e); inst.failed = true; }
         done++;
-        this.dispatchEvent(new CustomEvent('progress', { detail: { id, done, total: def.files.length } }));
+        this.dispatchEvent(new CustomEvent('progress', { detail: { id, done, total: files.length } }));
       }
       inst.complete = true;
       this.dispatchEvent(new CustomEvent('loaded', { detail: { id } }));
@@ -160,6 +163,7 @@ class Instrument {
     if (meta.drums) this.drumMap = meta.drums;
     const zones = await Promise.all((meta.zones || []).map(async (z) => ({ ...z, buffer: await dec(z.o, z.l) })));
     this.zones.push(...zones);
+    this._by = null;
     for (const r of meta.rel || []) this.rel.set(r.key, await dec(r.o, r.l));
     for (const [k, r] of Object.entries(meta.pedal || {})) this.pedal[k] = await dec(r.o, r.l);
   }
@@ -172,7 +176,12 @@ class Instrument {
       const s = kd * 100 + vd + Math.abs(pitch - z.root) * 0.01;
       if (s < bs) { bs = s; best = z; }
     }
-    return best;
+    // plusieurs prises de la même note : on alterne, deux notes répétées ne sont jamais identiques
+    if (best?.rr == null) return best;
+    const alt = this.zones.filter((z) => z.root === best.root && z.vlo === best.vlo);
+    if (alt.length < 2) return best;
+    const k = `${best.root}:${best.vlo}`, n = ((this._rr ||= {})[k] = ((this._rr[k] ?? Math.floor(Math.random() * alt.length)) + 1) % alt.length);
+    return alt[n];
   }
 
   /** Joue une note ; retourne la voix (pour l'arrêter). */
@@ -230,12 +239,29 @@ class Instrument {
 
   _drum(ctx, dest, pitch, vel, when) {
     const name = this.drumMap[pitch] || this.drumMap.default;
-    const z = this.zones.find((x) => x.name === name);
-    if (!z) return null;
+    const z0 = this.zones.find((x) => x.name === name);
+    if (!z0) return null;
+    const z = z0.pw ? this._layer(name, vel) : z0;
     const src = ctx.createBufferSource(); src.buffer = z.buffer;
     if (z.rate) src.playbackRate.value = z.rate;
-    const g = ctx.createGain(); g.gain.value = this.gain * (0.15 + 0.85 * vel);
+    const g = ctx.createGain(); g.gain.value = this.gain * (z.pw ? z.g * (0.12 + 0.88 * vel ** 1.2) : 0.15 + 0.85 * vel);
     src.connect(g).connect(dest); src.start(when);
-    return { src, g, pitch, vel, inst: this, end: when + z.buffer.duration, drum: true };
+    const voice = { src, g, pitch, vel, inst: this, end: when + z.buffer.duration, drum: true };
+    // charleston : fermer (ou le pied) étouffe le charleston ouvert, comme sur une vraie batterie
+    if (z.pw && name.startsWith('hh')) {
+      const open = (this._open ||= new WeakMap()), o = open.get(dest);
+      if (o && o.end > when) { try { o.g.gain.setTargetAtTime(0, when, 0.02); o.src.stop(Math.max(when, ctx.currentTime) + 0.2); } catch { /* */ } }
+      open.set(dest, name === 'hhopen' ? voice : null);
+    }
+    return voice;
+  }
+
+  /** Batterie enregistrée : la prise dont la force est la plus proche, en évitant de rejouer deux fois la même. */
+  _layer(name, vel) {
+    const by = (this._by ||= {}), L = (by[name] ||= { z: this.zones.filter((x) => x.name === name).sort((a, b) => a.pw - b.pw), last: -1 }), n = L.z.length;
+    let i = Math.max(0, Math.min(n - 1, Math.round(vel * n - 0.5 + (Math.random() - 0.5) * (n > 5 ? 1.6 : 0.6))));
+    if (i === L.last && n > 4) i += i === n - 1 ? -1 : i === 0 || Math.random() < 0.5 ? 1 : -1;
+    L.last = i;
+    return L.z[i];
   }
 }

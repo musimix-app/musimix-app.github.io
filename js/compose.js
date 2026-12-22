@@ -341,7 +341,7 @@ function pluck(t, midi, { dur = 1.6, vel = 0.5, tone = 'guitar', out = master })
   o1.start(t); o2.start(t); o1.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
 }
 
-const DRUM_NOTE = { kick: 36, snare: 38, rim: 37, hat: 42, open: 46, ride: 42 };
+const DRUM_NOTE = { kick: 36, snare: 38, rim: 37, hat: 42, open: 46, ride: 51 };
 function drum(t, kind, vel = 0.6) {
   const c = audio();
   // batterie échantillonnée (banque MusiMix) si elle est chargée

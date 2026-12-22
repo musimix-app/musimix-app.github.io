@@ -1,11 +1,12 @@
 // MusiMix — écran « Tablatures » : liste des fichiers (Guitar Pro et autres) et lecteur avec son propre son.
-// Rien à voir avec la bibliothèque audio : aucune piste, aucun calage. alphaTab dessine et joue la partition.
+// Rien à voir avec la bibliothèque audio : aucune piste, aucun calage. alphaTab dessine, MusiMix joue (tabs-player.js).
 
 import { db } from '../db.js';
 import { esc, icon, toast, dialog, openMenu, confirmBox, pickFiles, fmtTime } from '../ui.js';
 import { explain } from '../audio-core.js';
 import { loadAlphaTab } from '../score.js';
 import { getPart } from '../parts.js';
+import { TabPlayer, scoreEvents } from '../tabs-player.js';
 import { AT_BASE, TAB_ACCEPT, allTabs, getTab, putTab, deleteTab, addTabs, readTab } from '../tabs.js';
 
 const PROFILES = { tab: 'Tab', both: 'Default', score: 'Score' };
@@ -31,7 +32,7 @@ export class TabsView {
     this.closed = true;
     this.app.sync.removeEventListener('pulled', this._pull);
     if (this._key) document.removeEventListener('keydown', this._key);
-    try { this.api?.stop(); } catch { /* */ }
+    this.pl?.destroy(); this.pl = null;
     try { this.api?.destroy(); } catch { /* */ }
     this.api = null; this.el?.remove();
   }
@@ -137,7 +138,7 @@ export class TabsView {
   async openPlayer(tab) {
     this.tab = tab;
     const p = this.p = { layout: 'both', scale: innerWidth < 700 ? 0.8 : 1, ...prefs() };
-    this.mix = {}; this.speed = 1;
+    this.mix = {};
     this.el.className = 'view tabp';
     this.el.innerHTML = `
       <header class="topbar">
@@ -193,18 +194,24 @@ export class TabsView {
     const api = this.api = new AT.AlphaTabApi(this.el.querySelector('.tabp-sheet'), {
       core: { fontDirectory: AT_BASE + 'font/', scriptFile: AT_BASE + 'alphaTab.min.js', useWorkers: false },
       display: { staveProfile: AT.StaveProfile[PROFILES[this.profile()]], scale: this.p.scale, layoutMode: AT.LayoutMode.Page },
-      player: { playerMode: AT.PlayerMode.EnabledSynthesizer, soundFont: AT_BASE + 'soundfont/sonivox.sf3', enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: host, scrollMode: AT.ScrollMode.Continuous, scrollOffsetY: -30 },
+      // c'est MusiMix qui joue (tabs-player.js) ; alphaTab dessine et suit
+      player: { playerMode: AT.PlayerMode.EnabledExternalMedia, enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: host, scrollMode: AT.ScrollMode.Continuous, scrollOffsetY: -30 },
     });
-    api.error.on((e) => { console.warn('[tablature]', e); if (!this.ready) this.$('msg').textContent = `Tablature impossible à jouer : ${explain(e)}`; });
-    api.renderFinished.on(() => { this.$('msg').hidden = true; });
-    api.soundFontLoad?.on?.((e) => { if (e.total && !this.ready) { this.$('msg').hidden = false; this.$('msg').textContent = `Chargement des sons : ${Math.round((100 * e.loaded) / e.total)} %`; } });
-    api.playerReady.on(() => { this.ready = true; this.$('msg').hidden = true; this.el.querySelector('[data-a="play"]').disabled = false; });
-    api.playerStateChanged.on((e) => {
-      const on = this.playing = e.state === 1, b = this.el.querySelector('[data-a="play"]');
+    const data = scoreEvents(AT, score), pl = this.pl = new TabPlayer(data, score);
+    api.error.on((e) => { console.warn('[tablature]', e); if (!this.ready) this.$('msg').textContent = `Tablature impossible à afficher : ${explain(e)}`; });
+    api.renderFinished.on(() => { if (this.ready) this.$('msg').hidden = true; });
+    api.playerReady.on(() => this.attach());
+    api.midiLoaded.on(() => { this.syncBars(); this.onPos(); });
+    pl.addEventListener('state', () => {
+      const on = pl.playing, b = this.el.querySelector('[data-a="play"]');
       b.innerHTML = icon(on ? 'pause' : 'play'); b.setAttribute('aria-label', on ? 'Pause' : 'Lecture');
     });
-    api.playerPositionChanged.on((e) => this.onPos(e));
+    pl.addEventListener('pos', () => this.onPos());
+    pl.load((n, N) => { if (!this.closed && !this.ready) { this.$('msg').hidden = false; this.$('msg').textContent = `Chargement des sons : ${n} sur ${N}`; } })
+      .then(() => { if (this.closed) return; this.ready = true; this.$('msg').hidden = true; this.el.querySelector('[data-a="play"]').disabled = false; })
+      .catch((err) => { if (!this.closed) { this.$('msg').hidden = false; this.$('msg').textContent = explain(err); } });
     // boucle : deux touchers (première puis dernière mesure) ; glisser ferait défiler la page sur une tablette
+    host.addEventListener('pointerdown', () => { this._ptr = performance.now(); }, { capture: true, passive: true });
     api.beatMouseDown.on((bt) => { if (this.pick) setTimeout(() => this.pickBar(bt)); });
     api.renderScore(score, [this.cur]);
     this.renderTracks();
@@ -213,20 +220,44 @@ export class TabsView {
   /** Une batterie n'a pas de tablature : toujours en portée. */
   profile() { return this.kinds[this.cur] === 'drums' || !this.score.tracks[this.cur].staves.some((s) => s.isStringed) ? 'score' : this.p.layout; }
 
-  onPos(e) {
-    const now = performance.now();
-    this.end = e.endTime;
-    if (!this._drag) this.$('pos').value = e.endTime ? Math.round((1000 * e.currentTime) / e.endTime) : 0;
-    if (now - (this._pt || 0) < 80 && e.currentTime < e.endTime) return;
+  /** alphaTab suit notre horloge ; un toucher sur une note fait sauter la lecture. */
+  attach() {
+    const out = this.api.player?.output, pl = this.pl;
+    if (!out) return;
+    out.handler = {
+      get backingTrackDuration() { return pl.end * 1000; }, get playbackRate() { return 1; }, set playbackRate(v) { /* */ }, get masterVolume() { return 1; }, set masterVolume(v) { /* */ },
+      seekTo: (ms) => { if (performance.now() - (this._ptr || 0) < 800 && !this.pick) pl.seek(ms / 1000); }, play: () => {}, pause: () => {},
+    };
+    this.atOut = out; this.syncBars(); this.onPos();
+  }
+
+  /** Chaque mesure jouée (reprises comprises) posée sur son temps exact. */
+  syncBars() {
+    const AT = this.AT, M = AT.model, seen = new Map();
+    for (const mb of this.score.masterBars) mb.syncPoints = undefined;
+    for (const b of this.pl.data.bars) {
+      const a = new M.Automation(), d = new M.SyncPointData(), occ = seen.get(b.index) || 0;
+      seen.set(b.index, occ + 1);
+      a.type = M.AutomationType.SyncPoint; a.ratioPosition = 0; d.barOccurence = occ; d.millisecondOffset = b.t * 1000; a.syncPointValue = d; b.mb.addSyncPoint(a);
+    }
+    try { this.api.updateSyncPoints(); } catch (e) { console.warn('[tablature] suivi', e); }
+  }
+
+  onPos() {
+    const pl = this.pl, t = pl.position, now = performance.now();
+    try { this.atOut?.updatePosition(t * 1000); } catch { /* */ }
+    if (now - (this._pt || 0) < 80 && pl.playing) return;
     this._pt = now;
-    this.$('time').textContent = `${fmtTime(e.currentTime / 1000)} / ${fmtTime(e.endTime / 1000)}`;
-    const mbs = this.api?.tickCache?.masterBars, k = mbs?.findIndex((m) => e.currentTick < m.end) ?? -1, mb = mbs?.[k < 0 ? mbs.length - 1 : k];
-    if (mb) this.$('bar').textContent = `Mesure ${mb.masterBar.index + 1} / ${this.score.masterBars.length}`;
+    if (!this._drag) this.$('pos').value = Math.round((1000 * t) / pl.end);
+    this.$('time').textContent = `${fmtTime(t / pl.speed)} / ${fmtTime(pl.end / pl.speed)}`;
+    const B = pl.data.bars; let b = B[0];
+    for (const x of B) { if (x.t > t + 0.01) break; b = x; }
+    if (b) this.$('bar').textContent = `Mesure ${b.index + 1} / ${this.score.masterBars.length}`;
   }
 
   // ── pistes
   renderTracks() {
-    const T = this.score.tracks, M = (i) => (this.mix[i] ||= { v: 1, m: false, s: false });
+    const T = this.score.tracks, M = (i) => (this.mix[i] ||= { v: 1, m: this.pl.mix[i].m, s: this.pl.mix[i].s });
     this.$('tracks').innerHTML = T.map((t, i) => { const m = M(i); return `<div class="tabp-tr${i === this.cur ? ' on' : ''}" data-i="${i}">
         <button type="button" class="tabp-show" data-t="show" aria-pressed="${i === this.cur}"><b>${esc(t.name?.trim() || `Piste ${i + 1}`)}</b><small>${i === this.cur ? 'affichée' : 'afficher'}</small></button>
         <button type="button" class="tabp-ms${m.m ? ' on' : ''}" data-t="m" aria-pressed="${m.m}" aria-label="Couper" title="Couper">M</button><button type="button" class="tabp-ms${m.s ? ' on' : ''}" data-t="s" aria-pressed="${m.s}" aria-label="Seul" title="Seul">S</button>
@@ -251,10 +282,10 @@ export class TabsView {
   onPlayer(e) {
     const t = e.target.closest('[data-t]');
     if (t && t.tagName === 'BUTTON') {
-      const i = +t.closest('[data-i]').dataset.i, tr = [this.score.tracks[i]], m = this.mix[i];
+      const i = +t.closest('[data-i]').dataset.i, m = this.mix[i];
       if (t.dataset.t === 'show') { this.show(i); return; }
-      if (t.dataset.t === 'm') { m.m = !m.m; this.api.changeTrackMute(tr, m.m); }
-      if (t.dataset.t === 's') { m.s = !m.s; this.api.changeTrackSolo(tr, m.s); }
+      if (t.dataset.t === 'm') { m.m = !m.m; this.pl.setTrack(i, { m: m.m }); }
+      if (t.dataset.t === 's') { m.s = !m.s; this.pl.setTrack(i, { s: m.s }); }
       this.renderTracks(); return;
     }
     const l = e.target.closest('[data-lay]');
@@ -271,9 +302,9 @@ export class TabsView {
 
   onInput(e) {
     const x = e.target;
-    if (x.dataset.t === 'v') { const i = +x.closest('[data-i]').dataset.i; this.mix[i].v = +x.value; this.api.changeTrackVolume([this.score.tracks[i]], +x.value); }
-    if (x.dataset.r === 'speed' && this.api) { this.speed = +x.value; this.api.playbackSpeed = this.speed; }
-    if (x.dataset.r === 'pos' && this.api && this.end) { this._drag = true; clearTimeout(this._dt); this._dt = setTimeout(() => { this.api.timePosition = (+x.value / 1000) * this.end; this._drag = false; }, 120); }
+    if (x.dataset.t === 'v') { const i = +x.closest('[data-i]').dataset.i; this.mix[i].v = +x.value; this.pl.setTrack(i, { v: +x.value }); }
+    if (x.dataset.r === 'speed' && this.pl) this.pl.setSpeed(+x.value);
+    if (x.dataset.r === 'pos' && this.pl) { this._drag = true; clearTimeout(this._dt); this._dt = setTimeout(() => { this._drag = false; this.pl?.seek((+x.value / 1000) * this.pl.end); }, 120); }
   }
 
   pickBar(beat) {
@@ -282,31 +313,30 @@ export class TabsView {
     let a = this.from, z = { i, beat };
     if (z.i < a.i) [a, z] = [z, a];
     // reprises : le premier passage de la mesure de départ, puis la première fin qui suit
-    const M = this.api.tickCache.masterBars, k = M.findIndex((m) => m.masterBar.index === a.i), e = M.findIndex((m, j) => j >= k && m.masterBar.index === z.i);
+    const M = this.pl.data.bars, k = M.findIndex((m) => m.index === a.i), e = M.findIndex((m, j) => j >= k && m.index === z.i);
     if (k < 0 || e < 0) return;
     const first = (b) => b.voice.beats[0], last = (b) => b.voice.beats[b.voice.beats.length - 1];
     this.pick = 0; this.range = true;
-    this.api.playbackRange = Object.assign(new this.AT.synth.PlaybackRange(), { startTick: M[k].start, endTick: M[e].end });
+    this.pl.setRange({ a: M[k].t, b: M[e].e });
     this.api.highlightPlaybackRange(first(a.beat), last(z.beat));
-    this.api.tickPosition = M[k].start;
     toast(a.i === z.i ? `Mesure ${a.i + 1} en boucle` : `Mesures ${a.i + 1} à ${z.i + 1} en boucle`);
   }
 
-  setLoop(on) { this.api.isLooping = on; this.press('loop', on); }
+  setLoop(on) { this.pl.loop = on; this.press('loop', on); }
   press(a, on) { const b = this.el.querySelector(`[data-a="${a}"]`); b.classList.toggle('changed', on); b.setAttribute('aria-pressed', on); }
 
   act(a, b) {
     if (a === 'back') { this.app.go('#/tabs'); return; }
     if (a === 'menu') { openMenu(b, [this.api && { icon: 'pdf', label: 'Imprimer ou enregistrer en PDF', action: () => this.api.print() }, ...this.actions(this.tab, async () => { const s = this.el.querySelector('.song-title'); s.innerHTML = `<b>${esc(this.tab.title)}</b><span>${esc(this.tab.artist || '')}</span>`; })]); return; }
     if (!this.api) return;
-    if (a === 'play' && this.ready) this.api.playPause();
-    if (a === 'start') { this.api.stop(); this.el.querySelector('.tabp-score').scrollTo({ top: 0 }); }
-    if (a === 'metro') { const on = !this.api.metronomeVolume; this.api.metronomeVolume = on ? 1 : 0; this.press('metro', on); }
-    if (a === 'count') { const on = !this.api.countInVolume; this.api.countInVolume = on ? 1 : 0; this.press('count', on); }
+    if (a === 'play' && this.ready) this.pl.toggle();
+    if (a === 'start') { this.pl.pause(); this.pl.seek(this.pl.startAt()); this.el.querySelector('.tabp-score').scrollTo({ top: 0 }); }
+    if (a === 'metro') { const on = this.pl.metro = !this.pl.metro; this.press('metro', on); }
+    if (a === 'count') { const on = this.pl.count = !this.pl.count; this.press('count', on); }
     if (a === 'loop') {
-      const on = !this.api.isLooping; this.setLoop(on);
+      const on = !this.pl.loop; this.setLoop(on);
       this.pick = on ? 1 : 0;
-      if (!on && this.range) { this.range = false; this.api.playbackRange = null; this.api.clearPlaybackRangeHighlight(); }
+      if (!on && this.range) { this.range = false; this.pl.setRange(null); this.api.clearPlaybackRangeHighlight(); }
       toast(on ? 'Boucle : touche la première mesure du passage (sinon tout le morceau se répète)' : 'Boucle coupée', on ? 8000 : 2000);
     }
     if (a === 'tracks') this.el.classList.toggle('rail-on');

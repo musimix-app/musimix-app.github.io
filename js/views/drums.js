@@ -159,37 +159,13 @@ function noteKey(b, road) { return `${b.label}#${road.blocks.filter((x) => x.lab
 
 // ─────────────────────────────────────────────────────────── sons du kit ──
 
-let noise = null;
-function noiseOf(ctx) {
-  if (noise) return noise;
-  noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-  const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  return noise;
-}
+/** Batterie choisie dans « Mon kit » (retenue sur l'appareil, servie aussi aux tablatures). */
+export const kitSounds = () => (LS('mmx-kit-sounds', 'drums') === 'drums-rock' ? 'drums-rock' : 'drums');
 
-/** Joue un élément. Peaux et charleston fermé : banque MusiMix ; cymbales et charleston ouvert : synthèse. */
+/** Joue un élément avec la batterie enregistrée : la force de frappe change la prise, pas seulement le volume. */
 export function playPad(ctx, dest, lane, vel, when, open = false) {
-  const def = LANES.find((l) => l.id === lane);
-  const cym = lane === 'crash' || lane === 'ride' || (lane === 'hihat' && open);
-  if (!cym) {
-    const inst = sharedBank().get('drums');
-    return inst?.zones?.length ? inst.noteOn(ctx, dest, def.gm, vel, when) : null;
-  }
-  const dur = lane === 'crash' ? 1.6 : lane === 'ride' ? 0.9 : 0.35, lv = vel * (lane === 'crash' ? 0.4 : lane === 'ride' ? 0.2 : 0.28);
-  const g = ctx.createGain(), hp = ctx.createBiquadFilter(), n = ctx.createBufferSource();
-  hp.type = 'highpass'; hp.frequency.value = lane === 'crash' ? 4200 : 6500;
-  g.gain.setValueAtTime(lv, when); g.gain.exponentialRampToValueAtTime(0.0005, when + dur);
-  n.buffer = noiseOf(ctx); n.connect(hp); hp.connect(g); g.connect(dest);
-  n.start(when, Math.random()); n.stop(when + dur);
-  const oscs = [];
-  // partiels inharmoniques : le « métal » de la cymbale
-  for (const f of lane === 'ride' ? [3140, 4210, 5230, 6870] : [2510, 3460, 4370, 5790]) {
-    const o = ctx.createOscillator(), og = ctx.createGain();
-    o.type = 'square'; o.frequency.value = f; og.gain.value = lane === 'ride' ? 0.16 : 0.07;
-    o.connect(og).connect(hp); o.start(when); o.stop(when + dur); oscs.push(o);
-  }
-  n.onended = () => { try { g.disconnect(); hp.disconnect(); } catch { /* */ } };
-  return { src: n, g, oscs };
+  const bank = sharedBank(), inst = bank.ready(kitSounds()) ? bank.get(kitSounds()) : bank.get('drums');
+  return inst?.zones?.length ? inst.noteOn(ctx, dest, open ? 46 : LANES.find((l) => l.id === lane).gm, vel, when) : null;
 }
 
 // ─────────────────────────────────────────────────────────── kit ──
@@ -239,7 +215,7 @@ export class KitView {
     for (const [k, f] of Object.entries(this._ev)) this.pl.engine.addEventListener(k, f);
     this.ro = new ResizeObserver(() => this.size()); this.ro.observe(this.cv.parentNode);
     this.size(); this.paintBar(); this.renderClick();
-    sharedBank().load('drums').catch(() => {});
+    sharedBank().load(kitSounds()).catch(() => {});
     midi.addEventListener('raw', this._raw); midi.addEventListener('devices', this._dev);
     midi.raw = true;
     this.loop();
@@ -393,6 +369,7 @@ export class KitView {
     const d = dialog(`<div class="dlg kit-setup"><h2>Mon kit</h2>
       <p>Les batteries courantes sont reconnues toutes seules. Si un élément tombe dans la mauvaise colonne, apprends-le à MusiMix.</p>
       <div class="kit-learn"><b data-r="ask">Frappe chaque élément quand son nom s’affiche.</b><div class="kit-learn-b"><button type="button" class="btn small" data-s="go">Apprendre mon kit</button><button type="button" class="btn small ghost" data-s="skip" hidden>Passer</button><button type="button" class="btn small ghost" data-s="std">Réglage standard</button></div></div>
+      <div class="opt-row"><span>Son de la batterie</span><span class="seg">${[['drums', 'Studio'], ['drums-rock', 'Rock']].map(([k, l]) => `<button type="button" data-snd="${k}" class="${kitSounds() === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
       <div class="opt-row"><span>Décalage des frappes<br><small class="note">si MusiMix te voit toujours en retard ou en avance</small></span><span class="stepper"><button type="button" data-s="-">−</button><output data-r="off"></output><button type="button" data-s="+">+</button></span></div>
       <button type="button" class="btn small ghost" data-s="auto"${this._lastDts?.length >= 16 ? '' : ' disabled'}>Caler d’après mon dernier passage</button>
       <p class="note">${this._lastDts?.length >= 16 ? 'Joue bien au clic avant de t’en servir : l’écart moyen de tes frappes devient le zéro.' : 'Pour caler tout seul : joue d’abord au moins 16 frappes bien sur le clic.'}</p>
@@ -409,6 +386,12 @@ export class KitView {
     };
     off();
     d.el.addEventListener('click', (e) => {
+      const snd = e.target.closest('[data-snd]')?.dataset.snd;
+      if (snd) {
+        setLS('mmx-kit-sounds', snd); d.el.querySelectorAll('[data-snd]').forEach((b) => b.classList.toggle('on', b.dataset.snd === snd));
+        const c = sharedContext();
+        sharedBank().load(snd).then(() => { const t = c.currentTime + 0.05; [['kick', 0], ['hihat', 0.25], ['snare', 0.5], ['hihat', 0.75], ['crash', 1]].forEach(([l, x]) => playPad(c, c.destination, l, 0.8, t + x)); });
+      }
       const k = e.target.closest('[data-s]')?.dataset.s;
       if (k === '-' || k === '+') setOff(this.offset + (k === '+' ? 5 : -5));
       if (k === 'std') { this.map = {}; for (const x of Object.keys(map)) delete map[x]; saveKitMap(null); q('[data-r="ask"]').textContent = 'Réglage standard remis.'; }
