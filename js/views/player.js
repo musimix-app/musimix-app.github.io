@@ -139,7 +139,7 @@ export class PlayerView {
     document.querySelector('.drop-mark')?.remove();
     document.removeEventListener('keydown', this._onKey);
     this.engine.removeEventListener('time', this._onTime);
-    for (const [ev, fn] of Object.entries(this._engineH || {})) this.engine.removeEventListener(ev, fn);
+    for (const [ev, fn] of Object.entries({ ...(this._engineH || {}), ...(this._hints || {}) })) this.engine.removeEventListener(ev, fn);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('mmx-mic-free', this._onMicFree);
     clearTimeout(this.autoNext);
@@ -1005,15 +1005,27 @@ export class PlayerView {
 
   // ─────────────────────────────────────────────────────────── audio ──
 
+  /** Ce que le lecteur dit quand il ne peut pas jouer tout de suite. */
+  audioHints() {
+    if (this._hints) return; const e = this.engine;
+    this._hints = { waiting: () => toast('Le son se prépare, la lecture part dès qu’il est prêt…', 4000), noaudio: () => { if (this.song.stems.length) toast('L’audio de ce morceau n’est pas encore sur cet appareil. Reste connecté à Internet, puis touche « Actualiser » sur l’accueil.', 8000); } };
+    for (const k in this._hints) e.addEventListener(k, this._hints[k]);
+  }
+
   async loadAudio() {
     const s = this.song;
-    const stems = [];
+    let stems = [], missing = 0;
+    this.engine.loading = true; // « lecture » touchée pendant le chargement : partira dès que c'est prêt
+    this.audioHints();
     for (const st of s.stems) {
-      const blob = st.url ? null : await db.getBlob(st.blobId);
-      if (!blob && !st.url) continue;
+      const blob = st.url ? null : await db.getBlob(st.blobId).catch(() => null);
+      if (!blob && !st.url) { missing++; continue; }
       const m = s.mix[st.id] || {};
-      stems.push({ id: st.id, kind: st.kind, label: st.label, blob, url: st.url, vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo, pan: m.pan || 0, fx: m.fx || null });
+      stems.push({ id: st.id, blobId: st.blobId, kind: st.kind, label: st.label, blob, url: st.url, vol: m.vol ?? 1, mute: !!m.mute, solo: !!m.solo, pan: m.pan || 0, fx: m.fx || null });
     }
+    this.engine.missing = missing;
+    const dur0 = this.el.querySelector('[data-r="dur"]'); if (dur0 && s.duration) dur0.textContent = fmtTime(s.duration);
+    try { const { appleEngine, playable } = await import('../apple-audio.js'); if (appleEngine()) stems = await playable(s.id, stems, (i, n) => toast(i < n ? `Préparation du son pour cet appareil : piste ${i + 1} sur ${n}… (la première fois seulement)` : 'Le son est prêt', i < n ? 60000 : 2000)); } catch (e) { console.warn('[iPhone]', e); }
     this.engine.setFxInfo({ key: songKey(s), bpm: s.bpm || null });
     await this.engine.load(stems, { duration: s.duration });
     this.engine.setFxInfo(this.fxInfo());

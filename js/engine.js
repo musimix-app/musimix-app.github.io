@@ -48,8 +48,17 @@ export class Engine extends EventTarget {
         ? this.ctx.audioWorklet.addModule(new URL('./fx-worklet.js', import.meta.url)).then(() => true, (e) => { console.warn('Effets avancés indisponibles', e); return false; })
         : Promise.resolve(false);
     }
-    if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch { /* geste requis */ } }
+    // iPhone : hors d'un toucher, resume() ne répond jamais. On n'attend donc pas plus d'un instant, et le prochain toucher ouvre le son.
+    if (this.ctx.state !== 'running') { this._openOnTouch(); await soon(this.ctx.resume(), 300); }
     return this.ctx;
+  }
+
+  /** Ouvre la sortie audio au prochain toucher de l'écran (ou à la prochaine touche). */
+  _openOnTouch() {
+    if (this._touchOn) return; this._touchOn = true;
+    const EV = ['pointerup', 'touchend', 'click', 'keydown'], go = () => { if (this.ctx?.state !== 'running') this.ctx?.resume().catch(() => {}); if (this.ctx?.state === 'running') off(); };
+    const off = () => { this._touchOn = false; for (const k of EV) document.removeEventListener(k, go, true); };
+    for (const k of EV) document.addEventListener(k, go, true);
   }
 
   async _initPitch() {
@@ -72,9 +81,10 @@ export class Engine extends EventTarget {
   /** stems : [{ id, kind, label, url | blob }] */
   async load(stems, { duration = 0 } = {}) {
     this.unload();
+    this._wantPlay = false; this.loading = true;
     await this.ensureContext();
     this.duration = duration || 0;
-    const fxWorklet = await this._fxReady;
+    const fxWorklet = (await soon(this._fxReady, 4000)) === true;
     const loads = stems.map((st) => new Promise((resolve) => {
       const el = new Audio();
       el.preload = 'auto';
@@ -106,8 +116,9 @@ export class Engine extends EventTarget {
     }));
     await Promise.all(loads);
     this._applyGains();
-    this._raw = 0; this._est = 0;
+    this._raw = 0; this._est = 0; this.loading = false;
     this.dispatchEvent(new Event('loaded'));
+    if (this._wantPlay) { this._wantPlay = false; this.play(); }
   }
 
   unload() {
@@ -182,7 +193,8 @@ export class Engine extends EventTarget {
 
   /** Lance la lecture. Les play() partent tout de suite (dans le geste de l'utilisateur : obligatoire sur iPhone). */
   async play() {
-    if (!this.tracks.length) return;
+    if (this.loading) { this._wantPlay = true; if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); this.dispatchEvent(new Event('waiting')); return; }
+    if (!this.tracks.length) { this.dispatchEvent(new Event('noaudio')); return; }
     if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     const t = this.currentTime;
     if (this.duration && t >= this.duration - 0.05) this._setAll(0);
@@ -496,6 +508,9 @@ export class Engine extends EventTarget {
     return this.play();
   }
 }
+
+/** Attend p, mais pas plus de ms. */
+function soon(p, ms) { return Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, ms))]); }
 
 function setPreservesPitch(el) {
   el.preservesPitch = true;

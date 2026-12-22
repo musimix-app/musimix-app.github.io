@@ -1,0 +1,2 @@
+ogg-opus-decoder 1.7.5 — Ethan Halsall — licence MIT — https://github.com/eshaz/wasm-audio-decoders
+Contient libopus (Xiph.Org et contributeurs), licence BSD à trois clauses — https://opus-codec.org/license/
