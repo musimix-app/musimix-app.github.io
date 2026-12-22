@@ -1543,7 +1543,7 @@ class App extends EventTarget {
     if (!doc.guests.length) { if (await confirmBox('Aucun invité', 'Ajoute d’abord tes invités (Réglages → Invités).', { ok: 'Ouvrir les invités' })) this.guestsDialog(); return; }
     const w = song.sharedWith || { guests: [], groups: [] };
     const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(opts.title)} »</h2>
-      <p class="note">${opts.what} arrive tout seul chez les personnes cochées ; décoche pour le retirer de chez elles. Chacun peut le modifier : les changements arrivent chez tout le monde. Un nouveau membre d’un groupe reçoit d’office tout ce qui est partagé avec ce groupe.</p>
+      <p class="note">${opts.what} arrive tout seul chez les personnes cochées ; décoche pour le retirer de chez elles. Toi seul peux le modifier ; les autres peuvent en faire leur propre version. Un nouveau membre d’un groupe reçoit d’office tout ce qui est partagé avec ce groupe.</p>
       ${doc.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${doc.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${g.id}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name)} <small class="note">(${doc.guests.filter((x) => (x.groups || []).includes(g.id)).length})</small></label>`).join('')}</div>` : ''}
       <h3 class="prep-h">Invités</h3><div class="sw-l">${doc.guests.map((g) => `<label class="check"><input type="checkbox" name="gu" value="${g.id}" ${(w.guests || []).includes(g.id) ? 'checked' : ''}> ${esc(g.name || g.email)}${g.status === 'suspended' ? ' <small class="note">(suspendu)</small>' : ''}</label>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);
@@ -1567,7 +1567,7 @@ class App extends EventTarget {
     if (!people.length) { toast('Personne d’autre pour l’instant : invite quelqu’un dans les Réglages', 5000); return; }
     const w = song.sharedWith || {};
     const d = dialog(`<form method="dialog" class="dlg sw-d"><h2>Partager « ${esc(opts.title)} »</h2>
-      <p class="note">${opts.what} arrive tout seul chez les personnes cochées, à leur prochaine ouverture de MusiMix. Décoche pour le retirer de chez elles. Chacun peut le modifier : les changements arrivent chez tout le monde.</p>
+      <p class="note">${opts.what} arrive tout seul chez les personnes cochées, à leur prochaine ouverture de MusiMix. Décoche pour le retirer de chez elles. Toi seul peux le modifier ; les autres peuvent en faire leur propre version.</p>
       ${dir.groups.length ? `<h3 class="prep-h">Groupes</h3><div class="sw-l">${dir.groups.map((g) => `<label class="check"><input type="checkbox" name="gr" value="${esc(g.id)}" ${(w.groups || []).includes(g.id) ? 'checked' : ''}> ${esc(g.n)} <small class="note">(${g.m.length})</small></label>`).join('')}</div>` : ''}
       <h3 class="prep-h">Personnes</h3><div class="sw-l">${people.map((p) => `<label class="check"><input type="checkbox" name="pe" value="${esc(p.h)}" ${(w.people || []).includes(p.h) ? 'checked' : ''}> ${esc(p.n)}</label>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn primary" data-close="ok">Enregistrer</button></div></form>`);

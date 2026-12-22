@@ -6,8 +6,8 @@ import { esc, icon, toast, dialog, openMenu, confirmBox, pickFiles, fmtTime } fr
 import { explain } from '../audio-core.js';
 import { loadAlphaTab } from '../score.js';
 import { getPart } from '../parts.js';
-import { TabPlayer, scoreEvents } from '../tabs-player.js';
-import { AT_BASE, TAB_ACCEPT, allTabs, getTab, putTab, deleteTab, addTabs, readTab } from '../tabs.js';
+import { TabPlayer, scoreEvents, soundChoices } from '../tabs-player.js';
+import { AT_BASE, TAB_ACCEPT, allTabs, getTab, putTab, deleteTab, addTabs, readTab, copyTab, isShared } from '../tabs.js';
 
 const PROFILES = { tab: 'Tab', both: 'Default', score: 'Score' };
 const PREFS = 'mmx-tabs';
@@ -50,9 +50,10 @@ export class TabsView {
     this.el.querySelector('[data-r="q"]').addEventListener('input', (e) => { this.q = e.target.value; this.renderList(); });
     this.el.addEventListener('click', (e) => this.onList(e));
     await this.reload();
+    import('./shared.js').then((m) => m.checkShares()).then((n) => { if (n && !this.closed && !this.tab) this.reload(); }).catch(() => {}); // tablatures que d'autres me partagent
   }
 
-  async reload() { this.tabs = await allTabs(); if (this.el && !this.closed) this.renderList(); }
+  async reload() { this.tabs = (await allTabs()).filter((t) => !t.hidden); if (this.el && !this.closed) this.renderList(); }
 
   renderList() {
     const box = this.el.querySelector('[data-r="list"]');
@@ -68,8 +69,9 @@ export class TabsView {
     }
     const list = this.tabs.filter((t) => words.every((w) => norm(`${t.title} ${t.artist} ${t.tracks?.join(' ')} ${t.fmt}`).includes(w)));
     box.innerHTML = list.length ? `<ul class="songs">${list.map((t) => `<li class="song-row tab-row" data-id="${esc(t.id)}">
-        <button type="button" class="t tab-open" data-a="open"><b>${esc(t.title)}</b><span>${esc([t.artist, (t.tracks || []).slice(0, 4).join(', ') + (t.tracks?.length > 4 ? `… (${t.tracks.length} pistes)` : '')].filter(Boolean).join(' · '))}</span></button>
+        <button type="button" class="t tab-open" data-a="open"><b>${esc(t.title)}${t.sharedFrom ? ' <i class="shared-tag">reçue</i>' : isShared(t) ? ' <i class="shared-tag">partagée</i>' : ''}</b><span>${esc([t.sharedFrom?.from && `De ${t.sharedFrom.from}`, t.artist, (t.tracks || []).slice(0, 4).join(', ') + (t.tracks?.length > 4 ? `… (${t.tracks.length} pistes)` : '')].filter(Boolean).join(' · '))}</span></button>
         <span class="tab-fmt">${esc(t.fmt || '')}</span>
+        ${t.sharedFrom ? '<span></span>' : `<button class="icon-btn" data-a="share" title="Choisir avec qui partager" aria-label="Partager ${esc(t.title)} avec…">${icon('users')}</button>`}
         <button class="icon-btn" data-a="more" aria-label="Actions pour ${esc(t.title)}">${icon('more')}</button></li>`).join('')}</ul>
       <p class="tab-paste"><button class="linklike" data-a="paste">Coller une tablature en texte</button></p>` : '<div class="empty"><p>Rien ne correspond à cette recherche.</p></div>';
   }
@@ -82,15 +84,25 @@ export class TabsView {
     if (a === 'open') this.app.go('#/tabs/' + id);
     if (a === 'add') this.handleFiles(await pickFiles({ accept: this.anyFile() ? '' : TAB_ACCEPT }));
     if (a === 'paste') this.paste();
+    if (a === 'share') this.share(this.tabs.find((x) => x.id === id), () => this.reload());
     if (a === 'more') { const t = this.tabs.find((x) => x.id === id); openMenu(b, this.actions(t, () => this.reload())); }
   }
 
   /** Téléphones et tablettes : ils ne connaissent pas « .gp5 » et grisent ces fichiers ; on laisse tout choisir. */
   anyFile() { return /Android|iPhone|iPad|Macintosh.*Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); }
 
+  /** Privée, ou partagée avec des invités et des groupes (mêmes cases que pour les morceaux). */
+  async share(t, after) {
+    await this.app.shareWithDialog(t, { title: t.title, what: 'La tablature', load: async () => ({ ...((await getTab(t.id)) || t) }), store: putTab });
+    if (!this.closed) after?.();
+  }
+
   actions(t, after) {
+    const mine = !t.sharedFrom;
     return [
-      { icon: 'edit', label: 'Titre et artiste…', action: async () => {
+      mine && { icon: 'users', label: `Partager avec…${isShared(t) ? ' (partagée)' : ''}`, action: () => this.share(t, after) },
+      !mine && { icon: 'edit', label: 'En faire ma version', action: async () => { try { const c = await copyTab(t); toast(`« ${c.title} » : à toi, privée`, 4000); this.app.go('#/tabs/' + c.id); } catch (e) { toast(explain(e), 5000); } } },
+      mine && { icon: 'edit', label: 'Titre et artiste…', action: async () => {
         const { done } = dialog(`<form class="dlg"><h2>Titre et artiste</h2><label class="field">Titre<input name="t" value="${esc(t.title)}" required></label><label class="field">Artiste<input name="a" value="${esc(t.artist)}"></label><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`, {
           onOpen: (d, close) => d.querySelector('form').addEventListener('submit', (ev) => { ev.preventDefault(); close({ title: ev.target.t.value.trim(), artist: ev.target.a.value.trim() }); }) });
         const r = await done;
@@ -101,11 +113,14 @@ export class TabsView {
         if (!blob) { toast('Fichier pas encore reçu sur cet appareil'); return; }
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = t.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       } },
-      { icon: 'trash', label: 'Supprimer', danger: true, action: async () => {
-        if (!(await confirmBox('Supprimer cette tablature ?', `« ${t.title} » sera supprimée de tous tes appareils.`, { ok: 'Supprimer', danger: true }))) return;
+      !mine && { icon: 'trash', label: 'Retirer de ma liste', danger: true, action: async () => {
+        await putTab({ ...((await getTab(t.id)) || t), hidden: true }); toast('Retirée de ta liste'); if (this.tab) this.app.go('#/tabs'); else after?.();
+      } },
+      mine && { icon: 'trash', label: 'Supprimer', danger: true, action: async () => {
+        if (!(await confirmBox('Supprimer cette tablature ?', `« ${t.title} » sera supprimée de tous tes appareils${isShared(t) ? ' et de chez les personnes à qui tu l’as partagée' : ''}.`, { ok: 'Supprimer', danger: true }))) return;
         await deleteTab(t.id); toast('Tablature supprimée'); if (this.tab) this.app.go('#/tabs'); else after?.();
       } },
-    ];
+    ].filter(Boolean);
   }
 
   /** Fichiers choisis ou déposés sur l'écran. */
@@ -197,7 +212,7 @@ export class TabsView {
       // c'est MusiMix qui joue (tabs-player.js) ; alphaTab dessine et suit
       player: { playerMode: AT.PlayerMode.EnabledExternalMedia, enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: host, scrollMode: AT.ScrollMode.Continuous, scrollOffsetY: -30 },
     });
-    const data = scoreEvents(AT, score), pl = this.pl = new TabPlayer(data, score);
+    const data = scoreEvents(AT, score), pl = this.pl = new TabPlayer(data, score, this.tab.sounds);
     api.error.on((e) => { console.warn('[tablature]', e); if (!this.ready) this.$('msg').textContent = `Tablature impossible à afficher : ${explain(e)}`; });
     api.renderFinished.on(() => { if (this.ready) this.$('msg').hidden = true; });
     api.playerReady.on(() => this.attach());
@@ -261,7 +276,27 @@ export class TabsView {
     this.$('tracks').innerHTML = T.map((t, i) => { const m = M(i); return `<div class="tabp-tr${i === this.cur ? ' on' : ''}" data-i="${i}">
         <button type="button" class="tabp-show" data-t="show" aria-pressed="${i === this.cur}"><b>${esc(t.name?.trim() || `Piste ${i + 1}`)}</b><small>${i === this.cur ? 'affichée' : 'afficher'}</small></button>
         <button type="button" class="tabp-ms${m.m ? ' on' : ''}" data-t="m" aria-pressed="${m.m}" aria-label="Couper" title="Couper">M</button><button type="button" class="tabp-ms${m.s ? ' on' : ''}" data-t="s" aria-pressed="${m.s}" aria-label="Seul" title="Seul">S</button>
+        ${this.soundSelect(i, t)}
         <input type="range" min="0" max="1.5" step="0.05" value="${m.v}" data-t="v" aria-label="Volume de ${esc(t.name || `la piste ${i + 1}`)}"></div>`; }).join('');
+  }
+
+  /** Choix du son d'une piste : celui du fichier, ou n'importe quel son de la banque. */
+  soundSelect(i, t) {
+    const groups = soundChoices(this.pl.mix[i].drum), all = groups.flatMap((g) => g.items), cur = this.tab.sounds?.[i], own = all.find((x) => x.id === this.pl.fileSound(i));
+    const opt = (x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`;
+    return `<select class="sel-sm tabp-snd" data-t="snd" aria-label="Son de ${esc(t.name?.trim() || `la piste ${i + 1}`)}"><option value="">D’origine : ${esc(own?.name || 'son du fichier')}</option>${groups.map((g) => `<optgroup label="${esc(g.group)}">${g.items.map(opt).join('')}</optgroup>`).join('')}</select>`;
+  }
+
+  async setSound(i, id, sel) {
+    const before = this.pl.mix[i].pick || '', slow = setTimeout(() => toast('Chargement du son…', 10000), 400);
+    try {
+      if (!(await this.pl.setSound(i, id || null)) || this.closed) return;
+      clearTimeout(slow); toast(`Son changé : ${sel.selectedOptions[0].textContent}`, 1800);
+      // gardé avec la tablature, donc aussi sur les autres appareils
+      const tab = (await getTab(this.tab.id)) || this.tab, s = { ...tab.sounds };
+      if (id) s[i] = id; else delete s[i];
+      tab.sounds = s; this.tab = tab; await putTab(tab);
+    } catch (err) { if (!this.closed) { sel.value = before; toast(explain(err), 5000); } } finally { clearTimeout(slow); }
   }
 
   show(i) {
@@ -303,6 +338,7 @@ export class TabsView {
   onInput(e) {
     const x = e.target;
     if (x.dataset.t === 'v') { const i = +x.closest('[data-i]').dataset.i; this.mix[i].v = +x.value; this.pl.setTrack(i, { v: +x.value }); }
+    if (x.dataset.t === 'snd') this.setSound(+x.closest('[data-i]').dataset.i, x.value, x);
     if (x.dataset.r === 'speed' && this.pl) this.pl.setSpeed(+x.value);
     if (x.dataset.r === 'pos' && this.pl) { this._drag = true; clearTimeout(this._dt); this._dt = setTimeout(() => { this._drag = false; this.pl?.seek((+x.value / 1000) * this.pl.end); }, 120); }
   }

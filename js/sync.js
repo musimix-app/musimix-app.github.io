@@ -593,6 +593,9 @@ export class Sync extends EventTarget {
     // compositions (atelier Composer) partagées : petites, envoyées dans la liste (index.json) de chaque dossier
     const allCompos = (await db.allCompos()) || [];
     const compos = allCompos.filter((x) => !x.sharedFrom && (x.sharedWith?.guests?.length || x.sharedWith?.people?.length || x.sharedWith?.groups?.length));
+    // tablatures partagées : la fiche dans la liste, le fichier rangé avec les pistes
+    const T = await import('./tabs.js');
+    const tabs = (await T.allTabs()).filter(T.isShared);
     const { isAdminEmail, hashEmail, recipients } = await import('./access.js');
     const admin = isAdminEmail(this.conf.email);
     // édition partagée : les copies reçues que j'ai modifiées repartent vers le propriétaire et tous ceux qui les ont
@@ -639,6 +642,8 @@ export class Sync extends EventTarget {
       for (const x of fwdSongs) for (const h of x.sharedFrom.aud || []) if (h !== dir.me) { if (!byH.has(h)) byH.set(h, []); byH.get(h).push(x); }
       for (const x of fwdCompos) for (const h of x.sharedFrom.aud || []) if (h !== dir.me) { if (!byHc.has(h)) byHc.set(h, []); byHc.get(h).push(x); if (!byH.has(h)) byH.set(h, []); }
     }
+    const byHt = new Map();
+    if (!admin) for (const x of tabs) for (const h of A.recipientHashes(x, dir)) { if (!byHt.has(h)) byHt.set(h, []); byHt.get(h).push(x); if (!byH.has(h)) byH.set(h, []); }
     // qui a chaque élément (pour que chacun sache à qui renvoyer ses modifications)
     const audOf = (x) => {
       if (x.sharedFrom) return x.sharedFrom.aud || [];
@@ -656,7 +661,7 @@ export class Sync extends EventTarget {
           const who = dir.people.find((x) => x.h === h)?.n || 'un invité';
           outF[h] = found || await this.makePublicFolder(`MusiMix – pour ${who}`, { musimixTo: h });
         }
-        outTargets.push({ folder: outF[h], list: byH.get(h) || [], compos: byHc.get(h) || [] });
+        outTargets.push({ folder: outF[h], list: byH.get(h) || [], compos: byHc.get(h) || [], tabs: byHt.get(h) || [] });
       }
       const c0 = this.conf; c0.outF = outF; lsSet(c0);
       if (A.setOut(folder)) A.sendReport({ force: true });
@@ -670,10 +675,10 @@ export class Sync extends EventTarget {
     if (docChanged) { gdoc.updatedAt = Date.now(); await db.set('guests', gdoc); this.again = true; }
     const targets = [{ folder, list: pub, main: true }];
     const toG = (x, g) => (x.sharedFrom ? (x.sharedFrom.aud || []).includes(g.hash) : recipients(x, gdoc).some((r) => r.id === g.id));
-    for (const g of guests) if (g.share) targets.push({ folder: g.share, list: [...songs.filter((x) => !x.sharedFrom), ...fwdSongs].filter((x) => toG(x, g)), compos: [...compos, ...fwdCompos].filter((x) => toG(x, g)) });
+    for (const g of guests) if (g.share) targets.push({ folder: g.share, list: [...songs.filter((x) => !x.sharedFrom), ...fwdSongs].filter((x) => toG(x, g)), compos: [...compos, ...fwdCompos].filter((x) => toG(x, g)), tabs: tabs.filter((x) => toG(x, g)) });
     targets.push(...outTargets);
     const all = new Map();
-    for (const t of targets) for (const x of t.list) all.set(x.id, x);
+    for (const t of targets) { for (const x of t.list) all.set(x.id, x); for (const x of t.tabs || []) all.set('tab:' + x.id, { title: x.title, stems: [{ blobId: x.blobId }] }); }
 
     const files = await this.listAll(folder);
     const rAudio = new Map();
@@ -718,8 +723,9 @@ export class Sync extends EventTarget {
           ...(x.score?.blobId && rAudio.has(x.score.blobId) ? { score: { bid: x.score.blobId, file: rAudio.get(x.score.blobId) } } : {}) }))
           .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'fr')),
         compos: (t.compos || []).map((x) => { const { sharedWith: _w, sharedFrom: _f, ...data } = x; return { id: x.id, name: x.name, upd: C.ctime(x, ct), sig: C.contentSig(x), own: !x.sharedFrom, aud: audOf(x), data }; }),
+        tabs: (t.tabs || []).filter((x) => rAudio.has(x.blobId)).map((x) => ({ id: x.id, title: x.title, artist: x.artist, tracks: x.tracks, fmt: x.fmt, name: x.name, sounds: x.sounds || {}, upd: x.updatedAt || 0, bid: x.blobId, file: rAudio.get(x.blobId) })),
       };
-      const sig = JSON.stringify([index.songs.map((x) => [x.id, x.upd, x.sig, x.title, x.artist, x.stems.length, x.score?.bid || '', (x.aud || []).join()]), index.compos.map((x) => [x.id, x.upd, x.sig, x.aud.join()])]);
+      const sig = JSON.stringify([index.songs.map((x) => [x.id, x.upd, x.sig, x.title, x.artist, x.stems.length, x.score?.bid || '', (x.aud || []).join()]), index.compos.map((x) => [x.id, x.upd, x.sig, x.aud.join()]), index.tabs.map((x) => [x.id, x.upd, x.file])]);
       if (!rIndex || sigs[t.folder] !== sig) {
         await this.putSmall({ fileId: rIndex?.id, name: 'index.json', folder: t.folder, appProperties: { kind: 'index' }, data: JSON.stringify({ ...index, at: Date.now() }) });
         sigs[t.folder] = sig;

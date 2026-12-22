@@ -128,6 +128,7 @@ export function checkShares({ force = false, onItem } = {}) {
           for (const loc of await db.allSongs()) if (loc.sharedFrom && C.originOf(loc.sharedFrom) === sh.folder && !ids.has(loc.id)) { await db.deleteSong(loc.id); n++; }
         }
         n += await syncSharedCompos(sh, index);
+        n += await (await import('../tabs.js')).receiveTabs(sh, index, (id) => fetchShareFile(id, 'blob'));
         const ct = await C.times();
         for (const it of index.songs || []) {
           const local = await db.getSong(it.id);

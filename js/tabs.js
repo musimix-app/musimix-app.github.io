@@ -1,7 +1,8 @@
 // MusiMix — Tablatures : bibliothèque de fichiers de tablature, indépendante des morceaux avec audio.
 // Lus tels quels par alphaTab : Guitar Pro 3 à 8 (.gp3 .gp4 .gp5 .gpx .gp), MusicXML (.musicxml .xml .mxl),
 // Capella (.capx), alphaTex. Convertis à l'ouverture : MIDI et tablatures en texte (tabs-convert.js).
-// Fiche : { id, title, artist, tracks: [noms], fmt, name (fichier), blobId, addedAt, updatedAt }.
+// Fiche : { id, title, artist, tracks: [noms], fmt, name (fichier), blobId, addedAt, updatedAt,
+//   sounds: { piste: son choisi }, sharedWith (mes destinataires ; absent = privée), sharedFrom (reçue), hidden (reçue, retirée de ma liste) }.
 
 import { db, dbEvents, uid } from './db.js';
 import { loadAlphaTab, AT_BASE } from './score.js';
@@ -22,6 +23,40 @@ export async function putTab(tab) {
   const list = await allTabs(), i = list.findIndex((t) => t.id === tab.id);
   if (i >= 0) list[i] = tab; else list.unshift(tab);
   await db.set(KEY, list); changed();
+}
+
+/** Une copie à moi d'une tablature reçue : indépendante, modifiable, privée. */
+export async function copyTab(t) {
+  const blob = await db.getBlob(t.blobId);
+  if (!blob) throw new Error('le fichier n’est pas encore arrivé sur cet appareil');
+  const { sharedFrom: _f, sharedWith: _w, hidden: _h, ...c } = t;
+  Object.assign(c, { id: uid(), title: `${t.title} (ma version)`, addedAt: Date.now(), blobId: await db.putBlob(new Blob([blob], { type: blob.type })) });
+  await putTab(c); return c;
+}
+
+export const isShared = (t) => !t.sharedFrom && ['guests', 'people', 'groups'].some((k) => t.sharedWith?.[k]?.length);
+
+/** Tablatures reçues d'un partage suivi : ajoutées, mises à jour, ou retirées si leur propriétaire ne les partage plus.
+ *  getFile(id) : télécharge un fichier du partage. */
+export async function receiveTabs(sh, index, getFile) {
+  if (!Array.isArray(index.tabs)) return 0; // l'autre personne a une version de MusiMix qui ne partage pas encore les tablatures
+  const ids = new Set(index.tabs.map((x) => x.id));
+  let n = 0;
+  if (sh.managed) for (const t of await allTabs()) if (t.sharedFrom?.folder === sh.folder && !ids.has(t.id)) { await deleteTab(t.id); n++; }
+  for (const it of index.tabs) {
+    const loc = await getTab(it.id);
+    if (loc && (!loc.sharedFrom || (loc.sharedFrom.upd || 0) >= it.upd)) continue; // la mienne, ou déjà à jour
+    try {
+      if (!(await db.getBlob(it.bid))) await db.putBlob(await getFile(it.file), it.bid);
+      const { id, title, artist, tracks, fmt, name, sounds } = it;
+      const mine = loc && JSON.stringify(loc.sounds || {}) !== JSON.stringify(loc.sharedFrom.sounds || {}); // sons que j'ai choisis moi-même : gardés
+      await putTab({ id, title, artist, tracks, fmt, name, blobId: it.bid, addedAt: loc?.addedAt || Date.now(), ...(loc?.hidden ? { hidden: true } : {}),
+        sounds: mine ? loc.sounds : sounds || {}, sharedFrom: { folder: sh.folder, from: loc?.sharedFrom.from || sh.from || '', upd: it.upd, sounds: sounds || {} } });
+      if (loc && loc.blobId !== it.bid) await db.deleteBlob(loc.blobId).catch(() => {});
+      n++;
+    } catch (e) { console.warn('[tablature reçue]', it.title, e); }
+  }
+  return n;
 }
 
 export async function deleteTab(id) {

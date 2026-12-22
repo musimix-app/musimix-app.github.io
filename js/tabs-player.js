@@ -1,7 +1,56 @@
 // MusiMix — tablatures : lecture avec la banque de sons MusiMix (vrais enregistrements), à la place du petit
 // synthétiseur d'alphaTab. alphaTab calcule les notes (nuances, bends, glissés, étouffés, reprises…), MusiMix les joue.
 
-import { sharedBank, instrumentForProgram } from './keys/sounds.js';
+import { sharedBank, instrumentForProgram, INSTRUMENTS, DRUM_KITS } from './keys/sounds.js';
+
+/** Styles de guitare électrique : la vraie guitare claire de la banque, passée dans un ampli ou un effet. */
+export const STYLES = [
+  { id: 'eguitar:jazz', name: 'Électrique jazz (feutrée)' },
+  { id: 'eguitar:chorus', name: 'Électrique avec chorus' },
+  { id: 'eguitar:crunch', name: 'Électrique crunch (blues, rock)' },
+  { id: 'eguitar:lead', name: 'Électrique solo (saturée, écho)' },
+];
+const bankId = (snd) => snd.split(':')[0];
+
+/** Sons proposés pour une piste : [{ group, items: [{ id, name }] }]. */
+export function soundChoices(drum) {
+  if (drum) return [{ group: 'Batteries', items: DRUM_KITS }];
+  const G = new Map();
+  for (const i of INSTRUMENTS) (G.get(i.group) || G.set(i.group, []).get(i.group)).push(i);
+  G.get('Guitares').push(...STYLES);
+  // guitares et basses d'abord : c'est ce qu'on change le plus sur une tablature
+  return [...G].map(([group, items]) => ({ group, items })).sort((a, b) => ['Basses', 'Guitares'].indexOf(b.group) - ['Basses', 'Guitares'].indexOf(a.group));
+}
+const known = (id, drum) => soundChoices(drum).some((g) => g.items.some((i) => i.id === id));
+
+/** Branche l'effet d'un style entre `a` et `b` ; retourne de quoi l'arrêter. */
+function styleFx(c, style, a, b) {
+  const N = [], osc = [], add = (n) => (N.push(n), n);
+  const gain = (v) => { const g = add(c.createGain()); g.gain.value = v; return g; };
+  const eq = (type, f, q = 0.7, db = 0) => { const n = add(c.createBiquadFilter()); n.type = type; n.frequency.value = f; n.Q.value = q; n.gain.value = db; return n; };
+  const chain = (...x) => { x.reduce((p, n) => (p.connect(n), n)); return x[x.length - 1]; };
+  const amp = (k) => { // lampe : écrête en douceur, un peu plus d'un côté que de l'autre
+    const n = add(c.createWaveShaper()), y = new Float32Array(2049);
+    for (let i = 0; i < y.length; i++) { const x = (i / 1024 - 1) * k; y[i] = Math.tanh(x + 0.18) - Math.tanh(0.18); }
+    n.curve = y; n.oversample = '4x'; return n;
+  };
+  if (style === 'jazz') chain(a, eq('lowshelf', 220, 0.7, 2.5), eq('lowpass', 1700, 0.6), gain(0.92), b);
+  else if (style === 'chorus') {
+    chain(a, gain(0.6), b);
+    for (const [t, f, p] of [[0.012, 0.7, -0.8], [0.017, 0.93, 0.8]]) {
+      const d = add(c.createDelay(0.1)), o = c.createOscillator(), m = gain(0.0022), s = add(c.createStereoPanner());
+      d.delayTime.value = t; o.frequency.value = f; o.connect(m).connect(d.delayTime); o.start(); osc.push(o); s.pan.value = p;
+      chain(a, d, gain(0.41), s, b);
+    }
+  } else if (style === 'crunch') chain(a, eq('highpass', 110), gain(1), amp(9), eq('highpass', 70), eq('peaking', 2400, 0.8, 3), eq('lowpass', 4600, 0.8), eq('lowpass', 5600, 0.6), gain(0.16), b);
+  else if (style === 'lead') {
+    const o = chain(a, eq('highpass', 140), eq('peaking', 800, 0.7, 5), gain(1), amp(40), eq('highpass', 90), eq('lowpass', 4200, 0.8), eq('lowpass', 5200, 0.6), gain(0.105));
+    o.connect(b);
+    const d = add(c.createDelay(1)), fb = gain(0.32), w = gain(0.24); d.delayTime.value = 0.36;
+    o.connect(d).connect(w).connect(b); chain(d, eq('lowpass', 2600), fb, d);
+  } else a.connect(b);
+  return () => { for (const o of osc) o.stop(); a.disconnect(); for (const n of N) n.disconnect(); };
+}
 
 const lower = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].t < t) lo = m + 1; else hi = m; } return lo; };
 
@@ -54,7 +103,8 @@ function room(ctx) {
 }
 
 export class TabPlayer extends EventTarget {
-  constructor(data, score) {
+  /** picks : { n° de piste : son choisi } ; sans choix, le son demandé par le fichier. */
+  constructor(data, score, picks = {}) {
     super();
     this.data = data;
     this.speed = 1; this.playing = false; this.pos = 0; this.loop = false; this.range = null; this.metro = false; this.count = false;
@@ -70,11 +120,45 @@ export class TabPlayer extends EventTarget {
       if (p) { p.pan.value = Math.max(-1, Math.min(1, ((i.balance ?? 8) - 8) / 8)); g.connect(p); }
       const o = p || g, s = c.createGain(); s.gain.value = bass ? 0.03 : t.staves[0]?.isPercussion ? 0.1 : 0.16;
       o.connect(this.out); o.connect(s).connect(this.rev);
-      const dist = i.program === 29 || i.program === 30; // guitare saturée : enregistrée plus fort que les autres
-      return { g, base: ((i.volume ?? 13) / 13) ** 1.4 * (dist ? 0.6 : 1), v: 1, m: !!i.isMute, s: !!i.isSolo };
+      return { g, in: c.createGain(), base: ((i.volume ?? 13) / 13) ** 1.4, v: 1, m: !!i.isMute, s: !!i.isSolo };
+    });
+    this.mix.forEach((x, i) => {
+      x.drum = !!score.tracks[i].staves[0]?.isPercussion; x.prog = score.tracks[i].playbackInfo.program;
+      this.usePick(i, known(picks[i], x.drum) ? picks[i] : null);
     });
     this.applyMix();
-    this.ids = [...new Set(data.notes.map((n) => (n.drum ? this.kit : instrumentForProgram(n.prog))))];
+  }
+
+  /** Son demandé par le fichier pour une piste. */
+  fileSound(i) { const x = this.mix[i]; return x.drum ? this.kit : instrumentForProgram(x.prog); }
+  sound(n) { const x = this.mix[n.tr]; return n.drum ? (x?.drum && x.pick) || this.kit : (!x?.drum && x?.pick) || instrumentForProgram(n.prog); }
+  get ids() { return [...new Set(this.data.notes.map((n) => bankId(this.sound(n))))]; }
+
+  usePick(i, id) {
+    const x = this.mix[i];
+    x.pick = id || null; x.off?.(); x.off = styleFx(this.ctx, (id || '').split(':')[1], x.in, x.g);
+  }
+
+  /** Change le son d'une piste, même en pleine lecture : l'ancien continue jusqu'à ce que le nouveau soit chargé. */
+  async setSound(i, id) {
+    const x = this.mix[i], tok = x.tok = {}, bank = sharedBank(), want = id ? [bankId(id)] : [...new Set(this.data.notes.filter((n) => n.tr === i).map((n) => (n.drum ? this.kit : instrumentForProgram(n.prog))))];
+    await this.fetchSounds(want);
+    if (x.tok !== tok || this.dead) return false; // un autre choix est passé devant
+    if (!want.every((k) => bank.ready(k))) throw new Error('Son non chargé : vérifie la connexion (première fois seulement).');
+    this.usePick(i, id); return true;
+  }
+
+  /** Attend les premières notes de chaque son (le reste continue d'arriver). */
+  async fetchSounds(ids, tick = () => {}) {
+    const bank = sharedBank();
+    for (const id of ids) if (!bank.ready(id) && bank.get(id)?.complete) bank.loading.delete(id); // échec précédent : on réessaie
+    const all = Promise.all(ids.map((id) => bank.load(id).catch(() => null)));
+    tick();
+    for (;;) {
+      const done = await Promise.race([all.then(() => true), new Promise((r) => setTimeout(r, 200))]);
+      tick();
+      if (done || ids.every((id) => bank.ready(id))) return;
+    }
   }
 
   get kit() { try { return localStorage.getItem('mmx-kit-sounds') === 'drums-rock' ? 'drums-rock' : 'drums'; } catch { return 'drums'; } }
@@ -82,15 +166,9 @@ export class TabPlayer extends EventTarget {
 
   /** Charge les sons ; prêt dès que chaque instrument a ses premières notes. */
   async load(onProgress = () => {}) {
-    const bank = sharedBank(), all = Promise.all(this.ids.map((id) => bank.load(id).catch(() => null)));
-    const tick = () => onProgress(this.ids.filter((id) => bank.ready(id)).length, this.ids.length);
-    tick();
-    for (;;) {
-      const done = await Promise.race([all.then(() => true), new Promise((r) => setTimeout(r, 200))]);
-      tick();
-      if (done || this.ids.every((id) => bank.ready(id))) break;
-    }
-    if (this.ids.length && !this.ids.some((id) => bank.ready(id))) throw new Error('Sons non chargés : vérifie la connexion (première fois seulement).');
+    const bank = sharedBank(), ids = this.ids;
+    await this.fetchSounds(ids, () => onProgress(ids.filter((id) => bank.ready(id)).length, ids.length));
+    if (ids.length && !ids.some((id) => bank.ready(id))) throw new Error('Sons non chargés : vérifie la connexion (première fois seulement).');
   }
 
   setTrack(i, patch) { Object.assign(this.mix[i], patch); this.applyMix(); }
@@ -185,10 +263,12 @@ export class TabPlayer extends EventTarget {
   }
 
   note(n, when, stop) {
-    const c = this.ctx, bank = sharedBank(), inst = bank.get(n.drum ? this.kit : instrumentForProgram(n.prog)), dest = this.mix[n.tr]?.g;
+    const c = this.ctx, bank = sharedBank(), snd = this.sound(n), inst = bank.get(bankId(snd)), dest = this.mix[n.tr]?.in;
     if (!inst?.zones?.length || !dest || when < c.currentTime - 0.05) return;
     when = Math.max(c.currentTime, when);
     const v = inst.noteOn(c, dest, n.pitch, n.vel, when);
+    // guitare saturée : enregistrée plus fort que les autres
+    if (v && snd === 'distguitar') { v.amp *= 0.6; v.g.gain.setValueAtTime(v.amp, when); }
     if (!v) return;
     if (!n.drum) {
       // bends, vibratos et glissés : la hauteur suit la courbe calculée par alphaTab
@@ -208,5 +288,5 @@ export class TabPlayer extends EventTarget {
     }
   }
 
-  destroy() { this.playing = false; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.cut(); this.ctx.close().catch(() => {}); }
+  destroy() { this.dead = true; this.playing = false; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.cut(); this.ctx.close().catch(() => {}); }
 }
