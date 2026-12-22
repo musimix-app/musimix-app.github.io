@@ -2040,6 +2040,24 @@ dialog.live-modal { width: min(800px, calc(100vw - 24px)); }
 .sw-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; max-height: 34vh; overflow: auto; }
 .g-list li.wait { border-color: var(--chord); background: color-mix(in srgb, var(--chord) 8%, transparent); }
 .inv-send { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
+.gate-view .gate:has(.ins) { place-content: start center; padding-top: 28px; }
+.ins { text-align: left; }
+.ins-now { width: 100%; margin-bottom: 12px; min-height: 48px; }
+.ins-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg-2, #f0e6dc); }
+.ins-tabs button { flex: 1; min-height: 40px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: 600 14px/1.15 inherit; font-family: inherit; }
+.ins-tabs button[aria-selected="true"] { background: var(--surface, #fff); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.ins-steps { list-style: none; counter-reset: s; margin: 14px 0 0; padding: 0; display: grid; gap: 12px; }
+.ins-steps li { counter-increment: s; display: grid; grid-template-columns: 22px 42px minmax(0, 1fr); gap: 10px; align-items: center; line-height: 1.4; }
+.ins-steps li::before { content: counter(s); font-weight: 700; color: var(--ink-3); text-align: center; }
+.ins-i { width: 42px; height: 42px; padding: 9px; border-radius: 11px; background: var(--bg-2, #f0e6dc); color: var(--ink); }
+img.ins-i { padding: 0; }
+.ins .note { margin-top: 12px; }
+.ins-card { text-align: left; padding: 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface, #fff); }
+.ins-card h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font: 600 20px/1.2 var(--font-display); }
+.ins-card h2 b { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 15px; }
+.ins-card > .btn { width: 100%; margin-top: 14px; min-height: 48px; }
+.ins-card > .note { margin-top: 8px; font-size: 13.5px; }
+.inv-txt { width: 100%; font: inherit; font-size: 14px; line-height: 1.45; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); color: var(--ink); resize: vertical; margin-bottom: 12px; }
 .gate-inv { display: grid; gap: 8px; margin-top: 18px; }
 .gate-inv input { font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); color: var(--ink); }
 

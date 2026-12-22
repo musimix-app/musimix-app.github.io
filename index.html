@@ -11,12 +11,18 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="MusiMix">
+<meta property="og:title" content="MusiMix">
+<meta property="og:description" content="Tes morceaux avec les paroles, les accords et le volume de chaque instrument. Ouvre pour installer l’appli.">
+<meta property="og:image" content="https://musimix-app.github.io/assets/icons/app-512.png">
+<meta property="og:type" content="website">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/icons/app-192.png">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <link rel="preload" href="assets/fonts/Atkinson.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <script>
+  // bouton « Installer » de Chrome et Edge : gardé pour js/install.js
+  addEventListener('beforeinstallprompt', function (e) { window.mmxInstall = e; if (/^#\/(invite|installer)/.test(location.hash) || document.querySelector('[data-ins]')) e.preventDefault(); dispatchEvent(new Event('mmx-install')); });
   // thème appliqué avant l'affichage (évite le flash)
   try { const t = JSON.parse(localStorage.getItem('musimix-theme') || 'null'); if (t && t !== 'auto') document.documentElement.dataset.theme = t; } catch (e) {}
 </script>

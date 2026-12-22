@@ -117,16 +117,41 @@ export async function unseal(text, privJwk) {
   } catch { return null; }
 }
 
-/** Texte court de l'invitation (WhatsApp, SMS). */
-export function inviteText(to, link, from = 'Gabriel') {
-  return `${from} t’invite sur MusiMix 🎶 Ouvre ce lien, puis « Se connecter avec Google » avec ton adresse ${to} : ${link}`;
+const STEPS = `*Sur iPhone / iPad*
+1. Ouvre le lien dans *Safari*
+2. Touche *Partager* (le carré avec une flèche ; s’il n’est pas visible, touche d’abord ···)
+3. Descends et touche *Sur l’écran d’accueil*, puis *Ajouter*
+
+*Sur Android*
+1. Ouvre le lien dans *Chrome*
+2. Touche *Installer MusiMix* (ou le menu ⋮ → *Ajouter à l’écran d’accueil* → *Installer*)
+
+*Sur ordinateur*
+1. Ouvre le lien dans *Chrome* ou *Edge*
+2. Clique sur *Installer MusiMix*`;
+
+/** Message d'invitation avec les étapes d'installation. bold : *gras* de WhatsApp ; to : son adresse Google. */
+export function inviteText(to, link, from = 'Gabriel', { bold = true } = {}) {
+  const t = `🎶 ${from} t’invite sur *MusiMix* : tes morceaux avec les paroles, les accords et le volume de chaque instrument.
+
+*Ton lien :*
+${link}
+
+📲 *INSTALLER L’APPLI (1 minute)*
+
+${STEPS}
+
+🔑 *TE CONNECTER*
+Ouvre MusiMix avec sa nouvelle icône, touche *Se connecter avec Google* et choisis ${to ? `l’adresse *${to}*` : 'l’adresse Google que tu m’as donnée'}. Laisse la case Google Drive cochée : tes morceaux y seront rangés.
+Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.
+
+Le lien te montre aussi ces étapes. Un souci ? Dis-moi quel téléphone tu as 🙂`;
+  return bold ? t : t.replace(/\*/g, '');
 }
 
-/** Mail d'invitation prêt à envoyer (ouvre la messagerie de l'appareil). */
-export function inviteMail(to, link, from = 'Gabriel') {
-  const subject = 'Invitation à MusiMix';
-  const body = `Bonjour,\n\n${from} t’invite sur MusiMix : paroles et accords synchronisés, pistes séparées, mixage, composition, accordeur.\n\n1. Ouvre ce lien (sur ton téléphone, ta tablette ou ton ordinateur) :\n${link}\n\n2. Touche « Se connecter avec Google » et choisis l’adresse ${to}.\n   Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.\n   Laisse la case Google Drive cochée : tes morceaux seront rangés dans ton propre Drive.\n\nAstuce : pour l’avoir comme une appli, dans Chrome (ou Safari sur iPhone) choisis « Installer l’application » ou « Sur l’écran d’accueil ».\n\nÀ bientôt !`;
-  return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+/** Version courte (SMS) : la page du lien montre les étapes. */
+export function inviteShort(to, link, from = 'Gabriel') {
+  return `${from} t’invite sur MusiMix. 1) Ouvre ce lien dans Safari (iPhone) ou Chrome (Android) : ${link} 2) Suis les étapes affichées pour installer l’appli. 3) Connecte-toi avec Google, adresse ${to}`;
 }
 
 /** Personnes que j'ai invitées (invité), gardées sur cet appareil. */

@@ -49,6 +49,8 @@ class App extends EventTarget {
     const inv = location.hash.match(/^#\/invite\/([\w-]+)(?:\/([0-9a-f]{32}))?/);
     const A = await import('./access.js');
     if (inv) { A.rememberInvite(inv[1], inv[2] || null); history.replaceState(null, '', location.pathname + '#/'); }
+    // page « Installer MusiMix » : ouverte à tous, avant toute connexion
+    if (/^#\/installer/.test(location.hash)) { const m = await import('./install.js'); const v = m.installView(); this.mount(v); v.querySelector('[data-g="open"]').addEventListener('click', (e) => { e.preventDefault(); location.replace(location.pathname + '#/'); location.reload(); }); return; }
     if (await this.sync.boot()) return;  // part chez Google renouveler la connexion, revient aussitôt
     // accès : toi (administrateur) ou un invité de ta liste ; « suivre en direct » reste ouvert à tous
     if (!/^#\/suivre\//.test(location.hash)) {
@@ -1234,6 +1236,7 @@ class App extends EventTarget {
           <p class="note">Les personnes à qui tu ouvres MusiMix, chacune avec son compte Google (ses morceaux restent dans son propre Drive). Suspends ou supprime un accès quand tu veux ; partage un morceau avec elles par le menu du morceau → <b>Partager avec…</b></p>
           <p class="note" data-r="guests-sum"></p>
           <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="guests">${icon('users')} Gérer les invités</button></div></div>` : ''}
+        ${window.Capacitor?.isNativePlatform?.() ? '' : `<div class="group"><h2>Installer MusiMix</h2><p class="note">Pour l’ouvrir avec son icône, en plein écran : les étapes pour iPhone, Android et ordinateur. Tu peux aussi envoyer cette page à quelqu’un.</p><div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="install">${icon('download')} Voir les étapes</button><button class="btn ghost" data-act="install-copy">Copier le lien</button></div></div>`}
         <div class="group"><h2>Version</h2><p class="note" data-r="ver">…</p></div>
         <div class="group"><h2>Appli Android</h2>
           <p class="note">${window.Capacitor?.isNativePlatform?.() ? 'Tu utilises l’appli Android. Pour la mettre à jour, télécharge la dernière version et installe-la par-dessus (tes morceaux et réglages sont gardés).' : 'Pour une tablette ou un téléphone Android : MIDI plus fiable et lecture écran verrouillé. Facultatif : la version web suffit pour tout le reste.'}</p>
@@ -1325,6 +1328,8 @@ class App extends EventTarget {
         } catch (err) { if (err.name !== 'AbortError') toast(explain(err), 6000); }
         this.renderTakesDir?.(el);
       }
+      if (a === 'install') { const m = await import('./install.js'); const q = dialog(`<div class="dlg"><h2>Installer MusiMix</h2>${m.installHtml()}<div class="actions"><button class="btn primary" data-close="">Fermer</button></div></div>`); m.wireInstall(q.el, () => toast('MusiMix est installé', 5000)); }
+      if (a === 'install-copy') { try { await navigator.clipboard.writeText(`${location.origin}${location.pathname}#/installer`); toast('Lien copié'); } catch { toast('Copie impossible'); } }
       if (a === 'live') this.liveDialog();
       if (a === 'sharelink') { if (!sy.enabled) toast('Connecte d’abord la synchronisation Google Drive', 5000); else this.shareDialog(); }
       if (a === 'gdisconnect' && (await confirmBox('Déconnecter Google Drive ?', 'Les morceaux restent sur cet appareil et dans ton Drive ; ils ne se synchroniseront plus ici.', { ok: 'Déconnecter' }))) sy.disconnect();
@@ -1337,17 +1342,19 @@ class App extends EventTarget {
   /** Choix du moyen d'envoi d'une invitation : e-mail, WhatsApp, SMS, ou partage du téléphone. */
   async sendInvite(to, link, from) {
     const A = await import('./access.js');
-    const txt = A.inviteText(to, link, from);
-    const d = dialog(`<div class="dlg"><h2>Envoyer l’invitation</h2><p class="note">À ${esc(to)} : le message est prêt, avec le lien.</p>
+    const box = () => d.el.querySelector('textarea').value;
+    const d = dialog(`<div class="dlg"><h2>Envoyer l’invitation</h2><p class="note">À ${esc(to)}. Le message explique comment installer l’appli ; tu peux le modifier.</p>
+      <textarea class="inv-txt" rows="9" aria-label="Message d’invitation">${esc(A.inviteText(to, link, from))}</textarea>
       <div class="inv-send"><button class="btn" data-s="mail">✉ E-mail</button><button class="btn" data-s="wa">WhatsApp</button><button class="btn" data-s="sms">SMS</button>${navigator.share ? '<button class="btn" data-s="share">Autre…</button>' : ''}<button class="btn ghost" data-s="copy">Copier le message</button></div>
       <div class="actions"><button class="btn ghost" data-close="">Fermer</button></div></div>`);
     d.el.addEventListener('click', async (e) => {
       const k = e.target.closest('[data-s]')?.dataset.s;
       if (!k) return;
-      if (k === 'mail') location.href = A.inviteMail(to, link, from);
+      const txt = box(), plain = txt.replace(/\*/g, '');
+      if (k === 'mail') location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent('Invitation à MusiMix')}&body=${encodeURIComponent(plain)}`;
       if (k === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
-      if (k === 'sms') location.href = `sms:?&body=${encodeURIComponent(txt)}`;
-      if (k === 'share') navigator.share({ title: 'Invitation MusiMix', text: txt }).catch(() => {});
+      if (k === 'sms') location.href = `sms:?&body=${encodeURIComponent(txt === A.inviteText(to, link, from) ? A.inviteShort(to, link, from) : plain)}`;
+      if (k === 'share') navigator.share({ title: 'Invitation MusiMix', text: plain }).catch(() => {});
       if (k === 'copy') { try { await navigator.clipboard.writeText(txt); toast('Message copié'); } catch { toast('Copie impossible'); } }
     });
   }
@@ -1519,7 +1526,7 @@ class App extends EventTarget {
       }
       const k = b.dataset.g;
       if (k === 'copy') { try { await navigator.clipboard.writeText(sy.inviteLink()); toast('Lien copié'); } catch { el.querySelector('[data-r="lk"]').select(); toast('Sélectionné : fais Copier'); } return; }
-      if (k === 'send') { navigator.share({ title: 'Invitation MusiMix', text: 'Je t’invite sur MusiMix : ouvre ce lien, puis connecte-toi avec ton compte Google.', url: sy.inviteLink() }).catch(() => {}); return; }
+      if (k === 'send') { navigator.share({ title: 'Invitation MusiMix', text: (await import('./access.js')).inviteText('', sy.inviteLink(), 'Gabriel', { bold: false }) }).catch(() => {}); return; }
       const li = b.closest('li[data-id]');
       const g = doc.guests.find((x) => x.id === li?.dataset.id);
       if (!g) return;
@@ -1655,14 +1662,22 @@ class App extends EventTarget {
       suspended: ['Accès suspendu', `L’accès de ${email} à MusiMix est suspendu. Contacte Gabriel.`],
       offline: ['Connexion nécessaire', 'MusiMix doit vérifier ton accès en ligne (au moins une fois tous les 7 jours). Connecte-toi à Internet puis réessaie.'],
     }[acc.why] || ['Accès impossible', ''];
+    // invitation ouverte dans un navigateur : d'abord installer l'appli, ensuite se connecter
+    const Ins = await import('./install.js'), guide = acc.why === 'login' && !!A0.state().invite && !Ins.installed(), ios = Ins.where().os === 'ios';
+    if (guide) Ins.keepInviteForIos();
     const el = document.createElement('section');
     el.className = 'view gate-view';
-    el.innerHTML = `<main class="gate"><img src="assets/icons/icon-192.png" alt="" class="gate-logo"><h1>${msg[0]}</h1><p>${msg[1]}</p>
+    el.innerHTML = guide ? `<main class="gate"><img src="assets/icons/icon-192.png" alt="" class="gate-logo"><h1>Bienvenue sur MusiMix</h1><p>Tu es invité. Il reste deux étapes, une minute en tout.</p>
+      <section class="ins-card"><h2><b>1</b> Installe l’appli</h2>${Ins.installHtml()}</section>
+      <section class="ins-card"><h2><b>2</b> Connecte-toi</h2><p data-r="ins-2">${ios ? 'Fais-le dans l’appli que tu viens d’installer, pas ici : touche' : 'Touche'} « Se connecter avec Google » et choisis l’adresse que tu as donnée à la personne qui t’invite. Laisse la case Google Drive cochée : tes morceaux seront rangés dans ton propre Drive.</p>
+      <p class="note">Si Google affiche « application non validée » : Paramètres avancés → Accéder à MusiMix.</p>
+      <button class="btn${ios ? ' ghost' : ' primary'}" data-g="login">${ios ? 'Continuer ici sans installer' : 'Se connecter avec Google'}</button></section></main>` : `<main class="gate"><img src="assets/icons/icon-192.png" alt="" class="gate-logo"><h1>${msg[0]}</h1><p>${msg[1]}</p>
       <div class="gate-acts">${acc.why === 'login' ? `<button class="btn primary" data-g="login">Se connecter avec Google</button>` : ''}
       ${acc.why === 'unknown' || acc.why === 'noinvite' || acc.why === 'suspended' ? `<button class="btn" data-g="other">Changer de compte Google</button>` : ''}
       ${acc.why !== 'login' ? `<button class="btn ghost" data-g="retry">Réessayer</button>` : ''}</div>
-      ${(acc.why === 'login' || acc.why === 'noinvite') && !A0.state().invite ? `<form class="gate-inv" data-g-form><p class="note">Dans l’appli Android, colle ici le lien d’invitation reçu :</p><input name="l" placeholder="https://musimix-app.github.io/#/invite/…" aria-label="Lien d’invitation"><button class="btn small">Valider le lien</button></form>` : ''}</main>`;
+      ${(acc.why === 'login' || acc.why === 'noinvite') && !A0.state().invite ? `<form class="gate-inv" data-g-form><p class="note">Colle ici le lien d’invitation que tu as reçu :</p><input name="l" placeholder="https://musimix-app.github.io/#/invite/…" aria-label="Lien d’invitation"><button class="btn small">Valider le lien</button></form>` : ''}</main>`;
     this.mount(el);
+    if (guide) Ins.wireInstall(el, () => { toast('MusiMix est installé : ouvre-le avec sa nouvelle icône, ou connecte-toi ici', 8000); });
     el.addEventListener('click', async (e) => {
       const g = e.target.closest('[data-g]')?.dataset.g;
       if (g === 'login') { try { await this.sync.connect(); } catch (err) { toast(explain(err), 6000); } }
