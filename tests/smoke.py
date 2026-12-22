@@ -53,6 +53,15 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); time.sleep(0.5)
     check('Prompteur : sortie', not pg.evaluate("document.querySelector('.player').classList.contains('prompter')"))
 
+    pg.click('[data-act="menu"]'); time.sleep(0.4); pg.get_by_text('Ma partie : Tout').click(); time.sleep(0.3)
+    pg.get_by_role('menuitem', name='Batterie', exact=True).click(); time.sleep(1.5)
+    check('Batterie : feuille de route', pg.evaluate("document.querySelectorAll('.road-row').length") > 0)
+    pg.click('[data-mode="kit"]'); time.sleep(1)
+    check('Batterie : kit', pg.evaluate("document.querySelectorAll('.kit-src option').length") > 1)
+    pg.click('[data-act="menu"]'); time.sleep(0.4); pg.locator('.menu').get_by_text('Ma partie : Batterie').click(); time.sleep(0.3)
+    pg.get_by_role('menuitem', name='Tout', exact=True).click(); time.sleep(0.6)
+    check('Batterie : retour à la vue complète', pg.evaluate("document.querySelector('[data-mode].on').dataset.mode") == 'lyrics')
+
     n0 = pg.evaluate("document.querySelectorAll('.mixer .lbl-take').length")
     pg.click('[data-act="menu"]'); time.sleep(0.4)
     with pg.expect_file_chooser() as fc: pg.get_by_text('Importer mes prises de la R20').click()
@@ -70,6 +79,11 @@ with sync_playwright() as p:
 
     pg.goto(URL + '/index.html#/harpe'); time.sleep(3)
     check('Omnichord s’ouvre', pg.evaluate("!!document.querySelector('.omni-view')"))
+
+    pg.goto(URL + '/index.html#/tabs'); time.sleep(1.5)
+    check('Tablatures : écran', pg.evaluate("!!document.querySelector('.tabs-view [data-a=\"add\"]')"))
+    tex = pg.evaluate("import('/js/tabs-convert.js').then((m) => m.asciiToTex('HH|x-x-x-x-x-x-x-x-|\\nSD|----o-------o---|\\nBD|o-------o-------|'))")
+    check('Tablatures : texte de batterie converti', 'percussion' in tex and tex.count('Snare (hit)') == 2)
 
     pg.goto(URL + '/piano.html'); time.sleep(3)
     pg.evaluate("() => (document.getElementById('btn-free') || document.getElementById('btn-free2'))?.click()"); time.sleep(1.5)

@@ -300,6 +300,11 @@ class App extends EventTarget {
       this.view = new OmniView(this);
       document.title = 'Omnichord · MusiMix';
       await this.view.open();
+    } else if (name === 'tabs') {
+      const { TabsView } = await import('./views/tabs.js');
+      this.view = new TabsView(this);
+      document.title = 'Tablatures · MusiMix';
+      await this.view.open(id);
     } else if (name === 'compo') {
       this.view = new ComposeView(this);
       document.title = 'Composer · MusiMix';
@@ -375,7 +380,8 @@ class App extends EventTarget {
       depth = 0;
       document.body.classList.remove('dropping');
       const files = await filesFromDrop(e.dataTransfer);
-      if (files.length) this.handleFiles(files);
+      // écran Tablatures : les fichiers y restent, ils ne vont pas dans la bibliothèque audio
+      if (files.length) (/^#\/tabs/.test(location.hash) && this.view?.handleFiles ? this.view : this).handleFiles(files);
     });
   }
 

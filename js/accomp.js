@@ -19,7 +19,7 @@ export const ACC_KEYS = [['piano', 'Piano', 0], ['guitar', 'Guitare folk', 25], 
 const K = 36, S = 38, H = 42, O = 46, R = 51, RIM = 37, CR = 49;
 const H8 = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], SW = [0, 0.67, 1, 1.67, 2, 2.67, 3, 3.67];
 // [temps dans la mesure, note GM, force]
-const DRUMS = {
+export const DRUMS = {
   pop: [[0, K, 0.9], [1, S, 0.8], [2, K, 0.85], [2.5, K, 0.6], [3, S, 0.8], ...H8.map((x) => [x, H, x % 1 ? 0.35 : 0.5])],
   rock: [[0, K, 1], [1, S, 0.95], [1.5, K, 0.7], [2, K, 0.9], [3, S, 0.95], ...H8.map((x) => [x, O, x % 1 ? 0.35 : 0.5])],
   ballad: [[0, K, 0.75], [2, RIM, 0.6], [2.5, K, 0.45], ...[0, 1, 2, 3].map((x) => [x, H, 0.35])],

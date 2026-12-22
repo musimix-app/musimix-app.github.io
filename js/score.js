@@ -48,9 +48,18 @@ export class ScoreView {
     this.host.innerHTML = '<div class="score-sheet"></div>';
     const el = this.host.firstElementChild;
     const c = this.cfg;
+    // batteur : la piste batterie, en portée (pas de tablature pour une batterie) ; le choix du morceau ne change pas
+    let src = bytes, dr = -1;
+    if (this.o.drums?.()) {
+      try {
+        const sc = AT.importer.ScoreLoader.loadScoreFromBytes(bytes, new AT.Settings());
+        dr = sc.tracks.findIndex((t) => t.staves.some((x) => x.isPercussion));
+        if (dr >= 0) src = sc;
+      } catch { /* illisible : l'erreur s'affichera plus bas */ }
+    }
     const api = new AT.AlphaTabApi(el, {
       core: { fontDirectory: AT_BASE + 'font/', useWorkers: false, includeNoteBounds: false },
-      display: { staveProfile: AT.StaveProfile[PROFILES[c.layout] || 'Default'], scale: c.scale || (innerWidth < 700 ? 0.8 : 1), layoutMode: AT.LayoutMode.Page },
+      display: { staveProfile: AT.StaveProfile[dr >= 0 ? 'Score' : PROFILES[c.layout] || 'Default'], scale: c.scale || (innerWidth < 700 ? 0.8 : 1), layoutMode: AT.LayoutMode.Page },
       player: { playerMode: AT.PlayerMode.EnabledExternalMedia, enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: this.host, scrollMode: AT.ScrollMode?.Off ?? 0 },
     });
     this.api = api;
@@ -59,12 +68,12 @@ export class ScoreView {
     api.error.on((e) => this.o.onStatus?.(`Partition illisible : ${e?.message || e}`));
     api.scoreLoaded.on((score) => {
       this.score = score;
-      this.o.onTracks?.(score.tracks.map((t, i) => ({ i, name: t.name || `Piste ${i + 1}` })), c.track || 0);
+      this.o.onTracks?.(score.tracks.map((t, i) => ({ i, name: t.name || `Piste ${i + 1}` })), dr >= 0 ? dr : c.track || 0);
     });
     api.playerReady.on(() => this.attach());
     api.midiLoaded?.on?.(() => { this.applySync(); setTimeout(() => this.applySync(), 0); });
     api.renderFinished?.on?.(() => { if (this.ready) this.applySync(); });
-    api.load(bytes, [c.track || 0]);
+    api.load(src, [dr >= 0 ? dr : c.track || 0]);
   }
 
   /** Branche le moteur de MusiMix comme « média externe » d'alphaTab. */
@@ -228,6 +237,34 @@ export class ScoreView {
       }
     });
     return out;
+  }
+
+  /** Batterie écrite dans la partition, avec son temps dans l'audio : [{ t, pitch (GM), vel }], ou [] s'il n'y en a pas. */
+  scoreDrums() {
+    const score = this.score, tl = this.api?.tickCache?.masterBars, downs = this._downs || [];
+    if (!score || !tl?.length) return [];
+    const t0 = downs.length >= 2 ? null : (this._start || 0);
+    const sec = (tick) => (tick / 960) * (60 / (score.tempo || 120));
+    // numéros propres à Guitar Pro → norme General MIDI
+    const GP = { 91: 38, 92: 46, 93: 51, 94: 51, 95: 49, 96: 49, 97: 49, 98: 49, 126: 53, 127: 53 };
+    const out = [];
+    for (const tr of score.tracks) for (const st of tr.staves) {
+      if (!st.isPercussion) continue;
+      const arts = tr.percussionArticulations || [];
+      tl.forEach((lk, k) => {
+        const a = t0 != null ? t0 + sec(lk.start) : downs[k];
+        const b = t0 != null ? t0 + sec(lk.end) : downs[k + 1] ?? (a != null ? a + (a - (downs[k - 1] ?? a - 2)) : null);
+        if (a == null || b == null) return;
+        const len = lk.end - lk.start;
+        for (const v of st.bars[lk.masterBar.index]?.voices || []) for (const bt of v.beats) for (const n of bt.notes || []) {
+          if (n.isTieDestination) continue;
+          const i = n.percussionArticulation, art = arts[i];
+          const pitch = art ? (art.outputMidiNumber ?? GP[art.id] ?? art.id) : GP[i] ?? i;
+          out.push({ t: Math.round((a + (bt.playbackStart / len) * (b - a) + (this._off || 0)) * 1000) / 1000, pitch, vel: n.isGhost ? 0.35 : n.accentuated ? 1 : 0.8 });
+        }
+      });
+    }
+    return out.sort((x, y) => x.t - y.t);
   }
 
   clicked() { return performance.now() - (this._ptr || 0) < 1500; }

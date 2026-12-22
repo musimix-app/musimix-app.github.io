@@ -21,7 +21,9 @@ export class Engine extends EventTarget {
     this._seekToken = 0;
     this._tick = this._tick.bind(this);
     this._lastDrift = 0;
-    this.metronome = { on: false, beats: [], downbeats: null, volume: 0.6, scheduled: new Set() };
+    // clic : sub = coups par temps (1, 2, 3, 4) ; pattern = 'all' (tous les temps), 'back' (2 et 4), 'one' (1er temps)
+    this.metronome = { on: false, beats: [], downbeats: null, swing: 0.5, volume: 0.6, sub: 1, accent: true, pattern: 'all', next: 0 };
+    this._sync = [];           // écart lecteur ↔ horloge audio, mesuré à chaque image (voir audioTimeOf)
     this.master = 1;
     this.chordLive = null; // accords joués en direct (chordlive.js)
     this.pitchLatency = PITCH_LATENCY;
@@ -195,6 +197,25 @@ export class Engine extends EventTarget {
     if (err) { this.pause(); this.dispatchEvent(new CustomEvent('blocked')); }
   }
 
+  /**
+   * Heure audio (ctx.currentTime) à laquelle on entendra le temps t du morceau. L'horloge du lecteur avance par
+   * petits à-coups : on prend la médiane des dernières images, pour un clic parfaitement régulier.
+   */
+  _syncSample(raw) {
+    const c = this.ctx.currentTime;
+    this._sync.push(c - raw / this.rate);
+    if (this._sync.length > 40) this._sync.shift();
+    const s = [...this._sync].sort((a, b) => a - b);
+    this._syncOff = s[s.length >> 1];
+  }
+
+  audioTimeOf(t) {
+    // changement de ton : le son du morceau sort un peu plus tard (retard mesuré si les accords joués l'ont fait)
+    const cl = this.chordLive;
+    const lag = cl?.locked ? cl.autoLag : this.semitones ? PITCH_LATENCY : 0;
+    return (this._syncOff ?? this.ctx.currentTime - this._est / this.rate) + t / this.rate + lag;
+  }
+
   /** Débloque la lecture différée (iPhone) : un play/pause silencieux pendant le geste. */
   unlock() {
     if (this._unlocked || !this.tracks.length) return;
@@ -259,7 +280,7 @@ export class Engine extends EventTarget {
     const m = mt?.el;
     if (m) {
       const raw = this._pos(mt);
-      if (raw !== this._raw) { this._raw = raw; this._rawAt = now; }
+      if (raw !== this._raw) { this._raw = raw; this._rawAt = now; if (this.playing && !m.paused && this.ctx) this._syncSample(raw); }
       if (this.playing && !m.paused) {
         const extrap = this._raw + ((now - this._rawAt) / 1000) * this.rate;
         // ne recule jamais à cause du lissage (sauf saut)
@@ -358,10 +379,12 @@ export class Engine extends EventTarget {
 
   // ───────────────────────────────────────────────────────── métronome ──
 
-  setBeats(beats, downbeats) {
-    this.metronome.beats = beats || [];
-    this.metronome.downbeats = downbeats ? new Set(downbeats.map((d) => Math.round(d * 100))) : null;
-    this._resetMetronome();
+  setBeats(beats, downbeats, swing = 0.5) {
+    const m = this.metronome;
+    m.beats = beats || [];
+    m.downbeats = downbeats ? new Set(downbeats.map((d) => Math.round(d * 100))) : null;
+    m.swing = swing || 0.5;
+    this._buildClicks();
   }
 
   setMetronome(on, volume) {
@@ -370,31 +393,55 @@ export class Engine extends EventTarget {
     this._resetMetronome();
   }
 
-  _resetMetronome() { this.metronome.scheduled = new Set(); }
+  /** Réglages du clic : { volume, sub, accent, pattern } (seulement ce qui change). */
+  setClick(patch) {
+    Object.assign(this.metronome, patch);
+    this._buildClicks();
+  }
+
+  /** Liste des coups [{ t, lv }] : lv 2 = 1er temps, 1 = temps, 0 = subdivision. */
+  _buildClicks() {
+    const m = this.metronome, out = [], B = m.beats;
+    let pos = 0;
+    B.forEach((b, i) => {
+      const one = m.downbeats ? m.downbeats.has(Math.round(b * 100)) : i % 4 === 0;
+      pos = one ? 0 : pos + 1;
+      if (m.pattern === 'back' ? pos % 2 === 1 : m.pattern === 'one' ? one : true) out.push({ t: b, lv: one && m.accent ? 2 : 1 });
+      const nx = B[i + 1];
+      if (m.sub > 1 && nx != null) for (let k = 1; k < m.sub; k++) {
+        // croches d'un morceau ternaire : la 2e tombe où le disque la joue
+        const f = m.sub === 2 && m.swing > 0.56 ? m.swing : k / m.sub;
+        out.push({ t: b + f * (nx - b), lv: 0 });
+      }
+    });
+    m.clicks = out;
+    this._resetMetronome();
+  }
+
+  _resetMetronome() {
+    const m = this.metronome;
+    this._sync = []; this._syncOff = null;
+    m.next = lowerBound((m.clicks || []).map((c) => c.t), this.currentTime - 0.005);
+  }
 
   _scheduleClicks() {
-    const m = this.metronome;
-    if (!m.beats.length || !this.ctx) return;
-    const now = this.currentTime;
-    const horizon = now + 0.25 * this.rate;
-    let i = lowerBound(m.beats, now);
-    for (; i < m.beats.length && m.beats[i] < horizon; i++) {
-      if (m.scheduled.has(i)) continue;
-      m.scheduled.add(i);
-      const b = m.beats[i];
-      const when = this.ctx.currentTime + (b - now) / this.rate;
-      const accent = m.downbeats ? m.downbeats.has(Math.round(b * 100)) : i % 4 === 0;
-      this.click(when, accent);
+    const m = this.metronome, cl = m.clicks;
+    if (!cl?.length || !this.ctx) return;
+    const horizon = this.currentTime + 0.25 * this.rate, now = this.ctx.currentTime;
+    while (m.next < cl.length && cl[m.next].t < horizon) {
+      const c = cl[m.next++], when = this.audioTimeOf(c.t);
+      if (when < now - 0.03) continue; // trop tard (onglet en arrière-plan)
+      this.click(Math.max(now, when), c.lv === 2, m.volume * (c.lv ? 1 : 0.45), c.lv === 0);
     }
   }
 
-  click(when, accent = false, vol = this.metronome.volume) {
+  click(when, accent = false, vol = this.metronome.volume, sub = false) {
     const ctx = this.ctx;
     if (!ctx) return;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = 'triangle';
-    o.frequency.value = accent ? 1760 : 1175;
+    o.frequency.value = accent ? 1760 : sub ? 880 : 1175;
     g.gain.setValueAtTime(0, when);
     g.gain.linearRampToValueAtTime(vol * (accent ? 0.9 : 0.55), when + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);

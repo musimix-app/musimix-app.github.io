@@ -1,11 +1,12 @@
 // MusiMix — « Ma partie » : chaque musicien voit ce qui le concerne (surtout en direct, sur son propre appareil).
 // Chant : les paroles, sans les accords · Guitare / Piano : accords et diagrammes de l'instrument ·
-// Basse : la note de basse de chaque accord et sa place sur le manche. Le choix est gardé sur l'appareil.
+// Basse : la note de basse de chaque accord et sa place sur le manche · Batterie : feuille de route et kit
+// (views/drums.js), sans accords. Le choix est gardé sur l'appareil.
 
 import { parseChord, pcName } from './theory.js';
 
-export const PARTS = [['all', 'Tout'], ['voice', 'Chant'], ['guitar', 'Guitare'], ['bass', 'Basse'], ['piano', 'Piano']];
-export const PART_STEMS = { voice: ['vocals', 'backing'], guitar: ['guitar'], bass: ['bass'], piano: ['piano'] };
+export const PARTS = [['all', 'Tout'], ['voice', 'Chant'], ['guitar', 'Guitare'], ['bass', 'Basse'], ['piano', 'Piano'], ['drums', 'Batterie']];
+export const PART_STEMS = { voice: ['vocals', 'backing'], guitar: ['guitar'], bass: ['bass'], piano: ['piano'], drums: ['drums'] };
 
 export function getPart() { try { return localStorage.getItem('mm-part') || 'all'; } catch { return 'all'; } }
 export function setPart(p) { try { localStorage.setItem('mm-part', p); } catch { /* */ } }

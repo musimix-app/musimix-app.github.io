@@ -34,14 +34,17 @@ import { fxActive, applyPresetFx } from '../fx.js';
 import { explain } from '../audio-core.js';
 import { ChordLive } from '../chordlive.js';
 import { chordHitNotes, CHORD_STYLES } from '../accomp.js';
+import { clickGrid } from '../drums.js';
+import { RoadView, KitView, clickHtml } from './drums.js';
 
 const INSTS = ['guitar', 'ukulele', 'bass', 'piano'];
 const INST_NAMES = { guitar: 'Guitare', ukulele: 'Ukulélé', bass: 'Basse', piano: 'Piano' };
 // sons proposés pour chaque instrument (banque MusiMix) ; ukulélé : la guitare nylon est la plus proche
 const soundList = (inst) => (inst === 'piano' ? SOUNDS.piano : inst === 'bass' ? SOUNDS.bass : inst === 'ukulele' ? [...SOUNDS.guitar].sort((a) => (a[0] === 'nylon' ? -1 : 0)) : SOUNDS.guitar);
 
-const MODE_NAMES = { lyrics: 'Paroles', stage: 'Scène', grid: 'Grille', score: 'Partition' };
-const MODE_ICONS = { lyrics: 'lyrics', stage: 'stage', grid: 'grid', score: 'neck' };
+const MODE_NAMES = { lyrics: 'Paroles', stage: 'Scène', grid: 'Grille', score: 'Partition', road: 'Feuille de route', kit: 'Kit' };
+const DRUM_MODES = ['road', 'kit']; // seulement dans la partie Batterie
+const MODE_ICONS = { lyrics: 'lyrics', stage: 'stage', grid: 'grid', score: 'neck', road: 'list', kit: 'drum' };
 
 export class PlayerView {
   constructor(app) {
@@ -101,6 +104,8 @@ export class PlayerView {
     setSongShapes(song.doc?.meta?.shapes, song.doc?.meta?.piano);
     this.part = getPart();
     this.partMute = getPartMute();
+    if (DRUM_MODES.includes(this.mode) && this.part !== 'drums') this.mode = 'lyrics';
+    this.engine.setClick({ volume: 0.6, sub: 1, accent: true, pattern: 'all', ...(prefs.click || {}) });
     this.build();
     this.learn = this.app.isAdmin ? new Learn(this) : null;
     this.learn?.afterLyrics();
@@ -119,6 +124,7 @@ export class PlayerView {
 
   close() {
     this.engine.chordLive?.setOn(false);
+    this.kit?.close(); this.kit = null; this.road = null;
     this.learn?.destroy(); this.learn = null;
     this.concert?.destroy(); this.concert = null;
     this.cancelDelay?.();
@@ -162,6 +168,8 @@ export class PlayerView {
           ${this.ctx.setlist ? `<button class="icon-btn" data-act="prev-song" aria-label="Morceau précédent">${icon('prev')}</button><button class="icon-btn" data-act="next-song" aria-label="Morceau suivant">${icon('next')}</button>` : ''}
           <button class="key-chip" data-act="key" aria-label="Tonalité et transposition"></button>
           <div class="seg hide-m" role="tablist" aria-label="Affichage">
+            <button data-mode="road" class="drum-only" title="Batterie : parties, mesures restantes, arrêts et breaks">Feuille de route</button>
+            <button data-mode="kit" class="drum-only" title="Batterie électronique ou pads à l’écran : notes qui tombent">Kit</button>
             <button data-mode="lyrics" title="Paroles et accords">Paroles</button>
             <button data-mode="stage" title="Mode scène : texte en très grand">Scène</button>
             <button data-mode="grid" title="Grille d’accords par mesure">Grille</button>
@@ -183,6 +191,8 @@ export class PlayerView {
         <div class="lyrics" tabindex="-1"></div>
         <div class="big"></div>
         <div class="grid-view"></div>
+        <div class="road-view"></div>
+        <div class="kit-view"></div>
         <div class="score-view">
           <div class="score-bar">
             <select data-r="sc-track" aria-label="Piste de la partition"></select>
@@ -376,7 +386,7 @@ export class PlayerView {
         if (n >= 8 && best && cnt[best] >= 1.5 * cnt[0]) { this._autoPhase = best; this._clock = null; }
       }
     }
-    { const ck = this.masterClock(); if (ck.beats.length) this.engine.setBeats(ck.beats, ck.bars); }
+    if (this.masterClock().beats.length) this.applyBeats();
     // accords du texte : posés sur le temps le plus proche de l'horloge maître
     {
       const bt = this.masterClock().beats;
@@ -426,12 +436,13 @@ export class PlayerView {
         <p><button class="btn" data-act="edit">${icon('edit')} Ajouter paroles et accords</button></p></div>`;
     }
     this.$lyrics.classList.toggle('no-sync', !this.synced);
-    this.$lyrics.classList.toggle('hide-chords', !this.showChords);
+    this.$lyrics.classList.toggle('hide-chords', !this.showChords || this.part === 'drums');
     this.lineEls = new Map();
     this.$lyrics.querySelectorAll('.ln[data-li]').forEach((p) => this.lineEls.set(+p.dataset.li, p));
     this.chordEls = new Map();
     this.$lyrics.querySelectorAll('[data-ci]').forEach((c) => this.chordEls.set(`${c.dataset.li}|${c.dataset.ci}`, c));
     this.sections = sectionsOf(this.vdoc, this.timeline, this.marksDoc());
+    if (this.mode === 'road') this.road?.render(); // parties ou mesures changées
     this.curLine = -2;
     this.lastChordIdx = -2;
     this.renderLanes();
@@ -492,10 +503,34 @@ export class PlayerView {
   /** L'horloge a changé : tout se recale dessus. */
   applyClock() {
     this._clock = null; this._bars = null; this._gsAuto = null;
-    const ck = this.masterClock();
-    this.engine.setBeats(ck.beats.length ? ck.beats : (this.song.beats?.length ? this.song.beats : beatsFromBpm(this.song)), ck.bars.length ? ck.bars : this.song.downbeats);
+    this.applyBeats();
     this.renderLyrics();
     this.curBar = -2; this.frame(true);
+  }
+
+  /**
+   * Temps du clic. Il suit de près le tempo réel du disque (temps repérés dans l'audio) ; en vue Grille,
+   * il joue l'horloge maître telle quelle, puisqu'il sert justement à la vérifier.
+   */
+  applyBeats() {
+    const s = this.song, ck = this.masterClock();
+    const g = this.mode === 'grid' ? null : clickGrid(s, ck);
+    this.clickLive = !!g?.live;
+    if (g?.live) this.engine.setBeats(g.beats, g.downbeats, g.swing);
+    else this.engine.setBeats(ck.beats.length ? ck.beats : (s.beats?.length ? s.beats : beatsFromBpm(s)), ck.bars.length ? ck.bars : s.downbeats);
+  }
+
+  /** Commandes du clic redessinées partout (réglages, feuille de route, kit). */
+  refreshClick() { this.el?.querySelectorAll('.ck-box').forEach((b) => { b.outerHTML = clickHtml(this); }); }
+
+  /** Réglage du clic, retenu sur l'appareil pour tous les morceaux. */
+  setClick(patch, redraw = true) {
+    this.engine.setClick(patch);
+    const { volume, sub, accent, pattern } = this.engine.metronome;
+    clearTimeout(this._ckT);
+    this._ckT = setTimeout(() => this.app.setPref('click', { volume, sub, accent, pattern }), 300);
+    if (redraw) this.refreshClick();
+    else this.el.querySelectorAll('[data-ck="volume"]').forEach((i) => { if (document.activeElement !== i) i.value = volume; });
   }
 
   /** Traits discrets au début de chaque mesure, posés sur les paroles sans décaler le texte. */
@@ -727,6 +762,8 @@ export class PlayerView {
       <div class="opt-row prog-opts"${p.progressive ? '' : ' hidden'}><span>Départ</span><span class="stepper"><button data-act="prog-">−</button><output data-r="prog">${Math.round((p.progStart ?? 0.7) * 100)} %</output><button data-act="prog+">+</button></span></div>
       <div class="opt-row"><span>Décompte avant lecture</span><label class="switch"><input type="checkbox" data-act="countin" ${p.countIn ? 'checked' : ''}><i></i></label></div>
       <div class="opt-row"><span>Départ différé<br><small class="note">le temps de lancer REC sur la Zoom (tous les morceaux)</small></span><select data-act="start-delay" class="sel-sm">${[0, 3, 5, 10, 15, 20].map((v) => `<option value="${v}" ${+(this.prefsCache?.startDelay || 0) === v ? 'selected' : ''}>${v ? `${v} s` : 'Non'}</option>`).join('')}</select></div>
+      ${hd('Clic (métronome)')}
+      ${clickHtml(this)}
       ${hd('Affichage')}
       <div class="opt-row opt-part"><span>Ma partie<br><small class="note">ce que tu vois sur cet appareil (pratique en direct)</small></span><span class="seg">${PARTS.map(([k, l]) => `<button data-act="part" data-v="${k}" class="${this.part === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
       <div class="opt-row"${this.part === 'all' ? ' hidden' : ''} data-r="part-mute-row"><span>Couper ma partie<br><small class="note">dans ce que tu entends : tu joues à la place</small></span><label class="switch"><input type="checkbox" data-act="part-mute" ${this.partMute ? 'checked' : ''}><i></i></label></div>
@@ -986,7 +1023,7 @@ export class PlayerView {
     this.engine.setMaster(s.master ?? 1);
     this.engine.setRate(s.prefs.rate || 1);
     this.engine.setSemitones(s.prefs.audioPitch ? s.prefs.transpose : 0);
-    { const ck = this.masterClock(); this.engine.setBeats(ck.beats.length ? ck.beats : (s.beats?.length ? s.beats : beatsFromBpm(s)), ck.bars.length ? ck.bars : s.downbeats); }
+    this.applyBeats();
     this.engine.setMetronome(false);
     this.engine.addEventListener('time', this._onTime);
     this._engineH = {};
@@ -1154,6 +1191,7 @@ export class PlayerView {
     this.syncLines(t, force);
     this.syncChords(t, force);
     if (this.mode === 'grid') this.syncGrid(t, force);
+    if (this.mode === 'road') this.road?.frame();
     this.learn?.frame(t);
   }
 
@@ -1468,6 +1506,7 @@ export class PlayerView {
         engine: this.engine,
         song: this.song,
         onStatus: status,
+        drums: () => this.part === 'drums',
         getDownbeats: () => this.song.downbeats?.length ? this.song.downbeats : (this.barTimes?.() || []),
         save: () => this.saveSong(),
         onRepeat: (si, anchor) => this.tabRepeatMenu(si, anchor),
@@ -1909,8 +1948,10 @@ export class PlayerView {
     const ch = this.scoreView.scoreChords?.() || [];
     const bars = (this.scoreView._downs || []).map((d) => Math.round((d + (this.scoreView._off || 0)) * 1000) / 1000);
     const bpb = this.scoreView.score?.masterBars?.[0]?.timeSignatureNumerator || 4;
-    const sig = JSON.stringify([ch, bars, bpb]);
-    if (sig === JSON.stringify([sc.chords || [], sc.bars || [], sc.bpb || 4])) return;
+    const dr = (this.scoreView.scoreDrums?.() || []).map((n) => [n.t, n.pitch, n.vel]);
+    const sig = JSON.stringify([ch, bars, bpb, dr]);
+    if (sig === JSON.stringify([sc.chords || [], sc.bars || [], sc.bpb || 4, sc.drums || []])) return;
+    if (dr.length) sc.drums = dr; else delete sc.drums;
     sc.chords = ch; sc.bars = bars; sc.bpb = bpb;
     this.applyClock();
     this.saveSong();
@@ -2843,6 +2884,7 @@ export class PlayerView {
   }
 
   onMidiNotes(notes) {
+    if (this.mode === 'kit') return; // batterie électronique : ses notes ne sont pas des accords
     if (this.learn?.onMidi(notes)) return;
     let chip = this.el.querySelector('.midi-chip');
     if (!notes.length) { chip?.classList.add('fade'); return; }
@@ -2867,6 +2909,7 @@ export class PlayerView {
   }
 
   midiAdvance() {
+    if (this.mode === 'kit') return;
     if (!this.hasTimedChords) { toast('Synchronise d’abord les accords (Tout préparer ou Studio)'); return; }
     const nx = this.nextTimedChord();
     if (nx) this.seekChord(nx.t);
@@ -3008,6 +3051,12 @@ export class PlayerView {
     if (mode === 'stage') requestAnimationFrame(() => this.layoutStageHud());
     stage.classList.toggle('grid-mode', mode === 'grid');
     stage.classList.toggle('score-mode', mode === 'score');
+    stage.classList.toggle('road-mode', mode === 'road');
+    stage.classList.toggle('kit-mode', mode === 'kit');
+    if (mode === 'road') { this.road ||= new RoadView(this, this.el.querySelector('.road-view')); this.road.render(); }
+    if (mode === 'kit') { this.kit ||= new KitView(this, this.el.querySelector('.kit-view')); this.kit.open(); } else this.kit?.close();
+    if (this.engine.tracks.length) this.applyBeats();
+    if (DRUM_MODES.includes(mode)) this.refreshClick();
     if (mode === 'score') { this.mountScore(); this.renderScoreLyrics(true); }
     this.syncModeButtons();
     this.curLine = -2;
@@ -3349,7 +3398,7 @@ export class PlayerView {
   bind() {
     const el = this.el;
     el.addEventListener('click', (e) => {
-      if (this.fullStage && e.target.closest('.stage') && !e.target.closest('.stage-hud')) {
+      if (this.fullStage && e.target.closest('.stage') && !e.target.closest('.stage-hud, .kit-view, .road-view button, .road-view input')) {
         // plein écran : un toucher = lecture / pause (un double-toucher quitte)
         clearTimeout(this._fsTap);
         if (this._fsLast && performance.now() - this._fsLast < 320) { this._fsLast = 0; this.exitFullStage(); return; }
@@ -3431,6 +3480,7 @@ export class PlayerView {
       this.action(b.dataset.act, b, e);
     });
     el.addEventListener('input', (e) => {
+      if (e.target.dataset.ck === 'volume') this.setClick({ volume: +e.target.value }, false);
       if (e.target.dataset.cl === 'vol') { const v = +e.target.value; this.engine.chordLive?.setVolume(v); this.song.prefs.chordLive = { ...this.chordLiveCfg(), vol: v }; this.saveSong(); }
     });
     el.addEventListener('change', (e) => {
@@ -3472,7 +3522,7 @@ export class PlayerView {
       }
       if (a === 'show-chords') {
         this.showChords = e.target.checked;
-        this.$lyrics.classList.toggle('hide-chords', !this.showChords);
+        this.$lyrics.classList.toggle('hide-chords', !this.showChords || this.part === 'drums');
         this.app.setPref('showChords', this.showChords);
         this.updateOptionOutputs();
       }
@@ -3573,6 +3623,10 @@ export class PlayerView {
       case 'impro': this.toggleImpro(); break;
       case 'melody': this.learn?.toggleBand(); break;
       case 'part': this.setPartView(b.dataset.v); break;
+      case 'part-menu': openMenu(b, PARTS.map(([k, l]) => ({ label: (this.part === k ? '✓ ' : '') + l, action: () => this.setPartView(k) }))); break;
+      case 'ck-sub': this.setClick({ sub: +b.dataset.v }); break;
+      case 'ck-pattern': this.setClick({ pattern: b.dataset.v }); break;
+      case 'ck-accent': this.setClick({ accent: !this.engine.metronome.accent }); break;
       case 'diag': import('../diag.js').then((m) => m.diagDialog(this.app)); break;
       case 'rec': if (this.take) this.stopTake(); else this.takeDialog(); break;
       case 'mon': this.quickMonitor(); break;
@@ -3613,7 +3667,9 @@ export class PlayerView {
         this.el.querySelector('.t-right [data-act="metro"]').classList.toggle('changed', on);
         this.$grid?.querySelector('[data-act="metro"]')?.classList.toggle('on', on);
         this.el.querySelectorAll('[data-act="metro-switch"]').forEach((i) => { i.checked = on; });
+        this.refreshClick();
         toast(on ? 'Métronome activé' : 'Métronome coupé');
+        if (on && this.mode !== 'grid') this.chordLiveBeats(); // une fois par morceau : le tempo suivi de près dans l'audio
         break;
       }
       case 'key':
@@ -3642,6 +3698,7 @@ export class PlayerView {
           { head: 'Préparer', note: st.ready ? 'morceau prêt' : 'à faire une fois' },
           { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.prepDialog() },
           { head: 'Jouer et apprendre' },
+          { icon: 'users', label: `Ma partie : ${PARTS.find((x) => x[0] === this.part)?.[1] || 'Tout'}…`, action: () => this.action('part-menu', this.el.querySelector('[data-act="menu"]')) },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           { icon: 'rec', label: 'Prompteur pour la R20 (son coupé)', action: () => this.enterFullStage({ prompter: true }) },
           this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
@@ -3676,7 +3733,7 @@ export class PlayerView {
       case 'sheet-mix': this.openSheet('mix'); break;
       case 'hear-sound': this.hearChord(this.el.querySelector('[data-r="now"]')?.textContent.trim() || 'C'); break;
       case 'mode-menu': {
-        const modes = ['lyrics', 'stage', 'grid', ...(this.song.score ? ['score'] : [])];
+        const modes = [...(this.part === 'drums' ? DRUM_MODES : []), 'lyrics', 'stage', 'grid', ...(this.song.score ? ['score'] : [])];
         openMenu(b, modes.map((m) => ({ icon: MODE_ICONS[m], label: (m === this.mode ? '✓ ' : '') + MODE_NAMES[m], action: () => this.setMode(m) })));
         break;
       }
@@ -3713,12 +3770,22 @@ export class PlayerView {
 
   // ---------- Ma partie (vue par musicien) ----------
   setPartView(part) {
+    const was = this.part;
     this.part = part;
     setPart(part);
+    // batteur : sa piste est coupée d'office, il joue à la place ; on remet le choix d'avant en quittant
+    if ((part === 'drums') !== (was === 'drums')) {
+      if (part === 'drums') { this._muteBefore = this.partMute; this.partMute = true; } else this.partMute = !!this._muteBefore;
+      setPartMute(this.partMute);
+      this.el.querySelectorAll('[data-act="part-mute"]').forEach((x) => { x.checked = this.partMute; });
+    }
     this.el.querySelectorAll('[data-act="part"]').forEach((b) => b.classList.toggle('on', b.dataset.v === part));
     this.el.querySelectorAll('[data-r="part-mute-row"]').forEach((r) => { r.hidden = part === 'all'; });
     this.applyPartView(true);
     this.applyPartMute(true);
+    if ((part === 'drums') !== (was === 'drums') && this.scoreView && this.song.score?.fmt !== 'asciitab') { this.scoreView.destroy(); this.scoreView = null; } // autre piste à montrer
+    if (part === 'drums') this.setMode('road'); else if (DRUM_MODES.includes(this.mode)) this.setMode('lyrics'); else if (this.mode === 'score') this.mountScore();
+    this.syncModeButtons();
     const lbl = PARTS.find((x) => x[0] === part)?.[1];
     toast(part === 'all' ? 'Vue complète' : `Ma partie : ${lbl}`);
   }
@@ -3880,7 +3947,7 @@ export class PlayerView {
     if (!use.length && !drumSt) use = real.filter((x) => x.kind !== 'vocals' && x.kind !== 'backing').slice(0, 1);
     if (!use.length && !drumSt) return;
     this._clBeatsBusy = true;
-    const t0 = toast('Accords joués : je cale la grille sur le rythme du morceau…', 30000);
+    const t0 = toast('J’écoute le tempo réel du morceau…', 30000);
     try {
       const { followBeats } = await import('../analyze.js');
       const blobs = (await Promise.all(use.map((x) => db.getBlob(x.blobId)))).filter(Boolean);
@@ -3897,12 +3964,14 @@ export class PlayerView {
         this.saveSong();
         this._clKey = null;
         this.chordLiveSync();
-        toast(`Accords joués calés sur le rythme de tout le morceau${swing > 0.56 ? ' (croches ternaires, façon shuffle)' : ''}`, 4000);
+        this.applyBeats(); if (this.kit?.on) this.kit.load();
+        toast(`Clic et accords joués calés sur le rythme du disque${swing > 0.56 ? ' (croches ternaires, façon shuffle)' : ''}`, 4000);
       }
     } catch (err) {
       console.warn('Grille des accords joués', err);
     } finally {
       this._clBeatsBusy = false;
+      this.refreshClick();
       void t0;
     }
   }
@@ -4139,7 +4208,7 @@ export class PlayerView {
       toast('Prompteur : son coupé. Touche l’écran en même temps que PLAY / REC de la R20. Touche une ligne pour t’y recaler ; double-toucher pour sortir.', 7000);
     }
     this._modeBeforeFs = this.mode;
-    this.setMode(this.prompter ? 'lyrics' : 'stage', false); // prompteur : toutes les lignes qui défilent, touchables
+    this.setMode(this.prompter ? 'lyrics' : this.part === 'drums' ? (this.mode === 'kit' ? 'kit' : 'road') : 'stage', false); // prompteur : toutes les lignes qui défilent, touchables
     this.fullStage = true;
     this.el.classList.add('fullstage');
     this.el.requestFullscreen?.().catch(() => {});

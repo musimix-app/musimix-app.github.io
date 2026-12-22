@@ -1,0 +1,315 @@
+// MusiMix — écran « Tablatures » : liste des fichiers (Guitar Pro et autres) et lecteur avec son propre son.
+// Rien à voir avec la bibliothèque audio : aucune piste, aucun calage. alphaTab dessine et joue la partition.
+
+import { db } from '../db.js';
+import { esc, icon, toast, dialog, openMenu, confirmBox, pickFiles, fmtTime } from '../ui.js';
+import { explain } from '../audio-core.js';
+import { loadAlphaTab } from '../score.js';
+import { getPart } from '../parts.js';
+import { AT_BASE, TAB_ACCEPT, allTabs, getTab, putTab, deleteTab, addTabs, readTab } from '../tabs.js';
+
+const PROFILES = { tab: 'Tab', both: 'Default', score: 'Score' };
+const PREFS = 'mmx-tabs';
+const prefs = () => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}') || {}; } catch { return {}; } };
+const setPref = (patch) => { try { localStorage.setItem(PREFS, JSON.stringify({ ...prefs(), ...patch })); } catch { /* */ } };
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+export class TabsView {
+  constructor(app) { this.app = app; this.q = ''; }
+
+  async open(id) {
+    const tab = id ? await getTab(id) : null;
+    if (id && !tab) { this.app.go('#/tabs'); return; }
+    this.el = document.createElement('section');
+    this.app.mount(this.el);
+    this._pull = () => { if (!this.tab) this.reload(); };
+    this.app.sync.addEventListener('pulled', this._pull);
+    if (tab) await this.openPlayer(tab); else await this.openList();
+  }
+
+  close() {
+    this.closed = true;
+    this.app.sync.removeEventListener('pulled', this._pull);
+    if (this._key) document.removeEventListener('keydown', this._key);
+    try { this.api?.stop(); } catch { /* */ }
+    try { this.api?.destroy(); } catch { /* */ }
+    this.api = null; this.el?.remove();
+  }
+
+  // ─────────────────────────────────────────────────────── liste ──
+
+  async openList() {
+    this.el.className = 'view tabs-view';
+    this.el.innerHTML = `<header class="topbar"><button class="icon-btn" data-a="home" aria-label="Retour à l’accueil">${icon('back')}</button><div class="song-title"><b>Tablatures</b><span>Guitar Pro et autres formats</span></div><div class="spacer"></div></header>
+      <main class="library">
+        <div class="lib-head"><div><h1>Tablatures</h1><p data-r="n"></p></div><div class="spacer"></div><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button></div>
+        <div class="lib-tools" data-r="tools" hidden><label class="search">${icon('search')}<span class="sr">Rechercher</span><input type="search" data-r="q" placeholder="Titre, artiste, instrument"></label></div>
+        <div data-r="list"></div>
+      </main>`;
+    this.el.querySelector('[data-r="q"]').addEventListener('input', (e) => { this.q = e.target.value; this.renderList(); });
+    this.el.addEventListener('click', (e) => this.onList(e));
+    await this.reload();
+  }
+
+  async reload() { this.tabs = await allTabs(); if (this.el && !this.closed) this.renderList(); }
+
+  renderList() {
+    const box = this.el.querySelector('[data-r="list"]');
+    if (!box) return;
+    const n = this.tabs.length, words = norm(this.q).split(/\s+/).filter(Boolean);
+    this.el.querySelector('[data-r="n"]').textContent = n ? `${n} tablature${n > 1 ? 's' : ''}` : '';
+    this.el.querySelector('[data-r="tools"]').hidden = n < 6;
+    if (!n) {
+      box.innerHTML = `<div class="empty"><h2>Aucune tablature</h2><p>Ajoute tes fichiers : MusiMix les affiche et les joue avec tous leurs instruments, sans audio.</p>
+        <p class="note">Guitar Pro (.gp, .gpx, .gp5, .gp4, .gp3), MusicXML, MIDI, Capella (.capx), tablatures en texte (guitare, basse, batterie), ou un ZIP qui en contient.</p>
+        <div class="row"><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button><button class="btn ghost" data-a="paste">Coller une tablature en texte</button></div></div>`;
+      return;
+    }
+    const list = this.tabs.filter((t) => words.every((w) => norm(`${t.title} ${t.artist} ${t.tracks?.join(' ')} ${t.fmt}`).includes(w)));
+    box.innerHTML = list.length ? `<ul class="songs">${list.map((t) => `<li class="song-row tab-row" data-id="${esc(t.id)}">
+        <button type="button" class="t tab-open" data-a="open"><b>${esc(t.title)}</b><span>${esc([t.artist, (t.tracks || []).slice(0, 4).join(', ') + (t.tracks?.length > 4 ? `… (${t.tracks.length} pistes)` : '')].filter(Boolean).join(' · '))}</span></button>
+        <span class="tab-fmt">${esc(t.fmt || '')}</span>
+        <button class="icon-btn" data-a="more" aria-label="Actions pour ${esc(t.title)}">${icon('more')}</button></li>`).join('')}</ul>
+      <p class="tab-paste"><button class="linklike" data-a="paste">Coller une tablature en texte</button></p>` : '<div class="empty"><p>Rien ne correspond à cette recherche.</p></div>';
+  }
+
+  async onList(e) {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    const id = b.closest('[data-id]')?.dataset.id, a = b.dataset.a;
+    if (a === 'home') this.app.go('#/');
+    if (a === 'open') this.app.go('#/tabs/' + id);
+    if (a === 'add') this.handleFiles(await pickFiles({ accept: this.anyFile() ? '' : TAB_ACCEPT }));
+    if (a === 'paste') this.paste();
+    if (a === 'more') { const t = this.tabs.find((x) => x.id === id); openMenu(b, this.actions(t, () => this.reload())); }
+  }
+
+  /** Téléphones et tablettes : ils ne connaissent pas « .gp5 » et grisent ces fichiers ; on laisse tout choisir. */
+  anyFile() { return /Android|iPhone|iPad|Macintosh.*Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); }
+
+  actions(t, after) {
+    return [
+      { icon: 'edit', label: 'Titre et artiste…', action: async () => {
+        const { done } = dialog(`<form class="dlg"><h2>Titre et artiste</h2><label class="field">Titre<input name="t" value="${esc(t.title)}" required></label><label class="field">Artiste<input name="a" value="${esc(t.artist)}"></label><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`, {
+          onOpen: (d, close) => d.querySelector('form').addEventListener('submit', (ev) => { ev.preventDefault(); close({ title: ev.target.t.value.trim(), artist: ev.target.a.value.trim() }); }) });
+        const r = await done;
+        if (r?.title) { Object.assign(t, r); await putTab(t); after?.(); }
+      } },
+      { icon: 'download', label: 'Télécharger le fichier', action: async () => {
+        const blob = await db.getBlob(t.blobId);
+        if (!blob) { toast('Fichier pas encore reçu sur cet appareil'); return; }
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = t.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      } },
+      { icon: 'trash', label: 'Supprimer', danger: true, action: async () => {
+        if (!(await confirmBox('Supprimer cette tablature ?', `« ${t.title} » sera supprimée de tous tes appareils.`, { ok: 'Supprimer', danger: true }))) return;
+        await deleteTab(t.id); toast('Tablature supprimée'); if (this.tab) this.app.go('#/tabs'); else after?.();
+      } },
+    ];
+  }
+
+  /** Fichiers choisis ou déposés sur l'écran. */
+  async handleFiles(files) {
+    if (!files?.length || this._adding) return;
+    this._adding = true;
+    toast('Lecture des tablatures…', 60000);
+    try {
+      const { added, errors } = await addTabs(files, (i, n) => { if (n > 1) toast(`Lecture des tablatures : ${i} sur ${n}`, 60000); });
+      if (errors.length) {
+        toast(added.length ? `${added.length} ajoutée${added.length > 1 ? 's' : ''}` : 'Rien n’a été ajouté');
+        dialog(`<div class="dlg"><h2>${errors.length > 1 ? `${errors.length} fichiers non ajoutés` : 'Fichier non ajouté'}</h2><ul class="tab-errs">${errors.slice(0, 30).map((x) => `<li><b>${esc(x.name)}</b><br>${esc(x.msg)}</li>`).join('')}</ul><div class="actions"><button class="btn primary" data-close="">Compris</button></div></div>`);
+      } else toast(added.length > 1 ? `${added.length} tablatures ajoutées` : added.length ? 'Tablature ajoutée' : 'Aucune tablature dans ce ZIP');
+      if (added.length === 1 && !errors.length) this.app.go('#/tabs/' + added[0].id);
+      else if (!this.tab) this.reload(); else this.app.go('#/tabs');
+    } catch (err) { toast(explain(err), 6000); } finally { this._adding = false; }
+  }
+
+  async paste() {
+    const { done } = dialog(`<form class="dlg tab-paste-d"><h2>Coller une tablature en texte</h2><label class="field">Titre<input name="t" required></label><label class="field">Artiste<input name="a"></label>
+      <label class="field">Tablature<textarea name="x" rows="10" required spellcheck="false" placeholder="e|-----0---|&#10;B|---1---1-|&#10;…&#10;&#10;ou HH|x-x-x-x-| pour la batterie"></textarea></label><p class="note">Le texte n’écrit pas le rythme : MusiMix le déduit de l’espacement.</p>
+      <div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Ajouter</button></div></form>`, {
+      onOpen: (d, close) => d.querySelector('form').addEventListener('submit', (ev) => { ev.preventDefault(); const f = ev.target; close({ t: f.t.value.trim(), a: f.a.value.trim(), x: f.x.value }); }) });
+    const r = await done;
+    if (r) this.handleFiles([new File([r.x], `${r.a ? r.a + ' - ' : ''}${r.t}.txt`.replace(/[\\/:*?"<>|]/g, ' '), { type: 'text/plain' })]);
+  }
+
+  // ─────────────────────────────────────────────────────── lecteur ──
+
+  async openPlayer(tab) {
+    this.tab = tab;
+    const p = this.p = { layout: 'both', scale: innerWidth < 700 ? 0.8 : 1, ...prefs() };
+    this.mix = {}; this.speed = 1;
+    this.el.className = 'view tabp';
+    this.el.innerHTML = `
+      <header class="topbar">
+        <button class="icon-btn" data-a="back" aria-label="Retour aux tablatures">${icon('back')}</button>
+        <div class="song-title"><b>${esc(tab.title)}</b><span>${esc(tab.artist || tab.fmt || '')}</span></div>
+        <div class="spacer"></div>
+        <span class="seg tabp-lay">${[['tab', 'Tab'], ['both', 'Les deux'], ['score', 'Portée']].map(([k, l]) => `<button data-lay="${k}" class="${p.layout === k ? 'on' : ''}">${l}</button>`).join('')}</span>
+        <span class="stepper tabp-zoom"><button data-a="z-" aria-label="Réduire">−</button><output data-r="zoom"></output><button data-a="z+" aria-label="Agrandir">+</button></span>
+        <button class="btn small ghost tabp-tb" data-a="tracks">${icon('mix')} Pistes</button>
+        <button class="icon-btn" data-a="menu" aria-label="Plus d’actions">${icon('more')}</button>
+      </header>
+      <div class="tabp-main"><div class="tabp-score score-host"><p class="note" data-r="msg">Ouverture de la tablature…</p><div class="tabp-sheet"></div></div>
+        <aside class="tabp-rail" aria-label="Pistes"><h3>Pistes</h3><div data-r="tracks"></div></aside></div>
+      <footer class="tabp-bar">
+        <button class="icon-btn" data-a="start" aria-label="Revenir au début">${icon('prev')}</button>
+        <button class="play" data-a="play" aria-label="Lecture" disabled>${icon('play')}</button>
+        <div class="tabp-pos"><input type="range" min="0" max="1000" value="0" data-r="pos" aria-label="Position"><span><output data-r="bar">Mesure –</output><output data-r="time"></output></span></div>
+        <label class="tabp-speed"><span>Vitesse</span><select class="sel-sm" data-r="speed">${[25, 40, 50, 60, 70, 75, 80, 90, 100, 110, 125, 150].map((v) => `<option value="${v / 100}"${v === 100 ? ' selected' : ''}>${v} %</option>`).join('')}</select></label>
+        <button class="icon-btn" data-a="count" aria-pressed="false" aria-label="Décompte avant de jouer" title="Décompte avant de jouer"><b class="tabp-ct">3·2·1</b></button>
+        <button class="icon-btn" data-a="metro" aria-pressed="false" aria-label="Métronome" title="Métronome (M)">${icon('metro')}</button>
+        <button class="icon-btn" data-a="loop" aria-pressed="false" aria-label="Boucle" title="Boucle : touche la première puis la dernière mesure (L)">${icon('loop')}</button>
+      </footer>`;
+    this.$ = (k) => this.el.querySelector(`[data-r="${k}"]`);
+    this.$('zoom').textContent = `${Math.round(p.scale * 100)} %`;
+    this.el.addEventListener('click', (e) => this.onPlayer(e));
+    this.el.addEventListener('input', (e) => this.onInput(e));
+    this._key = (e) => {
+      if (e.target.closest('input, select, textarea') || document.querySelector('dialog[open], .menu') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase(), a = k === ' ' ? 'play' : k === 'm' ? 'metro' : k === 'l' ? 'loop' : k === 'home' ? 'start' : null;
+      if (a) { e.preventDefault(); this.act(a); }
+    };
+    document.addEventListener('keydown', this._key);
+    try {
+      const blob = await db.getBlob(tab.blobId);
+      if (!blob) throw new Error('le fichier n’est pas encore arrivé sur cet appareil (synchro en cours ?)');
+      const AT = await loadAlphaTab(), score = await readTab(new Uint8Array(await blob.arrayBuffer()), tab.name, tab);
+      if (this.closed) return;
+      this.mountScore(AT, score);
+    } catch (err) { if (!this.closed) this.$('msg').textContent = `Tablature impossible à ouvrir : ${explain(err)}`; }
+  }
+
+  /** Piste montrée au départ : celle de « Ma partie » si le morceau l'a, sinon la première guitare. */
+  firstTrack(score) {
+    const kind = (t) => { const s = t.staves[0], g = t.playbackInfo.program; return s?.isPercussion ? 'drums' : g >= 32 && g <= 39 ? 'bass' : g >= 24 && g <= 31 ? 'guitar' : g < 8 ? 'piano' : g >= 52 && g <= 54 ? 'voice' : ''; };
+    this.kinds = score.tracks.map(kind);
+    const a = this.kinds.indexOf(getPart()), g = this.kinds.indexOf('guitar');
+    return a >= 0 ? a : g >= 0 ? g : 0;
+  }
+
+  mountScore(AT, score) {
+    this.AT = AT; this.score = score; this.cur = this.firstTrack(score);
+    const host = this.el.querySelector('.tabp-score');
+    const api = this.api = new AT.AlphaTabApi(this.el.querySelector('.tabp-sheet'), {
+      core: { fontDirectory: AT_BASE + 'font/', scriptFile: AT_BASE + 'alphaTab.min.js', useWorkers: false },
+      display: { staveProfile: AT.StaveProfile[PROFILES[this.profile()]], scale: this.p.scale, layoutMode: AT.LayoutMode.Page },
+      player: { playerMode: AT.PlayerMode.EnabledSynthesizer, soundFont: AT_BASE + 'soundfont/sonivox.sf3', enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: host, scrollMode: AT.ScrollMode.Continuous, scrollOffsetY: -30 },
+    });
+    api.error.on((e) => { console.warn('[tablature]', e); if (!this.ready) this.$('msg').textContent = `Tablature impossible à jouer : ${explain(e)}`; });
+    api.renderFinished.on(() => { this.$('msg').hidden = true; });
+    api.soundFontLoad?.on?.((e) => { if (e.total && !this.ready) { this.$('msg').hidden = false; this.$('msg').textContent = `Chargement des sons : ${Math.round((100 * e.loaded) / e.total)} %`; } });
+    api.playerReady.on(() => { this.ready = true; this.$('msg').hidden = true; this.el.querySelector('[data-a="play"]').disabled = false; });
+    api.playerStateChanged.on((e) => {
+      const on = this.playing = e.state === 1, b = this.el.querySelector('[data-a="play"]');
+      b.innerHTML = icon(on ? 'pause' : 'play'); b.setAttribute('aria-label', on ? 'Pause' : 'Lecture');
+    });
+    api.playerPositionChanged.on((e) => this.onPos(e));
+    // boucle : deux touchers (première puis dernière mesure) ; glisser ferait défiler la page sur une tablette
+    api.beatMouseDown.on((bt) => { if (this.pick) setTimeout(() => this.pickBar(bt)); });
+    api.renderScore(score, [this.cur]);
+    this.renderTracks();
+  }
+
+  /** Une batterie n'a pas de tablature : toujours en portée. */
+  profile() { return this.kinds[this.cur] === 'drums' || !this.score.tracks[this.cur].staves.some((s) => s.isStringed) ? 'score' : this.p.layout; }
+
+  onPos(e) {
+    const now = performance.now();
+    this.end = e.endTime;
+    if (!this._drag) this.$('pos').value = e.endTime ? Math.round((1000 * e.currentTime) / e.endTime) : 0;
+    if (now - (this._pt || 0) < 80 && e.currentTime < e.endTime) return;
+    this._pt = now;
+    this.$('time').textContent = `${fmtTime(e.currentTime / 1000)} / ${fmtTime(e.endTime / 1000)}`;
+    const mbs = this.api?.tickCache?.masterBars, k = mbs?.findIndex((m) => e.currentTick < m.end) ?? -1, mb = mbs?.[k < 0 ? mbs.length - 1 : k];
+    if (mb) this.$('bar').textContent = `Mesure ${mb.masterBar.index + 1} / ${this.score.masterBars.length}`;
+  }
+
+  // ── pistes
+  renderTracks() {
+    const T = this.score.tracks, M = (i) => (this.mix[i] ||= { v: 1, m: false, s: false });
+    this.$('tracks').innerHTML = T.map((t, i) => { const m = M(i); return `<div class="tabp-tr${i === this.cur ? ' on' : ''}" data-i="${i}">
+        <button type="button" class="tabp-show" data-t="show" aria-pressed="${i === this.cur}"><b>${esc(t.name?.trim() || `Piste ${i + 1}`)}</b><small>${i === this.cur ? 'affichée' : 'afficher'}</small></button>
+        <button type="button" class="tabp-ms${m.m ? ' on' : ''}" data-t="m" aria-pressed="${m.m}" aria-label="Couper" title="Couper">M</button><button type="button" class="tabp-ms${m.s ? ' on' : ''}" data-t="s" aria-pressed="${m.s}" aria-label="Seul" title="Seul">S</button>
+        <input type="range" min="0" max="1.5" step="0.05" value="${m.v}" data-t="v" aria-label="Volume de ${esc(t.name || `la piste ${i + 1}`)}"></div>`; }).join('');
+  }
+
+  show(i) {
+    if (i === this.cur) return;
+    this.cur = i; this.renderTracks(); this.applyDisplay(false);
+    this.api.renderTracks([this.score.tracks[i]]);
+    this.el.classList.remove('rail-on');
+  }
+
+  applyDisplay(render = true) {
+    const s = this.api.settings.display;
+    s.staveProfile = this.AT.StaveProfile[PROFILES[this.profile()]]; s.scale = this.p.scale;
+    this.api.updateSettings();
+    if (render) this.api.render();
+  }
+
+  // ── commandes
+  onPlayer(e) {
+    const t = e.target.closest('[data-t]');
+    if (t && t.tagName === 'BUTTON') {
+      const i = +t.closest('[data-i]').dataset.i, tr = [this.score.tracks[i]], m = this.mix[i];
+      if (t.dataset.t === 'show') { this.show(i); return; }
+      if (t.dataset.t === 'm') { m.m = !m.m; this.api.changeTrackMute(tr, m.m); }
+      if (t.dataset.t === 's') { m.s = !m.s; this.api.changeTrackSolo(tr, m.s); }
+      this.renderTracks(); return;
+    }
+    const l = e.target.closest('[data-lay]');
+    if (l) {
+      this.p.layout = l.dataset.lay; setPref({ layout: this.p.layout });
+      this.el.querySelectorAll('[data-lay]').forEach((b) => b.classList.toggle('on', b === l));
+      if (this.api) { if (this.profile() !== this.p.layout) toast('Cette piste n’a pas de tablature : elle reste en portée'); else this.applyDisplay(); }
+      return;
+    }
+    const b = e.target.closest('[data-a]');
+    if (b) this.act(b.dataset.a, b);
+    else if (this.el.classList.contains('rail-on') && !e.target.closest('.tabp-rail')) this.el.classList.remove('rail-on');
+  }
+
+  onInput(e) {
+    const x = e.target;
+    if (x.dataset.t === 'v') { const i = +x.closest('[data-i]').dataset.i; this.mix[i].v = +x.value; this.api.changeTrackVolume([this.score.tracks[i]], +x.value); }
+    if (x.dataset.r === 'speed' && this.api) { this.speed = +x.value; this.api.playbackSpeed = this.speed; }
+    if (x.dataset.r === 'pos' && this.api && this.end) { this._drag = true; clearTimeout(this._dt); this._dt = setTimeout(() => { this.api.timePosition = (+x.value / 1000) * this.end; this._drag = false; }, 120); }
+  }
+
+  pickBar(beat) {
+    const i = beat.voice.bar.index;
+    if (this.pick === 1) { this.from = { i, beat }; this.pick = 2; toast(`Boucle : de la mesure ${i + 1} à… touche la dernière mesure`, 8000); return; }
+    let a = this.from, z = { i, beat };
+    if (z.i < a.i) [a, z] = [z, a];
+    // reprises : le premier passage de la mesure de départ, puis la première fin qui suit
+    const M = this.api.tickCache.masterBars, k = M.findIndex((m) => m.masterBar.index === a.i), e = M.findIndex((m, j) => j >= k && m.masterBar.index === z.i);
+    if (k < 0 || e < 0) return;
+    const first = (b) => b.voice.beats[0], last = (b) => b.voice.beats[b.voice.beats.length - 1];
+    this.pick = 0; this.range = true;
+    this.api.playbackRange = Object.assign(new this.AT.synth.PlaybackRange(), { startTick: M[k].start, endTick: M[e].end });
+    this.api.highlightPlaybackRange(first(a.beat), last(z.beat));
+    this.api.tickPosition = M[k].start;
+    toast(a.i === z.i ? `Mesure ${a.i + 1} en boucle` : `Mesures ${a.i + 1} à ${z.i + 1} en boucle`);
+  }
+
+  setLoop(on) { this.api.isLooping = on; this.press('loop', on); }
+  press(a, on) { const b = this.el.querySelector(`[data-a="${a}"]`); b.classList.toggle('changed', on); b.setAttribute('aria-pressed', on); }
+
+  act(a, b) {
+    if (a === 'back') { this.app.go('#/tabs'); return; }
+    if (a === 'menu') { openMenu(b, [this.api && { icon: 'pdf', label: 'Imprimer ou enregistrer en PDF', action: () => this.api.print() }, ...this.actions(this.tab, async () => { const s = this.el.querySelector('.song-title'); s.innerHTML = `<b>${esc(this.tab.title)}</b><span>${esc(this.tab.artist || '')}</span>`; })]); return; }
+    if (!this.api) return;
+    if (a === 'play' && this.ready) this.api.playPause();
+    if (a === 'start') { this.api.stop(); this.el.querySelector('.tabp-score').scrollTo({ top: 0 }); }
+    if (a === 'metro') { const on = !this.api.metronomeVolume; this.api.metronomeVolume = on ? 1 : 0; this.press('metro', on); }
+    if (a === 'count') { const on = !this.api.countInVolume; this.api.countInVolume = on ? 1 : 0; this.press('count', on); }
+    if (a === 'loop') {
+      const on = !this.api.isLooping; this.setLoop(on);
+      this.pick = on ? 1 : 0;
+      if (!on && this.range) { this.range = false; this.api.playbackRange = null; this.api.clearPlaybackRangeHighlight(); }
+      toast(on ? 'Boucle : touche la première mesure du passage (sinon tout le morceau se répète)' : 'Boucle coupée', on ? 8000 : 2000);
+    }
+    if (a === 'tracks') this.el.classList.toggle('rail-on');
+    if (a === 'z-' || a === 'z+') { this.p.scale = Math.max(0.5, Math.min(2, Math.round((this.p.scale + (a === 'z+' ? 0.1 : -0.1)) * 10) / 10)); setPref({ scale: this.p.scale }); this.$('zoom').textContent = `${Math.round(this.p.scale * 100)} %`; this.applyDisplay(); }
+  }
+}

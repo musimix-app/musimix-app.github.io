@@ -10,6 +10,7 @@ const TILES = [
   { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', c: 'piano', big: true },
   { act: 'looper', icon: 'infinity', t: 'Looper', d: 'Joue, superpose tes couches : MusiMix cale le tempo et t’accompagne.', c: 'looper', big: true },
   { act: 'harpe', icon: 'omnichord', t: 'Omnichord', d: 'Boutons d’accords, plaque à gratter, rythmes.', c: 'pink', big: true }, // ouvert à tous (07/12/2026)
+  { act: 'tabs', icon: 'neck', t: 'Tablatures', d: 'Tes fichiers Guitar Pro, affichés et joués avec tous les instruments.', c: 'tabs' },
   { act: 'compo', icon: 'sparkle', t: 'Composer', d: 'Une grille d’accords, avec suggestions et écoute.', c: 'blue' },
   { act: 'journal', icon: 'metro', t: 'Journal de pratique', d: 'Ton temps de jeu, tes progrès, les morceaux à revoir.', c: 'amber', admin: true, off: true }, // mis de côté (04/12/2026) : enlever « off: true » pour le remettre
   { act: 'setlists', icon: 'list', t: 'Setlists', d: 'Enchaîne tes morceaux pour un concert ou une répét.', c: 'pink' },
@@ -293,6 +294,7 @@ export class HomeView {
     else if (a === 'compo') this.app.go('#/compo');
     else if (a === 'looper') this.app.go('#/looper');
     else if (a === 'harpe') this.app.go('#/harpe');
+    else if (a === 'tabs') this.app.go('#/tabs');
     else if (a === 'setlists') this.app.go('#/setlists');
     else if (a === 'journal') this.app.go('#/journal');
     else if (a === 'tuner') import('../tuner.js').then((m) => m.tunerDialog(this.app));

@@ -464,6 +464,8 @@ export class Sync extends EventTarget {
       await db.set('syncTombs', tombs);
       if (chR) { await this.putSmall({ fileId: rComp?.id, name: 'compos.json', folder, appProperties: { kind: 'compos' }, data: JSON.stringify({ items: mI, tombs: mT }) }); n++; }
     } catch (e) { console.warn('[compos]', e); }
+    // ── tablatures (fichiers Guitar Pro et autres)
+    try { const { syncTabs } = await import('./tabs.js'); n += await syncTabs(this, API, folder, files); } catch (e) { if (e.status === 401) throw e; console.warn('[tablatures]', e); }
     // ── MusiMix Piano : progression, temps de pratique, essais (fusion entre appareils)
     try {
       const { mergeRemote, snapshot } = await import('./keys/stats.js');
