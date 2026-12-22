@@ -56,15 +56,18 @@ export function parseMidi(buf) {
 
 const latin = new TextDecoder('latin1');
 function text(bytes) {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return latin.decode(bytes); }
+  // MuseScore termine ses noms de piste par un caractère nul
+  let s; try { s = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { s = latin.decode(bytes); }
+  return s.replace(/\u0000/g, '');
 }
 
 function interpret({ division, tracks }) {
   // carte des tempos (toutes pistes confondues)
   const tempos = [{ tick: 0, us: 500000 }];
-  let timeSig = [4, 4];
+  let timeSig = [4, 4], ks = null;
   for (const ev of tracks.flat()) {
     if (ev.meta === 0x51 && ev.bytes.length >= 3) tempos.push({ tick: ev.tick, us: (ev.bytes[0] << 16) | (ev.bytes[1] << 8) | ev.bytes[2] });
+    if (ev.meta === 0x59 && ev.bytes.length && (!ks || ev.tick < ks.tick)) ks = { tick: ev.tick, sf: (ev.bytes[0] << 24) >> 24 };
     if (ev.meta === 0x58 && ev.bytes.length >= 2 && ev.tick === 0) timeSig = [ev.bytes[0], 2 ** ev.bytes[1]];
   }
   tempos.sort((a, b) => a.tick - b.tick);
@@ -81,7 +84,7 @@ function interpret({ division, tracks }) {
     const m = tmap[k];
     return m.sec + ((tick - m.tick) * m.us) / division / 1e6;
   };
-  const out = { division, timeSig, tempos: tmap, tracks: [], lyrics: [], texts: [], duration: 0 };
+  const out = { division, timeSig, keySig: ks && Math.abs(ks.sf) <= 7 ? ks.sf : null, tempos: tmap, tracks: [], lyrics: [], texts: [], duration: 0 };
   tracks.forEach((events, ti) => {
     let name = '';
     const programs = {};

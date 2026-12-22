@@ -125,9 +125,10 @@ export class Engine extends EventTarget {
   }
 
   get masterTr() {
-    // la piste la plus longue sert de référence
+    // la piste la plus longue sert de référence, sauf si elle est bloquée (l'appareil n'arrive pas à la lire)
     let best = null;
-    for (const t of this.tracks) if (!best || (t.el.duration || 0) > (best.el.duration || 0)) best = t;
+    const len = (t) => (isFinite(t.el.duration) ? t.el.duration || 0 : 0) - (t.stuck ? 1e6 : 0);
+    for (const t of this.tracks) if (!best || len(t) > len(best)) best = t;
     return best;
   }
 
@@ -186,7 +187,9 @@ export class Engine extends EventTarget {
     const t = this.currentTime;
     if (this.duration && t >= this.duration - 0.05) this._setAll(0);
     this.playing = true;
-    const ps = this.tracks.map((tr) => tr.el.play().catch((e) => e));
+    const run = this._run = (this._run || 0) + 1;
+    this._watchReset();
+    const ps = this.tracks.map((tr) => tr.el.play().catch((e) => { if (run === this._run && e?.name === 'NotSupportedError') tr.stuck = true; return e; }));
     this._rawAt = performance.now();
     this._resetMetronome();
     this.chordLive?.reset();
@@ -194,7 +197,8 @@ export class Engine extends EventTarget {
     this.dispatchEvent(new Event('play'));
     const res = await Promise.all(ps);
     const err = res.find((r) => r instanceof Error && r.name === 'NotAllowedError');
-    if (err) { this.pause(); this.dispatchEvent(new CustomEvent('blocked')); }
+    if (err) { this.pause(); this.dispatchEvent(new CustomEvent('blocked')); return; }
+    if (run === this._run && this.playing && res.every((r) => r instanceof Error && r.name === 'NotSupportedError')) { this.pause(); this.dispatchEvent(new CustomEvent('unplayable')); }
   }
 
   /**
@@ -258,6 +262,7 @@ export class Engine extends EventTarget {
     if (!wasPlaying) return;
     await Promise.all(this.tracks.map((tr) => waitReady(tr.el)));
     if (token !== this._seekToken || !this.playing) return;
+    this._watchReset();
     for (const tr of this.tracks) tr.el.play().catch(() => {});
     this._rawAt = performance.now();
   }
@@ -289,7 +294,7 @@ export class Engine extends EventTarget {
       } else {
         this._est = raw;
       }
-      if (this.playing && now - this._lastDrift > 300) { this._lastDrift = now; this._fixDrift(mt); }
+      if (this.playing && now - this._lastDrift > 300) { this._lastDrift = now; this._watch(now); this._fixDrift(this.masterTr, now); }
       if (this.loop && this.playing && this._est >= this.loop.b) { this.seek(this.loop.a); this.dispatchEvent(new Event('looped')); }
       if (this.metronome.on && this.playing) this._scheduleClicks();
       if (this.playing) this.chordLive?.schedule();
@@ -298,15 +303,44 @@ export class Engine extends EventTarget {
     if (this.playing) requestAnimationFrame(this._tick);
   }
 
-  _fixDrift(mt) {
+  /** Nouveau départ : on oublie ce qu'on savait de l'avancée des pistes. */
+  _watchReset() { const now = performance.now(); for (const t of this.tracks) { t.seen = t.el.currentTime; t.movedAt = now; t.moves = 0; t.jumps = 0; t.jumpAt = 0; } }
+
+  /**
+   * Repère les pistes qui n'avancent pas (fichier que l'appareil lit mal, téléphone trop lent). Une piste bloquée ne doit
+   * jamais servir de référence : toutes les autres reviendraient sans cesse en arrière (« disque rayé »).
+   */
+  _watch(now) {
+    for (const t of this.tracks) { const c = t.el.currentTime; if (Math.abs(c - (t.seen ?? c)) > 0.02) { t.movedAt = now; t.moves = (t.moves || 0) + 1; } t.seen = c; }
+    const alive = (t) => !t.el.paused && t.moves > 0 && now - t.movedAt < 700;
+    if (!this.tracks.some(alive)) return;
+    for (const t of this.tracks) {
+      if (t.stuck) { if (alive(t) && Math.abs(this._pos(t) - this._est) < 0.25) t.stuck = false; } // repartie et recalée
+      else if (!t.el.ended && now - (t.movedAt || 0) > 700) t.stuck = true;
+    }
+  }
+
+  _fixDrift(mt, now = performance.now()) {
+    // la référence n'a pas encore démarré, ou marque un arrêt : on la laisse arriver, sans faire reculer les autres
+    if (!mt || mt.el.paused || !mt.moves || now - mt.movedAt > 450) return;
     const ref = this._pos(mt);
     for (const t of this.tracks) {
       const el = t.el;
-      if (t === mt || el.paused || el.ended) continue;
+      if (t === mt || el.ended) continue;
       const want = ref + (t.lead || 0);
+      if (el.paused) { // arrêtée par l'appareil : on la relance de temps en temps
+        if (t.stuck && !el.error && now - (t.jumpAt || 0) > 4000) { t.jumpAt = now; try { el.currentTime = want + 0.1; } catch { /* */ } el.play().catch(() => {}); }
+        continue;
+      }
       if (el.duration && want > el.duration - 0.2) continue;
       const d = el.currentTime - want;
-      if (Math.abs(d) > 0.25) { try { el.currentTime = want + 0.02; } catch { /* */ } el.playbackRate = this.rate; }
+      if (Math.abs(d) > 0.25) {
+        // sauts de plus en plus espacés si l'appareil ne suit pas : un appareil lent ne doit pas passer son temps à sauter
+        if (now - (t.jumpAt || 0) < Math.min(8000, 300 * 2 ** (t.jumps || 0))) continue;
+        t.jumpAt = now; t.jumps = Math.min(6, (t.jumps || 0) + 1);
+        try { el.currentTime = want + 0.02 + 0.05 * (t.jumps - 1); } catch { /* */ } el.playbackRate = this.rate;
+      }
+      else if (now - (t.jumpAt || 0) > 5000 && t.jumps) t.jumps = 0;
       else if (Math.abs(d) > 0.012) el.playbackRate = this.rate * (1 - Math.max(-0.04, Math.min(0.04, d * 1.5)));
       else if (el.playbackRate !== this.rate) el.playbackRate = this.rate;
     }

@@ -1033,6 +1033,8 @@ export class PlayerView {
     }
     this._engineH.blocked = () => toast('Touche lecture pour démarrer le son');
     this.engine.addEventListener('blocked', this._engineH.blocked);
+    this._engineH.unplayable = () => toast('Cet appareil ne sait pas lire ce format audio. Mets le téléphone et le navigateur à jour, ou essaie avec Chrome.', 9000);
+    this.engine.addEventListener('unplayable', this._engineH.unplayable);
     this.el.querySelector('[data-r="dur"]').textContent = fmtTime(s.duration || this.engine.duration);
     this.updateOptionOutputs();
     this.applyPartMute();

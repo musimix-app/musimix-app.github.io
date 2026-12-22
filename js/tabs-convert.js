@@ -6,8 +6,11 @@ import { parseAsciiTab, tokens } from './asciitab.js';
 
 const Q = 24;
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const pitchName = (p) => NAMES[p % 12] + (Math.floor(p / 12) - 1);
-const q = (s) => `"${String(s || '').replace(/["\\\r\n]/g, ' ').trim()}"`;
+const FLATS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const pitchName = (p, flat = false) => (flat === true ? FLATS : NAMES)[p % 12] + (Math.floor(p / 12) - 1);
+// guillemets et caractères invisibles (MuseScore en laisse dans les noms) : ils rendraient le texte illisible
+const q = (s) => `"${String(s || '').replace(/["\\\u0000-\u001f\u007f]/g, ' ').trim()}"`;
+const KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#']; // de 7 bémols à 7 dièses
 
 // batterie : note General MIDI → nom alphaTex
 const DRUM = {
@@ -43,22 +46,26 @@ export function splitDur(p, n) {
 const dur = (txt) => { const m = /^(\d+)(?:\{(.*)\})?$/.exec(txt); return `.${m[1]}${m[2] ? `{${m[2]}}` : ''}`; };
 
 /**
- * tracks : [{ name, program, tuning (aiguë → grave) | null, perc, bars: [[{ p, end?, notes: ['3.2', …], fx?: ['h'] }]] }]
- * meta : { title, artist, tempo, ts: [num, den], tempos: { mesure: bpm }, sections: { mesure: titre } }
+ * tracks : [{ name, program, tuning (aiguë → grave) | null, perc, bars: [[{ p, end?, notes: ['3.2', …], fx?: ['h'] }]], low (main gauche : autres bars), clef }]
+ * meta : { title, artist, tempo, ts: [num, den], key (dièses > 0, bémols < 0), tempos: { mesure: bpm }, sections: { mesure: titre } }
  */
 export function writeTex(meta, tracks) {
   const [num, den] = meta.ts || [4, 4], barLen = (num * 4 * Q) / den;
   let s = `${meta.title ? `\\title ${q(meta.title)} ` : ''}${meta.artist ? `\\artist ${q(meta.artist)} ` : ''}\\tempo ${Math.round(meta.tempo || 120)}\n.\n`;
-  const N = Math.max(1, ...tracks.map((t) => t.bars.length));
+  const N = Math.max(1, ...tracks.flatMap((t) => [t.bars.length, t.low?.length || 0]));
   tracks.forEach((t, ti) => {
     s += `\\track ${q(t.name || `Piste ${ti + 1}`)}\n`;
     if (t.perc) s += '\\instrument percussion \\articulation defaults\n';
-    else s += `${t.tuning ? `\\staff{score tabs} \\tuning ${t.tuning.map(pitchName).join(' ')}` : '\\staff{score}'} \\instrument ${t.program || 0}\n`;
+    else s += `${t.tuning ? `\\staff{score tabs} \\tuning ${t.tuning.map((x) => pitchName(x)).join(' ')}` : '\\staff{score}'} \\instrument ${t.program || 0}\n`;
+    for (const [si, bars] of [t.bars, ...(t.low ? [t.low] : [])].entries()) {
+    if (si) s += '\\staff{score}\n';
     for (let b = 0; b < N; b++) {
-      const evs = (t.bars[b] || []).filter((e) => e.p < barLen).sort((x, y) => x.p - y.p);
-      let line = b === 0 ? `\\ts ${num} ${den} ` : '';
-      if (!ti && meta.tempos?.[b]) line += `\\tempo ${Math.round(meta.tempos[b])} `;
-      if (!ti && meta.sections?.[b]) line += `\\section ${q(meta.sections[b])} `;
+      const evs = (bars[b] || []).filter((e) => e.p < barLen).sort((x, y) => x.p - y.p);
+      let line = b === 0 && !si ? `\\ts ${num} ${den} ` : '';
+      if (b === 0 && meta.key && !t.perc) line += `\\ks ${KEYS[meta.key + 7]} `;
+      if (b === 0 && (si || t.clef === 'bass')) line += '\\clef bass ';
+      if (!ti && !si && meta.tempos?.[b]) line += `\\tempo ${Math.round(meta.tempos[b])} `;
+      if (!ti && !si && meta.sections?.[b]) line += `\\section ${q(meta.sections[b])} `;
       let p = 0;
       const rest = (to) => { for (const d of splitDur(p, to - p)) line += `r${dur(d.txt)} `; p = to; };
       if (!evs.length) rest(barLen);
@@ -78,6 +85,7 @@ export function writeTex(meta, tracks) {
         if (p < barLen) rest(barLen);
       }
       s += `${line}${b < N - 1 ? '|' : ''}\n`;
+    }
     }
   });
   return s;
@@ -129,7 +137,7 @@ export function midiToTex(mid, { title = '', artist = '' } = {}) {
     return (lo + (t - beats[lo]) / Math.max(1e-3, beats[lo + 1 < beats.length ? lo + 1 : lo] - beats[lo] || 0.5)) * U;
   };
   let nb = 0;
-  const tracks = mid.tracks.map((tr, ti) => {
+  let tracks = mid.tracks.map((tr, ti) => {
     const perc = tr.channels.includes(9), program = tr.notes[0]?.program ?? 0;
     // chaque temps choisit sa grille : doubles-croches ou triolets
     const raw = tr.notes.map((n) => ({ u: pos(n.t), e: pos(n.t + n.d), n }));
@@ -157,22 +165,31 @@ export function midiToTex(mid, { title = '', artist = '' } = {}) {
         const f = fretChord(e.ps, tuning, hand);
         if (f) { hand = f.pos; notes = f.acc.map(([s, fr]) => `${fr}.${s + 1}`); }
         else { const one = fretChord([Math.max(...e.ps)], tuning, hand); notes = one ? one.acc.map(([s, fr]) => `${fr}.${s + 1}`) : []; }
-      } else notes = [...new Set(e.ps)].sort((x, y) => x - y).map(pitchName);
+      } else notes = [...new Set(e.ps)].filter((x) => x >= 12).sort((x, y) => x - y).map((x) => pitchName(x, mid.keySig < 0));
       if (!notes.length) continue;
       // un vrai silence (au moins un temps) est écrit ; les petits blancs entre deux notes ne le sont pas
       (bars[b] ||= []).push({ p, end: Math.max(Math.floor(p / Q) * Q + Q, Math.ceil((e.end - b * barLen) / Q - 0.15) * Q), notes });
     }
     for (let b = 0; b < bars.length; b++) bars[b] ||= [];
     nb = Math.max(nb, bars.length);
-    return { name: tr.name || (perc ? 'Batterie' : `Piste ${ti + 1}`), program, tuning, perc, bars };
+    const mean = all.reduce((a, x) => a + x, 0) / all.length;
+    return { name: tr.name || (perc ? 'Batterie' : `Piste ${ti + 1}`), program, tuning, perc, bars, mean, clef: !perc && !tuning && mean < 55 ? 'bass' : null };
   }).filter((t) => t.bars.some((b) => b.length));
+  // piano écrit sur deux pistes (une par main) : réunies sur deux portées, comme une vraie partition de piano
+  const plain = (n) => n.toLowerCase().replace(/\b(right|left|rh|lh|md|mg|main|hand|droite|gauche|treble|bass|upper|lower|\d)\b|[^a-zà-ÿ]/g, '');
+  for (let i = 0; i + 1 < tracks.length; i++) {
+    const a = tracks[i], b = tracks[i + 1];
+    if (a.perc || b.perc || a.program > 7 || a.program !== b.program || plain(a.name) !== plain(b.name) || Math.abs(a.mean - b.mean) < 5) continue;
+    const [hi, lo] = a.mean > b.mean ? [a, b] : [b, a];
+    tracks.splice(i, 2, { ...hi, name: a.name, low: lo.bars, clef: null });
+  }
   if (!tracks.length) throw new Error('Ce fichier MIDI ne contient pas de notes.');
   const db = mid.downbeats, quarters = (num * 4) / den, tempos = {};
   const bpmAt = (b) => (db[b + 1] != null ? (quarters * 60) / (db[b + 1] - db[b]) : null);
   const tempo = bpmAt(0) || mid.bpm || 120;
   let cur = tempo;
   for (let b = 1; b < nb; b++) { const v = bpmAt(b); if (v && Math.abs(v - cur) > 1.5) { tempos[b] = v; cur = v; } }
-  return writeTex({ title, artist, tempo, ts: [num, den], tempos }, tracks);
+  return writeTex({ title, artist, tempo, ts: [num, den], key: mid.keySig || 0, tempos }, tracks);
 }
 
 // ─────────────────────────────────────────────────── tablatures en texte ──
