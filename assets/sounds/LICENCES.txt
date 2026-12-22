@@ -11,4 +11,14 @@ contrabass      Meatbass, Karoryfer Samples — CC0 1.0
                 https://github.com/sfzinstruments
 rhodes          jRhodes3d, Jeff Learman — Creative Commons Attribution
                 https://github.com/sfzinstruments/jlearman.jRhodes3d
+guitar-steel    Meta Steel Guitar v1.0.0, Meta Creative Audio — CC0 1.0
+guitar-nylon    Meta Nylon Guitar v1.0.0, Meta Creative Audio — CC0 1.0
+                https://github.com/facebookincubator/Meta-open-sound
+guitar-dist     FSBS Electric Guitar Distorted #1, FreePats — CC0 1.0
+                https://freepats.zenvoid.org
+strings-orch, strings-trem, strings-pizz, violin-solo, brass-trumpet, brass-trombone, brass-horn, brass-tuba, brass-section
+                VSCO 2 Community Edition, Versilian Studios — CC0 1.0 (tenues mises en boucle, pupitres mélangés)
+                https://github.com/sgossner/VSCO-2-CE
+cello-solo      Karoryfer x bigcat cello, Kamila Borowiak — CC0 1.0 (vibrato ajouté) ; sous le do grave : contrebasse VSCO 2 CE
+                https://github.com/sfzinstruments/karoryfer-bigcat.cello
 Autres sons : voir les crédits dans js/keys/sounds.js et OMNI84-LISEZMOI.txt.

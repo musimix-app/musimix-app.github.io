@@ -1,7 +1,8 @@
 // MusiMix Piano — banque de sons échantillonnés.
 // Piano à queue : Salamander Grand Piano V3 (Yamaha C5 enregistré par Alexander Holm,
 // CC BY 3.0), 8 nuances de frappe × 30 notes (Opus 160 kb/s stéréo) + étouffoirs et pédale.
-// Guitares, basses, cordes, vents, cuivres : vrais enregistrements (tonejs-instruments, CC BY 3.0).
+// Guitares, basses, cordes, cuivres, batteries, Rhodes : fabriqués par tools/sounds-pack.py (sources : assets/sounds/LICENCES.txt).
+// Harpe, bois, basse fretless et slap : tonejs-instruments, CC BY 3.0, ou MusyngKite.
 // Claviers, électro, chœur : banque MusyngKite (gleitz/midi-js-soundfonts, CC BY-SA 3.0).
 //
 // Chaque son = deux fichiers : <nom>.json (index : { zones[], rel[], pedal, gain, sustain }, positions o/l)
@@ -19,23 +20,25 @@ export const INSTRUMENTS = [
   { id: 'marimba', name: 'Marimba', group: 'Percussions', files: ['marimba'], gm: [12, 15] },
   { id: 'xylophone', name: 'Xylophone', group: 'Percussions', files: ['xylophone'], gm: [13] },
   { id: 'musicbox', name: 'Boîte à musique', group: 'Percussions', files: ['musicbox'], gm: [10] },
-  { id: 'nylon', name: 'Guitare classique', group: 'Guitares', files: ['nylon'], gm: [24, 104, 105, 106, 107] },
-  { id: 'steel', name: 'Guitare folk', group: 'Guitares', files: ['steel'], gm: [25] },
+  { id: 'nylon', name: 'Guitare classique', group: 'Guitares', files: ['guitar-nylon', 'guitar-nylon-2'], gm: [24, 104, 105, 106, 107] },
+  { id: 'steel', name: 'Guitare folk', group: 'Guitares', files: ['guitar-steel', 'guitar-steel-2'], gm: [25] },
   { id: 'eguitar', name: 'Guitare électrique', group: 'Guitares', files: ['guitar-clean', 'guitar-clean-2'], gm: [26, 27, 28, 31] },
-  { id: 'distguitar', name: 'Guitare saturée', group: 'Guitares', files: ['distguitar'], gm: [29, 30] },
+  { id: 'distguitar', name: 'Guitare saturée', group: 'Guitares', files: ['guitar-dist', 'guitar-dist-2'], gm: [29, 30] },
   { id: 'abass', name: 'Contrebasse', group: 'Basses', files: ['contrabass', 'contrabass-2'], gm: [32] },
   { id: 'ebass', name: 'Basse électrique', group: 'Basses', files: ['bass-jazz', 'bass-jazz-2'], gm: [33, 34] },
   { id: 'fretless', name: 'Basse fretless', group: 'Basses', files: ['fretless'], gm: [35] },
   { id: 'slapbass', name: 'Basse slap', group: 'Basses', files: ['slapbass'], gm: [36, 37] },
-  { id: 'violin', name: 'Violon', group: 'Cordes', files: ['violin'], gm: [40, 41, 110], sustain: true },
-  { id: 'cello', name: 'Violoncelle', group: 'Cordes', files: ['cello'], gm: [42, 43], sustain: true },
-  { id: 'strings', name: 'Ensemble de cordes', group: 'Cordes', files: ['strings'], gm: [44, 45, 48, 49, 50, 51], sustain: true },
+  { id: 'violin', name: 'Violon', group: 'Cordes', files: ['violin-solo'], gm: [40, 41, 110], sustain: true },
+  { id: 'cello', name: 'Violoncelle', group: 'Cordes', files: ['cello-solo'], gm: [42, 43], sustain: true },
+  { id: 'strings', name: 'Ensemble de cordes', group: 'Cordes', files: ['strings-orch'], gm: [48, 49, 50, 51], sustain: true },
+  { id: 'tremolo', name: 'Cordes trémolo', group: 'Cordes', files: ['strings-trem'], gm: [44], sustain: true },
+  { id: 'pizz', name: 'Cordes pincées (pizzicato)', group: 'Cordes', files: ['strings-pizz'], gm: [45] },
   { id: 'harp', name: 'Harpe', group: 'Cordes', files: ['harp'], gm: [46] },
-  { id: 'trumpet', name: 'Trompette', group: 'Cuivres', files: ['trumpet'], gm: [56, 59], sustain: true },
-  { id: 'trombone', name: 'Trombone', group: 'Cuivres', files: ['trombone'], gm: [57], sustain: true },
-  { id: 'horn', name: 'Cor', group: 'Cuivres', files: ['horn'], gm: [60], sustain: true },
-  { id: 'tuba', name: 'Tuba', group: 'Cuivres', files: ['tuba'], gm: [58], sustain: true },
-  { id: 'brass', name: 'Section de cuivres', group: 'Cuivres', files: ['brass'], gm: [61], sustain: true },
+  { id: 'trumpet', name: 'Trompette', group: 'Cuivres', files: ['brass-trumpet'], gm: [56, 59], sustain: true },
+  { id: 'trombone', name: 'Trombone', group: 'Cuivres', files: ['brass-trombone'], gm: [57], sustain: true },
+  { id: 'horn', name: 'Cor', group: 'Cuivres', files: ['brass-horn'], gm: [60], sustain: true },
+  { id: 'tuba', name: 'Tuba', group: 'Cuivres', files: ['brass-tuba'], gm: [58], sustain: true },
+  { id: 'brass', name: 'Section de cuivres', group: 'Cuivres', files: ['brass-section'], gm: [61], sustain: true },
   { id: 'sax', name: 'Saxophone', group: 'Bois', files: ['sax'], gm: [64, 65, 66, 67], sustain: true },
   { id: 'clarinet', name: 'Clarinette', group: 'Bois', files: ['clarinet'], gm: [71], sustain: true },
   { id: 'oboe', name: 'Hautbois', group: 'Bois', files: ['oboe'], gm: [68, 69], sustain: true },
@@ -62,7 +65,7 @@ export const DRUM_KITS = [
 ];
 
 
-export const CREDITS = 'Piano : Salamander Grand Piano V3 (Yamaha C5), Alexander Holm, CC BY 3.0. Batterie studio : DRSKit, DrumGizmo (Lars Muldjord, Bent Bisballe Nyeng, Jes Eiler / DRSDrums), CC BY 4.0. Batterie rock : MuldjordKit, Lars Muldjord, CC BY 4.0 (micros mixés et sons raccourcis pour MusiMix). Guitare électrique, basse électrique et contrebasse : Karoryfer Samples, CC0. Piano électrique : jRhodes3d, Jeff Learman, CC BY. Guitares acoustiques, cordes, vents et cuivres : tonejs-instruments (Université de l’Iowa, Karoryfer, VSCO 2 Community), CC BY 3.0. Autres sons : MusyngKite (gleitz/midi-js-soundfonts), CC BY-SA 3.0. Boîtes à rythmes : Tone.js.';
+export const CREDITS = 'Piano : Salamander Grand Piano V3 (Yamaha C5), Alexander Holm, CC BY 3.0. Batterie studio : DRSKit, DrumGizmo (Lars Muldjord, Bent Bisballe Nyeng, Jes Eiler / DRSDrums), CC BY 4.0. Batterie rock : MuldjordKit, Lars Muldjord, CC BY 4.0 (micros mixés et sons raccourcis pour MusiMix). Guitare électrique, basse électrique et contrebasse : Karoryfer Samples, CC0. Piano électrique : jRhodes3d, Jeff Learman, CC BY. Guitares folk et classique : Meta Open Sound, CC0. Guitare saturée : FreePats (FSBS), CC0. Cordes et cuivres : VSCO 2 Community Edition, Versilian Studios, CC0 ; violoncelle : Karoryfer x bigcat, joué par Kamila Borowiak, CC0. Bois et harpe : tonejs-instruments (Université de l’Iowa, VSCO 2 Community), CC BY 3.0. Autres sons : MusyngKite (gleitz/midi-js-soundfonts), CC BY-SA 3.0. Boîtes à rythmes : Tone.js.';
 
 // Omnichord OM-84 : vrais enregistrements de Benjamin Dehli (Omni-84, licence GPL 3.0, avec son accord) —
 // cordes Voice1 (tremolo) / Voice2 (mellow), basse et batterie. Utilisés seulement par l'Omnichord.
