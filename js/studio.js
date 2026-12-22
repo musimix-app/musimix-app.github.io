@@ -126,6 +126,7 @@ export class Studio extends EventTarget {
   async status(id) {
     if (this.mode === 'bridge') return this.bridge.call('status', { id });
     const r = await fetchT(this.url + '/api/jobs/' + id, {}, 8000);
+    if (r.status === 404) { const e = new Error('Le Studio ne connaît plus cette tâche'); e.gone = true; throw e; }
     if (!r.ok) throw new Error(await errText(r));
     return r.json();
   }
@@ -184,6 +185,7 @@ export class Studio extends EventTarget {
       if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
       let st;
       try { st = await this.status(id); fails = 0; } catch (e) {
+        if (e.gone) { await forgetJob(id); throw e; } // finie et déjà récupérée, ou perdue : on l'oublie
         if (++fails > 20) throw e;
         await sleep(2000);
         continue;
@@ -200,7 +202,7 @@ export class Studio extends EventTarget {
   }
 }
 
-async function forgetJob(id) {
+export async function forgetJob(id) {
   const jobs = await db.get('jobs', []);
   await db.set('jobs', jobs.filter((j) => j.id !== id));
 }

@@ -900,12 +900,25 @@ class App extends EventTarget {
   }
 
   async resumeJobs() {
-    const pending = await db.get('jobs', []);
+    let pending = await db.get('jobs', []);
     if (!pending.length || this.studio.mode === 'bridge') return;
+    // tâches trop vieilles ou d'un autre Studio : oubliées
+    const fresh = pending.filter((j) => j.url === this.studio.url && Date.now() - (j.at || 0) < 4 * 86400000);
+    if (fresh.length !== pending.length) { await db.set('jobs', fresh); pending = fresh; }
+    if (!pending.length) return;
+    // PC éteint : rien à afficher ; on réessaie discrètement plus tard
+    if ((await this.studio.check().catch(() => 'offline')) !== 'online') {
+      clearTimeout(this._resumeT);
+      this._resumeT = setTimeout(() => this.resumeJobs(), 120000);
+      return;
+    }
     for (const j of pending) {
-      if (j.url !== this.studio.url) continue;
       const key = j.id;
-      const job = { title: j.title, progress: 0, message: 'Reprise…' };
+      if (this.jobs.has(key) || [...this.jobs.values()].some((x) => x.studioId === j.id)) continue;
+      // déjà connue du Studio ? (sinon : finie et récupérée, ou perdue → oubliée sans rien afficher)
+      let st;
+      try { st = await this.studio.status(j.id); } catch (e) { if (e.gone) { const { forgetJob } = await import('./studio.js'); await forgetJob(j.id); } continue; }
+      const job = { title: j.title, progress: st.progress ?? 0, message: st.message || (st.status === 'queued' ? 'Studio (PC) : en attente…' : 'Studio (PC) : préparation…'), studioId: j.id };
       this.jobs.set(key, job);
       this.dispatchEvent(new Event('jobs'));
       this.studio.follow(j.id, (s) => { job.progress = s.progress ?? 0; job.message = s.message || stepLabel(s.step); this.dispatchEvent(new Event('jobs')); })
