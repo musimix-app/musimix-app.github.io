@@ -625,9 +625,20 @@ export class ComposeView {
   improBoard() {
     const o = this.c.impro, key = this.key(), chord = o.mode === 'chord' ? this.improChord() : null;
     const L = improLayers(key, chord, { current: o.mode === 'chord', penta: o.penta !== false, scale: o.scale !== false, blues: !!o.blues });
-    const board = this.c.instrument === 'piano' ? keysSvg(L, key, { names: o.names || 'notes' }) : neckSvg(L, key, { instrument: 'guitar', names: o.names || 'notes', frets: 15 });
+    const inst = this.improInst();
+    const board = inst === 'piano' ? keysSvg(L, key, { names: o.names || 'notes' }) : neckSvg(L, key, { instrument: inst, names: o.names || 'notes', frets: inst === 'ukulele' ? 12 : 15 });
     const now = o.mode === 'chord' ? (chord ? `Accord : <b>${esc(chord)}</b>${this.player.on ? ' <small>(suit la lecture)</small>' : ''}` : '<span class="note">Touche une case (ou lance l’écoute) pour voir ses notes</span>') : `Tonalité : <b>${esc(keyLabel(key))}</b>`;
     return { board, now };
+  }
+
+  /** Réglage d'affichage (impro…) : enregistré, sauf sur une composition reçue (rien à copier pour ça). */
+  savePref() { if (this.c?.sharedFrom) return; this.save(); }
+
+  /** Instrument affiché pour l'impro : choisi à part (pas forcément celui qui joue les accords). */
+  improInst() {
+    const v = this.c.impro?.inst;
+    if (['guitar', 'bass', 'ukulele', 'piano'].includes(v)) return v;
+    return this.c.instrument === 'piano' ? 'piano' : 'guitar';
   }
 
   improPanel() {
@@ -639,6 +650,7 @@ export class ComposeView {
     return `<div class="cp-tool cp-impro">
       <div class="im-head"><b>Impro</b>
         <span class="seg"><button data-a="im-mode" data-v="song" class="${o.mode !== 'chord' ? 'on' : ''}">Tout le morceau</button><button data-a="im-mode" data-v="chord" class="${o.mode === 'chord' ? 'on' : ''}">Accord choisi</button></span>
+        <span class="seg im-inst" title="Instrument affiché pour improviser">${[['guitar', 'Guitare'], ['bass', 'Basse'], ['ukulele', 'Ukulélé'], ['piano', 'Piano']].map(([k, n]) => `<button data-a="im-inst" data-v="${k}" class="${this.improInst() === k ? 'on' : ''}">${n}</button>`).join('')}</span>
         <span class="im-now">${now}</span><span class="im-sp"></span>
         <button type="button" class="icon-btn im-x" data-a="view" data-v="compose" aria-label="Fermer">✕</button></div>
       <div class="im-legend">
@@ -1147,7 +1159,7 @@ export class ComposeView {
     this.view2 = v;
     if (v === 'midi' && !this.midiActive) { this.midiOnStart(true); return; }
     if (v === 'mic' && !this.micActive) { this.micStart(); return; }
-    this.save(); this.render();
+    this.savePref(); this.render();
   }
 
   exportText() {
@@ -1249,8 +1261,9 @@ export class ComposeView {
       case 'midi': if (this.view2 === 'midi') { this.midiOff(); this.setView('compose'); } else this.setView('midi'); break;
       case 'midi-put': { const notes = [...(this.midiNotes || [])].sort((x, y) => x - y), nm = nameChord(notes); if (nm) { this.setChord(nm, { play: false, keep: { notes } }); toast(`${nm} mis dans la case`); } break; }
       case 'impro': this.setView(this.view2 === 'impro' ? 'compose' : 'impro'); break;
-      case 'im-mode': c.impro.mode = v; this.save(); this.render(); break;
-      case 'im': { const o = c.impro; if (v === 'names') o.names = o.names === 'degrees' ? 'notes' : 'degrees'; else o[v] = v === 'blues' ? !o.blues : o[v] === false; this.save(); this.render(); break; }
+      case 'im-mode': c.impro.mode = v; this.savePref(); this.render(); break;
+      case 'im-inst': c.impro.inst = v; this.savePref(); this.render(); break;
+      case 'im': { const o = c.impro; if (v === 'names') o.names = o.names === 'degrees' ? 'notes' : 'degrees'; else o[v] = v === 'blues' ? !o.blues : o[v] === false; this.savePref(); this.render(); break; }
       case 'fill': {
         const items = [{ icon: 'sparkle', label: 'Toute la grille', action: () => this.runFill('all') }];
         if (this.sel) items.push({ label: `Seulement « ${c.sections[this.sel.si].label} »`, action: () => this.runFill('section') });
