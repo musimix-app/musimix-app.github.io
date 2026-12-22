@@ -3,7 +3,7 @@
 import { db, uid } from '../db.js';
 import { esc, icon, toast, confirmBox, openMenu, debounce } from '../ui.js';
 import { parseChord, FLAT, SHARP } from '../theory.js';
-import { diagramSVG, allVoicings, voicings as vList } from '../diagrams.js';
+import { diagramSVG, allVoicings, voicings as vList, TUNINGS } from '../diagrams.js';
 import { STYLES, nextChords, transitions, variations, chainVoicings, voicingOptions, voicingOf, playChord, GridPlayer, guessKey, roman, degree, pianoOptions, nameChord, chordMidi, PATTERNS, DRUM_STYLES, SOUNDS, setSounds, prepareSounds, setVolume, noteOn, noteOff, sustainPedal, allNotesOff, prepareLive, getVolume } from '../compose.js';
 import { newSong } from '../songs.js';
 import { autofill, slotAlternatives } from '../autofill.js';
@@ -748,7 +748,11 @@ export class ComposeView {
     const varBody = cur ? `<div class="cp-chips">${variations(cur, key, c.style).map((x) => chip(x.name, x.why)).join('')}</div>` : '<p class="note">Choisis d’abord un accord.</p>';
     let voBody;
     if (!cur) voBody = '<p class="note">Choisis d’abord un accord.</p>';
-    else if (inst === 'piano') {
+    else if (this.drawInst() === 'bass' || this.drawInst() === 'ukulele') {
+      const di = this.drawInst();
+      voBody = `<p class="note">${di === 'bass' ? 'Formes de bassiste : fondamentale, quinte, octave, dixième (jouées l’une après l’autre)' : 'Doigtés au ukulélé (G C E A)'} · touche pour écouter</p>
+        <div class="cp-vos">${allVoicings(cur, di).slice(0, 8).map((v) => `<button class="cp-vo" data-a="vo-hear" data-v="${v.frets.join(',')}">${diagramSVG(cur, di, { frets: v.frets })}<small>${v.pos ? `case ${v.pos}` : 'cordes à vide'}</small></button>`).join('')}</div>`;
+    } else if (this.drawInst() === 'piano') {
       const own = b.p?.[sel.h];
       voBody = `<div class="cp-vos piano">${pianoOptions(cur).map((o) => `<button class="cp-vo${own && own.join() === o.notes.join() ? ' on' : ''}" data-a="pno" data-v="${o.notes.join(',')}">${diagramSVG(cur, 'piano', { notes: o.notes })}<small>${esc(o.label)}</small></button>`).join('')}</div>${own ? '<button class="btn small" data-a="vo-auto">Position normale</button>' : ''}`;
     } else {
@@ -790,7 +794,8 @@ export class ComposeView {
       </div>
       ${this.capHtml()}
       <div class="cp-dcard">
-        ${(() => { const lab = cur ? `<span class="cp-dname"><small>${esc(frChord(cur))}</small>${rn ? `<i class="cp-rnb">${esc(rn)}</i>` : ''}</span>` : ''; return inst === 'piano' ? this.drawPiano(cur, b, lab) : this.drawNeck(cur, b, lab); })()}
+        <span class="seg cp-drinst" title="Instrument pour construire l’accord et voir ses doigtés (la grille garde son propre son)">${[['guitar', 'Guitare'], ['bass', 'Basse'], ['ukulele', 'Ukulélé'], ['piano', 'Piano']].map(([k, n]) => `<button data-a="dr-inst" data-v="${k}" class="${this.drawInst() === k ? 'on' : ''}">${n}</button>`).join('')}</span>
+        ${(() => { const lab = cur ? `<span class="cp-dname"><small>${esc(frChord(cur))}</small>${rn ? `<i class="cp-rnb">${esc(rn)}</i>` : ''}</span>` : ''; const di = this.drawInst(); return di === 'piano' ? this.drawPiano(cur, b, lab) : this.drawNeck(cur, b, lab); })()}
       </div>
       <div class="cp-lbl">Construire un accord</div>
       <div class="cp-roots">${(([1, 3, 5, 8, 10].includes(key.pc) && !key.minor) || [0, 2, 5, 7, 10].includes(key.pc) && key.minor ? FLAT : ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']).map((n) => `<button data-a="root" data-v="${n}" class="${(this.root || parseChord(cur)?.rootName) === n ? 'on' : ''}">${n}</button>`).join('')}</div>
@@ -811,8 +816,21 @@ export class ComposeView {
 
   slotKey() { const s = this.sel; return s ? `${s.si}.${s.bi}.${s.h}` : ''; }
 
+  /** Instrument du manche « construire un accord » et des doigtés (à part du son de la grille). */
+  drawInst() {
+    const v = this.c?.drawInst;
+    if (['guitar', 'bass', 'ukulele', 'piano'].includes(v)) return v;
+    return this.c?.instrument === 'piano' ? 'piano' : 'guitar';
+  }
+
   shownFrets(cur, b) {
-    if (this.draft?.kind === 'g' && this.draft.key === this.slotKey()) return this.draft.frets;
+    const di = this.drawInst() === 'piano' ? 'guitar' : this.drawInst();
+    if (this.draft?.kind === 'g' && this.draft.key === this.slotKey() && (this.draft.inst || 'guitar') === di) return this.draft.frets;
+    if (di !== 'guitar') {
+      const n = TUNINGS[di].strings.length;
+      if (this._shape && this._shape.key === this.slotKey() && this._shape.inst === di && this._shape.name === cur) return this._shape.frets.slice();
+      return ((cur && vList(cur, di)[0]?.frets) || Array(n).fill(-1)).slice();
+    }
     return (b.g?.[this.sel.h] || (cur && this.vObj({ ...this.sel, name: cur })?.frets) || [-1, -1, -1, -1, -1, -1]).slice();
   }
 
@@ -823,19 +841,28 @@ export class ComposeView {
 
   /** Forme modifiée au manche / au clavier : si c'est un accord reconnu, il va directement dans la case. */
   applyShape(kind, shape) {
-    const midi = kind === 'g' ? chordMidi('', 'guitar', 0, { frets: shape }) : [...shape].sort((x, y) => x - y);
+    const di = kind === 'g' ? this.drawInst() : 'piano';
+    const midi = kind === 'g' ? chordMidi('', di, 0, { frets: shape }) : [...shape].sort((x, y) => x - y);
     const nm = midi.length >= 2 ? nameChord(midi) : null;
+    if (nm && kind === 'g' && di !== 'guitar') { // basse / ukulélé : le nom de l'accord va dans la case (la grille garde ses doigtés)
+      this.draft = null; this._shape = { key: this.slotKey(), inst: di, name: nm, frets: shape.slice() };
+      this.setChord(nm, { play: false });
+      if (this._shape) this._shape.name = this.c.sections[this.sel.si].bars[this.sel.bi].c[this.sel.h] || nm;
+      return;
+    }
     if (nm) { this.draft = null; this.setChord(nm, { play: false, keep: kind === 'g' ? { frets: shape.slice() } : { notes: midi } }); }
-    else { this.draft = { kind, key: this.slotKey(), [kind === 'g' ? 'frets' : 'notes']: shape }; this.render(); }
+    else { this.draft = { kind, inst: di, key: this.slotKey(), [kind === 'g' ? 'frets' : 'notes']: shape }; this.render(); }
   }
 
   drawNeck(cur, b, label = '') {
     const sel = this.sel;
-    const fr = this.shownFrets(cur, b), names = ['Mi', 'La', 'Ré', 'Sol', 'Si', 'Mi'];
-    const midi = chordMidi('', 'guitar', 0, { frets: fr });
+    const di = this.drawInst() === 'piano' ? 'guitar' : this.drawInst();
+    const FR = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+    const fr = this.shownFrets(cur, b), names = TUNINGS[di].strings.map((m) => FR[m % 12]);
+    const midi = chordMidi('', di, 0, { frets: fr });
     const nm = midi.length >= 2 ? nameChord(midi) : null;
     let rows = '';
-    for (let st = 5; st >= 0; st--) {
+    for (let st = names.length - 1; st >= 0; st--) {
       let cells = `<button class="nk-open ${fr[st] === 0 ? 'on' : fr[st] < 0 ? 'mute' : ''}" data-a="nk" data-s="${st}" data-f="0" title="Corde à vide / étouffée">${fr[st] === 0 ? 'o' : fr[st] < 0 ? '×' : ''}</button>`;
       for (let f = 1; f <= 12; f++) cells += `<button class="nk-c${fr[st] === f ? ' on' : ''}" data-a="nk" data-s="${st}" data-f="${f}" aria-label="${names[st]} case ${f}"></button>`;
       rows += `<div class="nk-row"><span class="nk-l">${names[st]}</span>${cells}</div>`;
@@ -1351,11 +1378,13 @@ export class ComposeView {
         const b = c.sections[this.sel.si].bars[this.sel.bi], cur = b.c[this.sel.h] || '';
         const st = +t.dataset.s, f = +t.dataset.f, fr = this.shownFrets(cur, b).slice();
         fr[st] = f === 0 ? (fr[st] === 0 ? -1 : 0) : (fr[st] === f ? -1 : f);
-        if (fr[st] >= 0) playChord('', 'guitar', 0, { frets: fr.map((x, i) => (i === st ? x : -1)), dur: 1.2 });
+        if (fr[st] >= 0) playChord('', this.drawInst(), 0, { frets: fr.map((x, i) => (i === st ? x : -1)), dur: 1.2 });
         this.applyShape('g', fr);
         break;
       }
-      case 'nk-hear': { const b = c.sections[this.sel.si].bars[this.sel.bi]; playChord('', 'guitar', 0, { frets: this.shownFrets(b.c[this.sel.h] || '', b) }); break; }
+      case 'nk-hear': { const b = c.sections[this.sel.si].bars[this.sel.bi]; playChord('', this.drawInst(), 0, { frets: this.shownFrets(b.c[this.sel.h] || '', b) }); break; }
+      case 'dr-inst': c.drawInst = v; this.draft = null; this.savePref(); this.render(); break;
+      case 'vo-hear': playChord('', this.drawInst(), 0, { frets: v.split(',').map(Number) }); break;
       case 'pk': {
         const b = c.sections[this.sel.si].bars[this.sel.bi], m = +t.dataset.m, ns = this.shownNotes(b.c[this.sel.h] || '', b).slice(), i = ns.indexOf(m);
         if (i >= 0) ns.splice(i, 1); else { ns.push(m); playChord('', 'piano', 0, { notes: [m], dur: 1.2 }); }

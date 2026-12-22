@@ -26,7 +26,7 @@ const DB_SUFFIX = {
   'maj7(9)': 'maj9', 'm7(9)': 'm9', '7(9)': '9', '9#11': '9#11', aug7: 'aug7', '7#5': 'aug7', add11: 'add11',
 };
 
-const TUNINGS = {
+export const TUNINGS = {
   guitar: { strings: [40, 45, 50, 55, 59, 64], frets: 15, span: 4, label: 'Guitare' },
   ukulele: { strings: [67, 60, 64, 69], frets: 12, span: 4, label: 'Ukulélé', reentrant: true },
   bass: { strings: [28, 33, 38, 43], frets: 12, span: 4, label: 'Basse' },
