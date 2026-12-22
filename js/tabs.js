@@ -139,7 +139,7 @@ export async function syncTabs(S, API, folder, files) {
   // index présent mais illisible : on n'y touche pas (sinon les tablatures des autres appareils seraient perdues)
   const rc = rIdx ? await S.api(`${API}/files/${rIdx.id}?alt=media`) : null;
   const rI = rc?.items || {}, rT = rc?.tombs || {}, lI = Object.fromEntries(list.map((t) => [t.id, t]));
-  const mI = {}, mT = {};
+  const mI = {}, mT = {}, stale = [];
   let n = 0, push = !rIdx;
   for (const id of new Set([...Object.keys(rI), ...Object.keys(rT), ...Object.keys(lI), ...Object.keys(lT)])) {
     const w = [
@@ -159,6 +159,9 @@ export async function syncTabs(S, API, folder, files) {
     if (!here && rBlob.has(bid)) { await db.putBlob(await S.api(`${API}/files/${rBlob.get(bid)}?alt=media`, {}, 'blob'), bid); n++; }
     else if (here && !rBlob.has(bid)) { await S.putAudio({ name: `tab-${bid}`, folder, appProperties: { tab: bid }, blob: here }); n++; }
     mI[id] = w.v;
+    // tablature modifiée : l'ancien fichier ne sert plus
+    if (lI[id] && lI[id].blobId !== bid && (here || rBlob.has(bid))) await db.deleteBlob(lI[id].blobId).catch(() => {});
+    if (rI[id] && rI[id].blobId !== bid && rBlob.has(rI[id].blobId) && (here || rBlob.has(bid))) stale.push(rBlob.get(rI[id].blobId));
     if (rNow !== w.t) push = true;
     if (!lI[id] || (lI[id].updatedAt || 0) !== w.t) n++;
   }
@@ -172,5 +175,6 @@ export async function syncTabs(S, API, folder, files) {
   t2.tabs = { ...mT, ...Object.fromEntries(late) };
   await db.set('syncTombs', t2);
   if (push) { await S.putSmall({ fileId: rIdx?.id, name: 'tabs.json', folder, appProperties: { kind: 'tabs' }, data: JSON.stringify({ items: mI, tombs: mT }) }); n++; }
+  for (const f of stale) await S.api(`${API}/files/${f}`, { method: 'DELETE' }, 'none').catch(() => {});
   return n;
 }

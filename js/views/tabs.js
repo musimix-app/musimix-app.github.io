@@ -43,7 +43,7 @@ export class TabsView {
     this.el.className = 'view tabs-view';
     this.el.innerHTML = `<header class="topbar"><button class="icon-btn" data-a="home" aria-label="Retour à l’accueil">${icon('back')}</button><div class="song-title"><b>Tablatures</b><span>Guitar Pro et autres formats</span></div><div class="spacer"></div></header>
       <main class="library">
-        <div class="lib-head"><div><h1>Tablatures</h1><p data-r="n"></p></div><div class="spacer"></div><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button></div>
+        <div class="lib-head"><div><h1>Tablatures</h1><p data-r="n"></p></div><div class="spacer"></div><button class="btn" data-a="new">${icon('edit')} Créer</button><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button></div>
         <div class="lib-tools" data-r="tools" hidden><label class="search">${icon('search')}<span class="sr">Rechercher</span><input type="search" data-r="q" placeholder="Titre, artiste, instrument"></label></div>
         <div data-r="list"></div>
       </main>`;
@@ -64,7 +64,7 @@ export class TabsView {
     if (!n) {
       box.innerHTML = `<div class="empty"><h2>Aucune tablature</h2><p>Ajoute tes fichiers : MusiMix les affiche et les joue avec tous leurs instruments, sans audio.</p>
         <p class="note">Guitar Pro (.gp, .gpx, .gp5, .gp4, .gp3), MusicXML, MIDI, Capella (.capx), tablatures en texte (guitare, basse, batterie), ou un ZIP qui en contient.</p>
-        <div class="row"><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button><button class="btn ghost" data-a="paste">Coller une tablature en texte</button></div></div>`;
+        <div class="row"><button class="btn primary" data-a="add">${icon('plus')} Ajouter des fichiers</button><button class="btn" data-a="new">${icon('edit')} Créer une tablature</button><button class="btn ghost" data-a="paste">Coller une tablature en texte</button></div></div>`;
       return;
     }
     const list = this.tabs.filter((t) => words.every((w) => norm(`${t.title} ${t.artist} ${t.tracks?.join(' ')} ${t.fmt}`).includes(w)));
@@ -84,6 +84,7 @@ export class TabsView {
     if (a === 'open') this.app.go('#/tabs/' + id);
     if (a === 'add') this.handleFiles(await pickFiles({ accept: this.anyFile() ? '' : TAB_ACCEPT }));
     if (a === 'paste') this.paste();
+    if (a === 'new') { try { const { newTab } = await import('./tab-edit.js'); const t = await newTab(); if (t) this.app.go(`#/tabs/${t.id}/edit`); } catch (err) { toast(explain(err), 6000); } }
     if (a === 'share') this.share(this.tabs.find((x) => x.id === id), () => this.reload());
     if (a === 'more') { const t = this.tabs.find((x) => x.id === id); openMenu(b, this.actions(t, () => this.reload())); }
   }
@@ -97,9 +98,21 @@ export class TabsView {
     if (!this.closed) after?.();
   }
 
+  /** Modifier les notes. Un fichier importé : l'original ou une copie, au choix. Reçu : toujours une copie. */
+  async edit(t) {
+    let id = t.id;
+    if (t.sharedFrom || !t.made) {
+      const r = t.sharedFrom ? 'copy' : await dialog(`<div class="dlg"><h2>Modifier « ${esc(t.title)} »</h2><p>Ce fichier vient d’ailleurs. Tu peux garder l’original intact et travailler sur une copie.</p><p class="note">L’enregistrement se fait au format Guitar Pro récent (.gp).</p><div class="actions"><button class="btn ghost" data-close="">Annuler</button><button class="btn" data-close="same">Modifier l’original</button><button class="btn primary" data-close="copy">Travailler sur une copie</button></div></div>`).done;
+      if (!r) return;
+      if (r === 'copy') { try { const c = await copyTab((await getTab(t.id)) || t); id = c.id; toast(`Copie créée : « ${c.title} »`, 4000); } catch (e) { toast(explain(e), 5000); return; } }
+    }
+    this.app.go(`#/tabs/${id}/edit`);
+  }
+
   actions(t, after) {
     const mine = !t.sharedFrom;
     return [
+      { icon: 'tuner', label: mine ? 'Modifier les notes' : 'Modifier les notes (sur une copie)', action: () => this.edit(t) },
       mine && { icon: 'users', label: `Partager avec…${isShared(t) ? ' (partagée)' : ''}`, action: () => this.share(t, after) },
       !mine && { icon: 'edit', label: 'En faire ma version', action: async () => { try { const c = await copyTab(t); toast(`« ${c.title} » : à toi, privée`, 4000); this.app.go('#/tabs/' + c.id); } catch (e) { toast(explain(e), 5000); } } },
       mine && { icon: 'edit', label: 'Titre et artiste…', action: async () => {
@@ -163,6 +176,7 @@ export class TabsView {
         <span class="seg tabp-lay">${[['tab', 'Tab'], ['both', 'Les deux'], ['score', 'Portée']].map(([k, l]) => `<button data-lay="${k}" class="${p.layout === k ? 'on' : ''}">${l}</button>`).join('')}</span>
         <span class="stepper tabp-zoom"><button data-a="z-" aria-label="Réduire">−</button><output data-r="zoom"></output><button data-a="z+" aria-label="Agrandir">+</button></span>
         <button class="btn small ghost tabp-tb" data-a="tracks">${icon('mix')} Pistes</button>
+        <button class="btn small ghost tabp-ed" data-a="edit">${icon('edit')} <span>Modifier</span></button>
         <button class="icon-btn" data-a="menu" aria-label="Plus d’actions">${icon('more')}</button>
       </header>
       <div class="tabp-main"><div class="tabp-score score-host"><p class="note" data-r="msg">Ouverture de la tablature…</p><div class="tabp-sheet"></div></div>
@@ -363,6 +377,7 @@ export class TabsView {
 
   act(a, b) {
     if (a === 'back') { this.app.go('#/tabs'); return; }
+    if (a === 'edit') { this.edit(this.tab); return; }
     if (a === 'menu') { openMenu(b, [this.api && { icon: 'pdf', label: 'Imprimer ou enregistrer en PDF', action: () => this.api.print() }, ...this.actions(this.tab, async () => { const s = this.el.querySelector('.song-title'); s.innerHTML = `<b>${esc(this.tab.title)}</b><span>${esc(this.tab.artist || '')}</span>`; })]); return; }
     if (!this.api) return;
     if (a === 'play' && this.ready) this.pl.toggle();

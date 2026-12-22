@@ -3169,6 +3169,55 @@ dialog.fx-dialog[open] { display: flex; }
 .tabp-pos span { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .tabp-speed { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); }
 .tabp-ct { font-size: 12px; white-space: nowrap; }
+/* éditeur de tablature */
+.view.te { grid-template-rows: auto minmax(0, 1fr) auto; }
+.te-wrap { position: relative; min-height: 100%; }
+.te-wrap .tabp-sheet { cursor: pointer; }
+.te-over { position: absolute; inset: 0; pointer-events: none; }
+.te-over i { position: absolute; border-radius: 4px; }
+.te-beat { background: color-mix(in srgb, var(--playhead) 20%, transparent); }
+.te-cur { box-shadow: 0 0 0 2px var(--playhead); }
+.te-sel { background: color-mix(in srgb, #2f7de1 16%, transparent); }
+.te-off { background: #d33; }
+.te-tools { background: var(--surface); border-top: 1px solid var(--line); padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.te-tools[hidden] { display: none; }
+.te-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; }
+.te-row[hidden] { display: none; }
+.te-b { flex: none; min-width: 44px; height: 44px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); color: var(--ink); font-weight: 600; font-size: 14px; display: inline-grid; place-items: center; }
+.te-b.te-w { padding: 0 13px; white-space: nowrap; }
+.te-b svg { height: 26px; }
+.te-b.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.te-dot { font-size: 24px; line-height: 1; }
+.te-play { background: var(--playhead); border-color: transparent; color: #1a1200; min-width: 56px; }
+.te-sep { flex: none; width: 1px; height: 28px; background: var(--line-2); margin: 0 4px; }
+.te-pad { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 8px; }
+.te-nav { border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg); color: var(--ink); display: grid; place-items: center; }
+.te-tools button { touch-action: manipulation; }
+.te-flip { transform: rotate(180deg); }
+.te-surf { overflow-x: auto; min-width: 0; touch-action: pan-x; }
+.te-neck { width: max-content; min-width: 100%; }
+.te-nums, .te-str { display: grid; grid-template-columns: 42px repeat(25, minmax(46px, 1fr)); }
+.te-nums span { text-align: center; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.te-str { height: 32px; position: relative; }
+.te-str em { position: sticky; left: 0; z-index: 2; font-style: normal; font-weight: 700; font-size: 13px; background: var(--surface); display: grid; place-items: center; color: var(--ink-2); }
+.te-str.cur em { color: var(--bg); background: var(--ink); border-radius: 8px; }
+.te-tools .te-f { touch-action: pan-x; }
+.te-f { border: 0; border-right: 2px solid var(--line-2); padding: 0; position: relative; color: transparent; background: linear-gradient(var(--ink-3), var(--ink-3)) center / 100% 1.5px no-repeat, var(--bg-2); }
+.te-f.open { border-right: 5px solid var(--ink-2); background: linear-gradient(var(--ink-3), var(--ink-3)) center / 100% 1.5px no-repeat, var(--surface); }
+.te-f.m1::before { content: ''; position: absolute; left: 50%; top: 50%; width: 11px; height: 11px; margin: -5.5px; border-radius: 50%; background: var(--line-2); }
+.te-f i { position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 14px; }
+.te-f.on i { background: var(--playhead); color: #1a1200; }
+@media (hover: hover) { .te-f:hover i { background: color-mix(in srgb, var(--playhead) 35%, var(--surface)); color: var(--ink); } .te-f.on:hover i { background: var(--playhead); } }
+.te-drums { display: grid; grid-template-columns: repeat(8, minmax(92px, 1fr)); gap: 6px; }
+.te-d { min-height: 56px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--ink); font-weight: 600; font-size: 14px; padding: 4px 6px; }
+.te-d.on { background: var(--playhead); border-color: transparent; color: #1a1200; }
+.te-track { max-width: 190px; }
+.te-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.te-keys { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 7px; }
+.te-keys kbd { display: inline-block; min-width: 116px; font: 600 13px var(--font-ui); }
+@media (max-height: 760px) { .te-str { height: 27px; } .te-b { height: 40px; } .te-f i { width: 24px; height: 24px; margin: -12px; } .te-d { min-height: 44px; } }
+@media (max-width: 960px) { .te-lay { display: none; } }
+@media (max-width: 640px) { .te-zoom { display: none; } .te-track { order: 6; max-width: none; flex: 1 0 100%; } .te-pad { grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 5px; } .te-tools { padding-inline: 8px; } .tabp-ed span { display: none; } .te-nums, .te-str { grid-template-columns: 36px repeat(25, 44px); } }
 @media (max-width: 960px) {
   .tabp-main { grid-template-columns: minmax(0, 1fr); }
   .tabp-tb { display: inline-flex; }

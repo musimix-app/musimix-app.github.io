@@ -300,6 +300,11 @@ class App extends EventTarget {
       this.view = new OmniView(this);
       document.title = 'Omnichord · MusiMix';
       await this.view.open();
+    } else if (name === 'tabs' && extra === 'edit') {
+      const { TabEditView } = await import('./views/tab-edit.js');
+      this.view = new TabEditView(this);
+      document.title = 'Modifier une tablature · MusiMix';
+      await this.view.open(id);
     } else if (name === 'tabs') {
       const { TabsView } = await import('./views/tabs.js');
       this.view = new TabsView(this);
