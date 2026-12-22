@@ -6,7 +6,7 @@ import { esc, icon, toast, dialog, openMenu, confirmBox, pickFiles, fmtTime } fr
 import { explain } from '../audio-core.js';
 import { loadAlphaTab } from '../score.js';
 import { getPart } from '../parts.js';
-import { TabPlayer, scoreEvents, soundChoices } from '../tabs-player.js';
+import { TabPlayer, scoreEvents, soundChoices, satOf, satSlider, withSat } from '../tabs-player.js';
 import { AT_BASE, TAB_ACCEPT, allTabs, getTab, putTab, deleteTab, addTabs, readTab, copyTab, isShared } from '../tabs.js';
 
 const PROFILES = { tab: 'Tab', both: 'Default', score: 'Score' };
@@ -290,27 +290,30 @@ export class TabsView {
     this.$('tracks').innerHTML = T.map((t, i) => { const m = M(i); return `<div class="tabp-tr${i === this.cur ? ' on' : ''}" data-i="${i}">
         <button type="button" class="tabp-show" data-t="show" aria-pressed="${i === this.cur}"><b>${esc(t.name?.trim() || `Piste ${i + 1}`)}</b><small>${i === this.cur ? 'affichée' : 'afficher'}</small></button>
         <button type="button" class="tabp-ms${m.m ? ' on' : ''}" data-t="m" aria-pressed="${m.m}" aria-label="Couper" title="Couper">M</button><button type="button" class="tabp-ms${m.s ? ' on' : ''}" data-t="s" aria-pressed="${m.s}" aria-label="Seul" title="Seul">S</button>
-        ${this.soundSelect(i, t)}
+        ${this.soundSelect(i, t)}<div class="tabp-satbox">${satSlider(this.soundId(i), 'data-t="sat"')}</div>
         <input type="range" min="0" max="1.5" step="0.05" value="${m.v}" data-t="v" aria-label="Volume de ${esc(t.name || `la piste ${i + 1}`)}"></div>`; }).join('');
   }
 
   /** Choix du son d'une piste : celui du fichier, ou n'importe quel son de la banque. */
   soundSelect(i, t) {
-    const groups = soundChoices(this.pl.mix[i].drum), all = groups.flatMap((g) => g.items), cur = this.tab.sounds?.[i], own = all.find((x) => x.id === this.pl.fileSound(i));
+    const groups = soundChoices(this.pl.mix[i].drum), all = groups.flatMap((g) => g.items), cur = this.tab.sounds?.[i]?.split('@')[0], own = all.find((x) => x.id === this.pl.fileSound(i));
     const opt = (x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`;
     return `<select class="sel-sm tabp-snd" data-t="snd" aria-label="Son de ${esc(t.name?.trim() || `la piste ${i + 1}`)}"><option value="">D’origine : ${esc(own?.name || 'son du fichier')}</option>${groups.map((g) => `<optgroup label="${esc(g.group)}">${g.items.map(opt).join('')}</optgroup>`).join('')}</select>`;
   }
 
-  async setSound(i, id, sel) {
+  /** Son joué par la piste, réglage compris. */
+  soundId(i) { return this.pl.mix[i].pick || this.pl.fileSound(i); }
+
+  async setSound(i, id, sel, sat = false) {
     const before = this.pl.mix[i].pick || '', slow = setTimeout(() => toast('Chargement du son…', 10000), 400);
     try {
       if (!(await this.pl.setSound(i, id || null)) || this.closed) return;
-      clearTimeout(slow); toast(`Son changé : ${sel.selectedOptions[0].textContent}`, 1800);
+      clearTimeout(slow); if (!sat) { toast(`Son changé : ${sel.selectedOptions[0].textContent}`, 1800); sel.closest('[data-i]').querySelector('.tabp-satbox').innerHTML = satSlider(this.soundId(i), 'data-t="sat"'); }
       // gardé avec la tablature, donc aussi sur les autres appareils
       const tab = (await getTab(this.tab.id)) || this.tab, s = { ...tab.sounds };
       if (id) s[i] = id; else delete s[i];
       tab.sounds = s; this.tab = tab; await putTab(tab);
-    } catch (err) { if (!this.closed) { sel.value = before; toast(explain(err), 5000); } } finally { clearTimeout(slow); }
+    } catch (err) { if (!this.closed) { if (sat) this.renderTracks(); else sel.value = before.split('@')[0]; toast(explain(err), 5000); } } finally { clearTimeout(slow); }
   }
 
   show(i) {
@@ -352,6 +355,12 @@ export class TabsView {
   onInput(e) {
     const x = e.target;
     if (x.dataset.t === 'v') { const i = +x.closest('[data-i]').dataset.i; this.mix[i].v = +x.value; this.pl.setTrack(i, { v: +x.value }); }
+    if (x.dataset.t === 'sat') {
+      const i = +x.closest('[data-i]').dataset.i, s = satOf(this.soundId(i)); if (!s) return;
+      x.closest('label').querySelector('output').textContent = x.value;
+      clearTimeout(this._sat); this._sat = setTimeout(() => { if (this.closed) return; const id = withSat(s.base, x.value); this.setSound(i, id === this.pl.fileSound(i) ? '' : id, x, true); }, 150);
+      return;
+    }
     if (x.dataset.t === 'snd') this.setSound(+x.closest('[data-i]').dataset.i, x.value, x);
     if (x.dataset.r === 'speed' && this.pl) this.pl.setSpeed(+x.value);
     if (x.dataset.r === 'pos' && this.pl) { this._drag = true; clearTimeout(this._dt); this._dt = setTimeout(() => { this._drag = false; this.pl?.seek((+x.value / 1000) * this.pl.end); }, 120); }

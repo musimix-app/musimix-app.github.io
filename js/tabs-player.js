@@ -10,7 +10,20 @@ export const STYLES = [
   { id: 'eguitar:crunch', name: 'Électrique crunch (blues, rock)' },
   { id: 'eguitar:lead', name: 'Électrique solo (saturée, écho)' },
 ];
-const bankId = (snd) => snd.split(':')[0];
+/**
+ * Saturation réglable, de 0 (son clair) à 10. Le réglage s'écrit après le son : « distguitar@8 ».
+ * La valeur de départ redonne le son tel quel, sans rien ajouter.
+ */
+const SAT = { eguitar: 0, 'eguitar:crunch': 5, 'eguitar:lead': 5, distguitar: 5 };
+/** Réglage d'un son : { base, v, def }, ou null s'il n'a pas de saturation. */
+export function satOf(snd) { const [base, v] = (snd || '').split('@'); return base in SAT ? { base, v: v === undefined ? SAT[base] : Math.max(0, Math.min(10, +v || 0)), def: SAT[base] } : null; }
+export const withSat = (base, v) => (+v === SAT[base] ? base : `${base}@${+v}`);
+/** Force d'attaque de l'ampli pour chaque réglage. */
+const drive = { eguitar: (v) => 1.2 * 1.52 ** v, 'eguitar:crunch': (v) => 9 * 1.5 ** (v - 5), 'eguitar:lead': (v) => 40 * 1.5 ** (v - 5), distguitar: (v) => (v < 5 ? 40 * 2.1 ** (v - 5) : 1.6 * 1.7 ** (v - 5)) };
+/** Volume de sortie mesuré pour que chaque réglage sonne aussi fort que le son de départ (0 à 10). */
+const LEVEL = { eguitar: [0.1, 0.501, 0.339, 0.24, 0.18, 0.138, 0.112, 0.093, 0.082, 0.074, 0.069], 'eguitar:crunch': [0.841, 0.562, 0.394, 0.279, 0.207, 0.1, 0.129, 0.108, 0.093, 0.085, 0.078], 'eguitar:lead': [0.232, 0.182, 0.15, 0.129, 0.115, 0.1, 0.099, 0.094, 0.092, 0.089, 0.089], distguitar: [1.531, 0.741, 0.398, 0.243, 0.168, 0.089, 0.335, 0.224, 0.17, 0.136, 0.12] };
+/** Sous 5, la guitare saturée ne peut pas être « désaturée » : c'est la vraie guitare claire dans un ampli moins poussé. */
+const bankId = (snd) => { const s = satOf(snd); return s?.base === 'distguitar' && s.v < 5 ? 'eguitar' : snd.split(/[:@]/)[0]; };
 
 /** Sons proposés pour une piste : [{ group, items: [{ id, name }] }]. */
 export function soundChoices(drum) {
@@ -21,10 +34,16 @@ export function soundChoices(drum) {
   // guitares et basses d'abord : c'est ce qu'on change le plus sur une tablature
   return [...G].map(([group, items]) => ({ group, items })).sort((a, b) => ['Basses', 'Guitares'].indexOf(b.group) - ['Basses', 'Guitares'].indexOf(a.group));
 }
-const known = (id, drum) => soundChoices(drum).some((g) => g.items.some((i) => i.id === id));
+/** Curseur de saturation (vide si le son n'en a pas) ; attr : repère pour l'écran. */
+export function satSlider(snd, attr) {
+  const s = satOf(snd); if (!s) return '';
+  return `<label class="tabp-sat"><span>Saturation <output>${s.v}</output></span><input type="range" min="0" max="10" step="1" value="${s.v}" ${attr}></label>`;
+}
+const known = (id, drum) => soundChoices(drum).some((g) => g.items.some((i) => i.id === (id || '').split('@')[0]));
 
 /** Branche l'effet d'un style entre `a` et `b` ; retourne de quoi l'arrêter. */
-function styleFx(c, style, a, b) {
+function styleFx(c, snd, a, b) {
+  const sat = satOf(snd), set = sat && sat.v !== sat.def, style = (snd || '').split('@')[0].split(':')[1], k = set ? drive[sat.base](sat.v) : 0, lev = set ? LEVEL[sat.base][sat.v] ?? 0.1 : 0;
   const N = [], osc = [], add = (n) => (N.push(n), n);
   const gain = (v) => { const g = add(c.createGain()); g.gain.value = v; return g; };
   const eq = (type, f, q = 0.7, db = 0) => { const n = add(c.createBiquadFilter()); n.type = type; n.frequency.value = f; n.Q.value = q; n.gain.value = db; return n; };
@@ -34,7 +53,9 @@ function styleFx(c, style, a, b) {
     for (let i = 0; i < y.length; i++) { const x = (i / 1024 - 1) * k; y[i] = Math.tanh(x + 0.18) - Math.tanh(0.18); }
     n.curve = y; n.oversample = '4x'; return n;
   };
-  if (style === 'jazz') chain(a, eq('lowshelf', 220, 0.7, 2.5), eq('lowpass', 1700, 0.6), gain(0.92), b);
+  if (set && sat.base === 'distguitar' && sat.v > 5) chain(a, eq('highpass', 80), gain(1), amp(k), eq('highpass', 70), eq('lowpass', 6500, 0.6), gain(lev), b);
+  else if (set && style !== 'lead') chain(a, eq('highpass', 110), gain(1), amp(k), eq('highpass', 70), eq('peaking', 2400, 0.8, 3), eq('lowpass', 4600, 0.8), eq('lowpass', 5600, 0.6), gain(lev), b);
+  else if (style === 'jazz') chain(a, eq('lowshelf', 220, 0.7, 2.5), eq('lowpass', 1700, 0.6), gain(0.92), b);
   else if (style === 'chorus') {
     chain(a, gain(0.6), b);
     for (const [t, f, p] of [[0.012, 0.7, -0.8], [0.017, 0.93, 0.8]]) {
@@ -44,7 +65,7 @@ function styleFx(c, style, a, b) {
     }
   } else if (style === 'crunch') chain(a, eq('highpass', 110), gain(1), amp(9), eq('highpass', 70), eq('peaking', 2400, 0.8, 3), eq('lowpass', 4600, 0.8), eq('lowpass', 5600, 0.6), gain(0.16), b);
   else if (style === 'lead') {
-    const o = chain(a, eq('highpass', 140), eq('peaking', 800, 0.7, 5), gain(1), amp(40), eq('highpass', 90), eq('lowpass', 4200, 0.8), eq('lowpass', 5200, 0.6), gain(0.105));
+    const o = chain(a, eq('highpass', 140), eq('peaking', 800, 0.7, 5), gain(1), amp(set ? k : 40), eq('highpass', 90), eq('lowpass', 4200, 0.8), eq('lowpass', 5200, 0.6), gain(set ? lev : 0.105));
     o.connect(b);
     const d = add(c.createDelay(1)), fb = gain(0.32), w = gain(0.24); d.delayTime.value = 0.36;
     o.connect(d).connect(w).connect(b); chain(d, eq('lowpass', 2600), fb, d);
@@ -136,7 +157,7 @@ export class TabPlayer extends EventTarget {
 
   usePick(i, id) {
     const x = this.mix[i];
-    x.pick = id || null; x.off?.(); x.off = styleFx(this.ctx, (id || '').split(':')[1], x.in, x.g);
+    x.pick = id || null; x.off?.(); x.off = styleFx(this.ctx, id || '', x.in, x.g);
   }
 
   /** Change le son d'une piste, même en pleine lecture : l'ancien continue jusqu'à ce que le nouveau soit chargé. */
@@ -268,7 +289,7 @@ export class TabPlayer extends EventTarget {
     when = Math.max(c.currentTime, when);
     const v = inst.noteOn(c, dest, n.pitch, n.vel, when);
     // guitare saturée : enregistrée plus fort que les autres
-    if (v && snd === 'distguitar') { v.amp *= 0.6; v.g.gain.setValueAtTime(v.amp, when); }
+    if (v && bankId(snd) === 'distguitar') { v.amp *= 0.6; v.g.gain.setValueAtTime(v.amp, when); }
     if (!v) return;
     if (!n.drum) {
       // bends, vibratos et glissés : la hauteur suit la courbe calculée par alphaTab

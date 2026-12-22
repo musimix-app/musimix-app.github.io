@@ -543,9 +543,9 @@ export class TabDoc {
   // ───────────────────────── mesures
   blankBar(like) {
     const { id: _i, sustainpedals: _s, similemark: _m, ...x } = structuredClone({ ...like, voices: [] });
-    return { ...x, id: this.uid(), similemark: 0, sustainpedals: [], barlineleft: 0, barlineright: 0, voices: like.voices.map((_, k) => ({ id: this.uid(), beats: [k ? { ...rest(1), isempty: true } : rest(1)] })) };
+    return { ...x, displayscale: 1, id: this.uid(), similemark: 0, sustainpedals: [], barlineleft: 0, barlineright: 0, voices: like.voices.map((_, k) => ({ id: this.uid(), beats: [k ? { ...rest(1), isempty: true } : rest(1)] })) };
   }
-  blankMaster(like) { const { section: _s, fermata: _f, directions: _d, ...m } = structuredClone(like); return { ...m, tempoautomations: [], isrepeatstart: false, repeatcount: 0, alternateendings: 0, isanacrusis: false, isdoublebar: false }; }
+  blankMaster(like) { const { section: _s, fermata: _f, directions: _d, ...m } = structuredClone(like); return { ...m, displayscale: 1, tempoautomations: [], isrepeatstart: false, repeatcount: 0, alternateendings: 0, isanacrusis: false, isdoublebar: false }; }
   /** Applique aux mesures de toutes les pistes (chaque portée). */
   everyStaff(fn) { this.d.tracks.forEach((_, t) => { for (const s of this.ownTrack(t).staves) fn(s, t); }); }
 
@@ -622,7 +622,7 @@ export class TabDoc {
   }
   clearBars(a, b) {
     return this.edit(() => {
-      for (const S of this.ownTrack(this.cur.t).staves) for (let k = a; k <= b; k++) { const au = S.bars[k].voices[0]?.beats[0]?.automations, x = S.bars[k] = this.blankBar(S.bars[k]); if (au?.length) x.voices[0].beats[0].automations = au; }
+      for (const S of this.ownTrack(this.cur.t).staves) for (let k = a; k <= b; k++) { const au = S.bars[k].voices[0]?.beats[0]?.automations, w = S.bars[k].displayscale, x = S.bars[k] = this.blankBar(S.bars[k]); x.displayscale = w ?? 1; if (au?.length) x.voices[0].beats[0].automations = au; }
       this.cur.b = a; this.cur.i = 0;
     });
   }
@@ -668,11 +668,56 @@ export class TabDoc {
   /** Lignes de la partition : [mesures par ligne…], pour la piste du curseur. */
   rows() { const t = this.track(), L = t.systemslayout || [], n = Math.max(1, t.defaultsystemslayout || 3), out = []; let k = 0; for (let i = 0; k < this.count; i++) { const c = Math.min(this.count - k, L[i] || n); out.push(c); k += c; } return out; }
   setRows(R, n) { this.d.page = true; this.d.defaultsystemslayout = n; this.d.systemslayout = [...R]; this.d.tracks = this.d.tracks.map((t) => ({ ...t, defaultsystemslayout: n, systemslayout: [...R] })); }
+  /** Largeur (relative aux autres mesures de la ligne) d'une mesure, sur toutes les pistes. */
+  widen(b, w) {
+    const k = Math.round(Math.max(0.15, Math.min(8, w)) * 1000) / 1000;
+    this.d.masterbars[b] = { ...this.d.masterbars[b], displayscale: k }; this.everyStaff((s) => { s.bars[b] = { ...s.bars[b], displayscale: k }; });
+  }
+  width(b) { const w = this.d.masterbars[b].displayscale, x = this.bar(this.cur.t, b).displayscale; return (w && w !== 1 ? w : x) || 1; }
+  /** Garde la mise en page automatique telle qu'elle est à l'écran : shown = { rows: [mesures par ligne], widths: [largeur de chaque mesure] }. */
+  freeze(shown) {
+    if (this.d.page || !shown) return;
+    this.setRows(shown.rows, this.track().defaultsystemslayout || 3); let b = 0;
+    for (const n of shown.rows) { const mean = shown.widths.slice(b, b + n).reduce((a, x) => a + x, 0) / n; for (let k = 0; k < n; k++, b++) this.widen(b, shown.widths[b] / mean); }
+  }
+  /** Largeurs réglées à la main : L = [[mesure, largeur], …]. */
+  setWidths(L, shown = null) { return this.edit(() => { this.freeze(shown); for (const [b, w] of L) this.widen(b, w); }); }
+  scaleWidths(a, z, f, shown = null) { return this.edit(() => { this.freeze(shown); for (let b = a; b <= z; b++) this.widen(b, this.width(b) * f); }); }
+  /** Toutes les mesures : égales, ou plus larges quand elles ont plus de notes. */
+  autoWidths(even, shown = null) {
+    return this.edit(() => {
+      this.freeze(shown);
+      for (let b = 0; b < this.count; b++) { let n = 1; if (!even) for (const t of this.d.tracks) for (const s of t.staves) for (const v of s.bars[b].voices) n = Math.max(n, v.beats.length); this.widen(b, even ? 1 : (3 + n) / 7); }
+    });
+  }
+  // ───────────────────────── barrés
+  /** Barré sur les temps choisis. shape 0 : aucun, 1 : grand barré, 2 : demi-barré. */
+  barre(shape, fret = 1) { return this.edit(() => this.eachBeat((x) => { if (shape && isRest(x) && !this.sel) return; x.barreshape = shape; x.barrefret = shape ? fret : -1; })); }
+  /** Case la plus basse des temps choisis (0 : aucune note appuyée). */
+  lowFret() { const F = this.picked().flatMap((x) => (x.notes || []).map((n) => n.fret)).filter((f) => f > 0); return F.length ? Math.min(...F) : 0; }
+  /** Trouve les barrés d'après les notes : accords plaqués ou arpégés tenus par le même doigt. Rend le nombre trouvé. */
+  findBarres(all = false) {
+    const c = this.cur, s = this.sel, L = [], S = this.tuning().length;
+    for (let b = all ? 0 : s ? s.a[0] : c.b, z = all ? this.count - 1 : s ? s.z[0] : c.b; b <= z; b++) this.beats(b).forEach((x, i) => { if (all || !s || this.inSel(b, i)) L.push([b, i, x]); });
+    // une position : une seule case par corde, pas de corde à vide, quatre cases au plus
+    const add = (P, x) => { const Q = new Map(P); for (const n of x.notes || []) { if (n.isdead) continue; if (!n.fret || (Q.has(n.string) && Q.get(n.string) !== n.fret)) return null; Q.set(n.string, n.fret); } const F = [...Q.values()]; return F.length && Math.max(...F) - Math.min(...F) > 3 ? null : Q; };
+    const judge = (P, one) => { const F = [...P.values()], f = Math.min(...F), on = [...P].filter(([, v]) => v === f).map(([k]) => k); if (P.size < (one ? 3 : 4) || on.length < 2) return null; return { fret: f, shape: Math.max(...on) - Math.min(...on) >= S - 2 ? 1 : 2 }; };
+    const found = []; let n = 0;
+    for (let i = 0; i < L.length;) {
+      let P = new Map(), j = i, last = i - 1, chord = false;
+      for (; j < L.length; j++) { const x = L[j][2]; if (isRest(x)) { if (last >= i) break; continue; } const Q = add(P, x); if (!Q) break; if (x.notes.length > 2) chord = true; P = Q; last = j; }
+      const r = last >= i ? judge(P, chord) : null;
+      if (r) { let a = i; while (isRest(L[a][2])) a++; for (let k = a; k <= last; k++) found.push([L[k][0], L[k][1], r]); n++; i = last + 1; } else i++;
+    }
+    if (n) this.edit(() => { for (const [b, i, r] of found) { const x = this.ownVoice(b).beats[i]; x.barreshape = r.shape; x.barrefret = r.fret; } });
+    return n;
+  }
   /** n mesures par ligne ; 0 : automatique, selon la largeur de l'écran. */
   perRow(n) { return this.edit(() => { if (!n) { this.d.page = false; return; } this.setRows([], n); }); }
   /** Passe à la ligne après la mesure b, ou recolle les deux lignes si la ligne finit déjà là. */
-  lineBreak(b) {
+  lineBreak(b, shown = null) {
     return this.edit(() => {
+      this.freeze(shown);
       const R = this.d.page ? this.rows() : [this.count], n = this.d.page ? this.track().defaultsystemslayout || 4 : 4; let k = 0, i = 0;
       if (!this.d.page) { R.length = 0; for (let c = this.count; c > 0; c -= 4) R.push(Math.min(4, c)); }
       while (k + R[i] <= b) k += R[i++];
@@ -799,8 +844,28 @@ export class TabDoc {
       if (q.whammyBarPoints?.length > 4) q.whammyBarPoints = four(q.whammyBarPoints);
       for (const n of q.notes) if (n.bendPoints?.length > 4) n.bendPoints = four(n.bendPoints);
     }
-    return new AT.exporter.Gp7Exporter().export(sc, new AT.Settings());
+    return withWidths(sc, () => new AT.exporter.Gp7Exporter().export(sc, new AT.Settings()));
   }
+}
+
+/**
+ * alphaTab relit la largeur des mesures d'un fichier Guitar Pro mais ne l'écrit pas : on l'ajoute au texte de la partition
+ * au moment où il le convertit en octets (l'export se fait d'un seul coup, rien d'autre ne passe pendant ce temps).
+ */
+function withWidths(sc, run) {
+  const W = new Map(), M = sc.masterBars.map((m) => m.displayScale ?? 1);
+  for (const t of sc.tracks) for (const st of t.staves) for (const b of st.bars) if ((b.displayScale ?? 1) !== 1) W.set(String(b.id), b.displayScale);
+  if (!W.size && M.every((w) => w === 1)) return run();
+  const prop = (id, w) => `<XProperty id="${id}"><Double>${w}</Double></XProperty>`, P = TextEncoder.prototype, enc = P.encode;
+  P.encode = function (s) {
+    if (typeof s === 'string' && s.includes('<GPIF')) {
+      let k = 0;
+      s = s.replace(/(<Bar id="(\d+)">[\s\S]*?)(<\/Bar>)/g, (all, head, id, end) => (W.has(id) ? `${head}<XProperties>${prop('1124139520', W.get(id))}</XProperties>${end}` : all))
+        .replace(/<MasterBar>[\s\S]*?<\/MasterBar>/g, (m) => { const w = M[k++]; return w === 1 ? m : m.includes('</XProperties>') ? m.replace('</XProperties>', `${prop('1124073984', w)}</XProperties>`) : m.replace('</MasterBar>', `<XProperties>${prop('1124073984', w)}</XProperties></MasterBar>`); });
+    }
+    return enc.call(this, s);
+  };
+  try { return run(); } finally { P.encode = enc; }
 }
 
 /** Départ, sommet (début et fin du palier), arrivée. */
