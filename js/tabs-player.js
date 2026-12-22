@@ -104,12 +104,12 @@ function room(ctx) {
 
 export class TabPlayer extends EventTarget {
   /** picks : { n° de piste : son choisi } ; sans choix, le son demandé par le fichier. */
-  constructor(data, score, picks = {}) {
+  constructor(data, score, picks = {}, ctx = null) {
     super();
     this.data = data;
     this.speed = 1; this.playing = false; this.pos = 0; this.loop = false; this.range = null; this.metro = false; this.count = false;
     this.voices = []; this.segs = [];
-    const AC = window.AudioContext || window.webkitAudioContext, c = this.ctx = new AC({ latencyHint: 'interactive' });
+    const AC = window.AudioContext || window.webkitAudioContext, c = this.ctx = ctx || new AC({ latencyHint: 'interactive' });
     this.out = c.createGain(); this.out.gain.value = 1.5;
     const lim = c.createDynamicsCompressor(); lim.threshold.value = -5; lim.knee.value = 6; lim.ratio.value = 10; lim.attack.value = 0.002; lim.release.value = 0.16;
     this.out.connect(lim).connect(c.destination);
@@ -288,5 +288,15 @@ export class TabPlayer extends EventTarget {
     }
   }
 
-  destroy() { this.dead = true; this.playing = false; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.cut(); this.ctx.close().catch(() => {}); }
+  destroy() { this.dead = true; this.playing = false; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.cut(); this.ctx.close?.().catch(() => {}); }
+}
+
+/** Le morceau entier en WAV (stéréo, 44,1 kHz), calculé hors temps réel avec les mêmes sons et le même mixage. */
+export async function renderWav(data, score, picks = {}) {
+  if (data.end > 900) throw new Error('morceau trop long pour un export audio (15 minutes au plus)');
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext, c = new OAC(2, Math.ceil((data.end + 2.5) * 44100), 44100), pl = new TabPlayer(data, score, picks, c), bank = sharedBank();
+  await pl.load(); await Promise.all(pl.ids.map((id) => bank.load(id).catch(() => null)));
+  for (const n of data.notes) pl.note(n, n.t + 0.06, Infinity);
+  const b = await c.startRendering(), { encodeWav } = await import('./wav.js');
+  return encodeWav([b.getChannelData(0), b.getChannelData(1)], 44100, 16);
 }
