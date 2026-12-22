@@ -48,9 +48,9 @@ export async function receiveTabs(sh, index, getFile) {
     if (loc && (!loc.sharedFrom || (loc.sharedFrom.upd || 0) >= it.upd)) continue; // la mienne, ou déjà à jour
     try {
       if (!(await db.getBlob(it.bid))) await db.putBlob(await getFile(it.file), it.bid);
-      const { id, title, artist, tracks, fmt, name, sounds } = it;
+      const { id, title, artist, tracks, fmt, name, sounds, page } = it;
       const mine = loc && JSON.stringify(loc.sounds || {}) !== JSON.stringify(loc.sharedFrom.sounds || {}); // sons que j'ai choisis moi-même : gardés
-      await putTab({ id, title, artist, tracks, fmt, name, blobId: it.bid, addedAt: loc?.addedAt || Date.now(), ...(loc?.hidden ? { hidden: true } : {}),
+      await putTab({ id, title, artist, tracks, fmt, name, ...(page ? { page } : {}), blobId: it.bid, addedAt: loc?.addedAt || Date.now(), ...(loc?.hidden ? { hidden: true } : {}),
         sounds: mine ? loc.sounds : sounds || {}, sharedFrom: { folder: sh.folder, from: loc?.sharedFrom.from || sh.from || '', upd: it.upd, sounds: sounds || {} } });
       if (loc && loc.blobId !== it.bid) await db.deleteBlob(loc.blobId).catch(() => {});
       n++;

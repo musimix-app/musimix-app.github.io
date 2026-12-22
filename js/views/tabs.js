@@ -222,7 +222,7 @@ export class TabsView {
     const host = this.el.querySelector('.tabp-score');
     const api = this.api = new AT.AlphaTabApi(this.el.querySelector('.tabp-sheet'), {
       core: { fontDirectory: AT_BASE + 'font/', scriptFile: AT_BASE + 'alphaTab.min.js', useWorkers: false },
-      display: { staveProfile: AT.StaveProfile[PROFILES[this.profile()]], scale: this.p.scale, layoutMode: AT.LayoutMode.Page },
+      display: { staveProfile: AT.StaveProfile[PROFILES[this.profile()]], scale: this.p.scale, layoutMode: AT.LayoutMode.Page, systemsLayoutMode: this.tab.page ? 1 : 0 },
       // c'est MusiMix qui joue (tabs-player.js) ; alphaTab dessine et suit
       player: { playerMode: AT.PlayerMode.EnabledExternalMedia, enableCursor: true, enableAnimatedBeatCursor: true, enableUserInteraction: true, scrollElement: host, scrollMode: AT.ScrollMode.Continuous, scrollOffsetY: -30 },
     });

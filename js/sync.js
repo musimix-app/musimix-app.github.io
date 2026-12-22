@@ -723,7 +723,7 @@ export class Sync extends EventTarget {
           ...(x.score?.blobId && rAudio.has(x.score.blobId) ? { score: { bid: x.score.blobId, file: rAudio.get(x.score.blobId) } } : {}) }))
           .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'fr')),
         compos: (t.compos || []).map((x) => { const { sharedWith: _w, sharedFrom: _f, ...data } = x; return { id: x.id, name: x.name, upd: C.ctime(x, ct), sig: C.contentSig(x), own: !x.sharedFrom, aud: audOf(x), data }; }),
-        tabs: (t.tabs || []).filter((x) => rAudio.has(x.blobId)).map((x) => ({ id: x.id, title: x.title, artist: x.artist, tracks: x.tracks, fmt: x.fmt, name: x.name, sounds: x.sounds || {}, upd: x.updatedAt || 0, bid: x.blobId, file: rAudio.get(x.blobId) })),
+        tabs: (t.tabs || []).filter((x) => rAudio.has(x.blobId)).map((x) => ({ id: x.id, title: x.title, artist: x.artist, tracks: x.tracks, fmt: x.fmt, name: x.name, sounds: x.sounds || {}, ...(x.page ? { page: true } : {}), upd: x.updatedAt || 0, bid: x.blobId, file: rAudio.get(x.blobId) })),
       };
       const sig = JSON.stringify([index.songs.map((x) => [x.id, x.upd, x.sig, x.title, x.artist, x.stems.length, x.score?.bid || '', (x.aud || []).join()]), index.compos.map((x) => [x.id, x.upd, x.sig, x.aud.join()]), index.tabs.map((x) => [x.id, x.upd, x.file])]);
       if (!rIndex || sigs[t.folder] !== sig) {

@@ -9,7 +9,7 @@ import { loadAlphaTab } from '../score.js';
 import { TabPlayer, scoreEvents, soundChoices } from '../tabs-player.js';
 import { AT_BASE, getTab, putTab, readTab } from '../tabs.js';
 import { INSTRUMENTS, instrumentForProgram } from '../keys/sounds.js';
-import { TabDoc, EditError, KINDS, TUNINGS, DRUMS, DURS, TUPLETS, blankScore, familyOf, toData } from '../tab-edit.js';
+import { TabDoc, EditError, KINDS, TUNINGS, DRUMS, DURS, TUPLETS, SCALES, blankScore, familyOf, toData } from '../tab-edit.js';
 
 const PREFS = 'mmx-tabedit';
 const prefs = () => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}') || {}; } catch { return {}; } };
@@ -32,8 +32,8 @@ const PAL = {
     ['x-palm', 'P.M.', 'Palm mute : étouffé avec la paume (P)', 's'], ['x-dead', 'Étouffée', 'Note morte, en X (X)', 's'], ['x-ring', 'Laisser sonner', 'Let ring', 'sn'], ['harms', 'Harmonique ▾', 'Naturelle, artificielle, pincée, tapée', 's'], ['grace', 'Ornement', 'Petite note avant celle-ci (G)', 'snd'], ['trills', 'Trille ▾', 'Alterner vite avec une note voisine', 'sn'], ['trems', 'Trémolo ▾', 'Répéter très vite la note (tremolo picking, roulement)', 'snd'], ['whammy', 'Vibrato mécanique…', 'Barre de vibrato (whammy)', 's'],
     ['x-tap', 'Tapping', 'Tapping main droite', 's'], ['x-ltap', 'Tapping gauche', 'Tapping main gauche', 's'], ['x-slap', 'Slap', 'Slap (basse)', 's'], ['x-pop', 'Pop', 'Pop (basse)', 's'], ['x-ghost', 'Fantôme', 'Note fantôme, entre parenthèses', 'sd'], ['turns', 'Agréments ▾', 'Mordant, gruppetto', 'n']]],
   play: ['Jeu', [['dyns', '', 'Nuance : du plus doux (ppp) au plus fort (fff)', 'snd'], ['x-cresc', 'Crescendo', 'De plus en plus fort (sélectionne le passage)', 'snd'], ['x-decresc', 'Decrescendo', 'De moins en moins fort', 'snd'], ['x-accent', 'Accent >', 'Accentuée', 'snd'], ['x-heavy', 'Accent fort ^', 'Très accentuée', 'snd'], ['x-stac', 'Staccato', 'Note courte', 'sn'], ['x-tenuto', 'Tenuto', 'Note bien tenue', 'sn'], ['x-down', 'Médiator ↓', 'Coup vers le bas', 's'], ['x-up', 'Médiator ↑', 'Coup vers le haut', 's'], ['brushes', 'Balayage ▾', 'Accord balayé ou arpégé', 'sn'], ['fingers', 'Doigté ▾', 'Doigt main gauche ou droite', 'sn'], ['ferm', 'Point d’orgue', 'Note tenue librement', 'snd'], ['octs', '8va ▾', 'Écrire une octave plus haut ou plus bas', 'sn'], ['fades', 'Fondu ▾', 'Volume : entrée, sortie, swell', 's'], ['wahs', 'Wah ▾', 'Pédale wah ouverte ou fermée', 's'], ['x-golpe', 'Golpe', 'Frapper la caisse (flamenco)', 's'], ['x-deadslap', 'Frappe étouffée', 'Toutes les cordes étouffées', 's']]],
-  bar: ['Mesure', [['bar+', '+ Mesure', 'Ajouter une mesure après', 'snd'], ['barm', '', 'Copier, répéter, vider, supprimer…', 'snd'], ['sigs', '', 'Signature', 'snd'], ['tempo', '', 'Tempo à partir d’ici', 'snd'], ['keys', 'Armure ▾', 'Tonalité écrite à la clé', 'sn'], ['clefs', 'Clé ▾', 'Clé de cette portée', 'n'], ['reps', 'Reprise ▾', 'Barres de reprise', 'snd'], ['alts', 'Fins 1, 2 ▾', 'Fins différentes selon le passage', 'snd'], ['part', 'Partie…', 'Nom : Couplet, Refrain, Solo…', 'snd'], ['swings', 'Swing ▾', 'Croches ternaires, pointées…', 'snd'], ['jumps', 'Sauts ▾', 'Coda, segno, D.C., Fine', 'snd'], ['dbl', 'Double barre', 'Double barre à la fin de la mesure', 'snd'], ['pick', 'Levée', 'Mesure incomplète du début', 'snd'], ['free', 'Temps libre', 'Mesure sans pulsation', 'snd'], ['fix', 'Vérifier', 'Compléter les mesures qui ne font pas le compte', 'snd']]],
-  edit: ['Édition', [['pickb', 'Sélection', 'Toucher la première puis la dernière note (ou glisser à la souris)', 'snd'], ['copy', 'Copier', 'Copier la sélection ou le temps (Ctrl+C)', 'snd'], ['cutb', 'Couper', 'Couper (Ctrl+X)', 'snd'], ['paste', 'Coller', 'Coller ici, même sur un autre instrument (Ctrl+V)', 'snd'], ['ins', 'Insérer', 'Insérer un silence, la suite se décale (Inser)', 'snd'], ['rem', 'Retirer', 'Retirer le temps, la suite avance (Ctrl+Suppr)', 'snd'], ['t+1', '+ ½ ton', 'Monter d’un demi-ton (Maj+↑)', 'sn'], ['t-1', '− ½ ton', 'Baisser d’un demi-ton (Maj+↓)', 'sn'], ['t+12', '+ octave', 'Monter d’une octave', 'sn'], ['t-12', '− octave', 'Baisser d’une octave', 'sn'], ['s+', 'Corde ↑', 'Même note, corde plus aiguë (Alt+↑)', 's'], ['s-', 'Corde ↓', 'Même note, corde plus grave (Alt+↓)', 's'], ['chord', 'Accord…', 'Nom et diagramme d’accord (A)', 'sn'], ['words', 'Paroles…', 'Une syllabe par note', 'snd'], ['x-text', 'Texte…', 'Texte au-dessus de la note', 'snd']]],
+  bar: ['Mesure', [['bar+', '+ Mesure', 'Ajouter une mesure après', 'snd'], ['barm', '', 'Copier, répéter, vider, supprimer…', 'snd'], ['sigs', '', 'Signature', 'snd'], ['tempo', '', 'Tempo à partir d’ici', 'snd'], ['ramp', 'Tempo progressif…', 'Accélérer ou ralentir sur les mesures sélectionnées', 'snd'], ['keys', 'Armure ▾', 'Tonalité écrite à la clé', 'sn'], ['clefs', 'Clé ▾', 'Clé de cette portée', 'n'], ['reps', 'Reprise ▾', 'Barres de reprise', 'snd'], ['alts', 'Fins 1, 2 ▾', 'Fins différentes selon le passage', 'snd'], ['part', 'Partie…', 'Nom : Couplet, Refrain, Solo…', 'snd'], ['swings', 'Swing ▾', 'Croches ternaires, pointées…', 'snd'], ['jumps', 'Sauts ▾', 'Coda, segno, D.C., Fine', 'snd'], ['dbl', 'Double barre', 'Double barre à la fin de la mesure', 'snd'], ['pick', 'Levée', 'Mesure incomplète du début', 'snd'], ['free', 'Temps libre', 'Mesure sans pulsation', 'snd'], ['brk', 'Aller à la ligne', 'Passer à la ligne après cette mesure (ou recoller les deux lignes)', 'snd'], ['rows', 'Mise en page ▾', 'Nombre de mesures par ligne', 'snd'], ['fix', 'Vérifier', 'Compléter les mesures qui ne font pas le compte', 'snd']]],
+  edit: ['Édition', [['pickb', 'Sélection', 'Toucher la première puis la dernière note (ou glisser à la souris)', 'snd'], ['copy', 'Copier', 'Copier la sélection ou le temps (Ctrl+C)', 'snd'], ['cutb', 'Couper', 'Couper (Ctrl+X)', 'snd'], ['paste', 'Coller', 'Coller ici, même sur un autre instrument (Ctrl+V)', 'snd'], ['ins', 'Insérer', 'Insérer un silence, la suite se décale (Inser)', 'snd'], ['rem', 'Retirer', 'Retirer le temps, la suite avance (Ctrl+Suppr)', 'snd'], ['t+1', '+ ½ ton', 'Monter d’un demi-ton (Maj+↑)', 'sn'], ['t-1', '− ½ ton', 'Baisser d’un demi-ton (Maj+↓)', 'sn'], ['t+12', '+ octave', 'Monter d’une octave', 'sn'], ['t-12', '− octave', 'Baisser d’une octave', 'sn'], ['s+', 'Corde ↑', 'Même note, corde plus aiguë (Alt+↑)', 's'], ['s-', 'Corde ↓', 'Même note, corde plus grave (Alt+↓)', 's'], ['chord', 'Accord…', 'Nom et diagramme d’accord (A)', 'sn'], ['words', 'Paroles…', 'Une syllabe par note', 'snd'], ['scale', 'Gamme…', 'Afficher une gamme sur le manche, ou trouver celle du passage', 'sn'], ['x-text', 'Texte…', 'Texte au-dessus de la note', 'snd']]],
   track: ['Piste', [['tr+', '+ Piste ▾', 'Ajouter un instrument', 'snd'], ['mixer', 'Mixage…', 'Son, volume, panoramique, couper, seul', 'snd'], ['tuning', 'Accordage…', 'Accordage et capo', 's'], ['trname', 'Renommer…', 'Nom de la piste', 'snd'], ['trcopy', 'Dupliquer', 'Copier la piste entière', 'snd'], ['trup', 'Monter', 'Déplacer la piste vers le haut', 'snd'], ['trdown', 'Descendre', 'Déplacer la piste vers le bas', 'snd'], ['trdel', 'Supprimer', 'Supprimer la piste', 'snd'], ['allt', 'Toutes les pistes', 'Afficher la partition complète', 'snd'], ['over', 'Vue d’ensemble', 'Toutes les mesures de toutes les pistes en miniature', 'snd']]],
   hear: ['Lecture', [['speeds', '', 'Vitesse d’écoute', 'snd'], ['metro', 'Métronome', 'Clic pendant l’écoute (M)', 'snd'], ['count', 'Décompte', 'Une mesure de clics avant de partir', 'snd'], ['loop', 'Boucle', 'Répéter la sélection, ou tout le morceau', 'snd'], ['midi', 'Clavier MIDI', 'Écrire en jouant sur un piano ou une batterie branchés', 'snd'], ['exps', 'Exporter ▾', 'Guitar Pro, MIDI ou audio', 'snd']]],
 };
@@ -105,7 +105,7 @@ export class TabEditView {
       const AT = this.AT = await loadAlphaTab(), score = await readTab(new Uint8Array(await blob.arrayBuffer()), tab.name, tab);
       if (this.closed) return;
       const d = toData(AT, score);
-      Object.assign(d, { title: tab.title, artist: tab.artist || '', sounds: { ...(tab.sounds || {}) } });
+      Object.assign(d, { title: tab.title, artist: tab.artist || '', sounds: { ...(tab.sounds || {}) }, page: !!tab.page });
       this.first = d; // pour la vérification de l'enregistrement
       this.doc = new TabDoc(d); this.saved = this.doc.rev;
       const g = d.tracks.findIndex((_, k) => this.doc.kind(k) === 'strings'); this.doc.cur.t = Math.max(0, g); this.doc.clamp(); this.doc.cur.s = this.doc.tuning().length || 1;
@@ -117,7 +117,7 @@ export class TabEditView {
     const host = this.host = this.el.querySelector('.te-score');
     this.api = new AT.AlphaTabApi(this.el.querySelector('.tabp-sheet'), {
       core: { fontDirectory: AT_BASE + 'font/', scriptFile: AT_BASE + 'alphaTab.min.js', useWorkers: false, enableLazyLoading: false },
-      display: { staveProfile: AT.StaveProfile[this.profile()], scale: this.p.scale, layoutMode: AT.LayoutMode.Page },
+      display: { staveProfile: AT.StaveProfile[this.profile()], scale: this.p.scale, layoutMode: AT.LayoutMode.Page, systemsLayoutMode: this.doc.d.page ? 1 : 0 },
       notation: { rhythmMode: AT.TabRhythmMode.ShowWithBars },
       player: { playerMode: AT.PlayerMode.Disabled },
     });
@@ -150,7 +150,7 @@ export class TabEditView {
   /** Redessine la partition ; seulement à partir de la première mesure changée. */
   draw(full = false) {
     const d = this.doc, T = this.showAll ? d.d.tracks.map((_, i) => i) : [d.cur.t], was = this._shown;
-    const now = { key: T.join() + '|' + this.profile() + this.p.scale, mb: d.d.masterbars, bars: T.flatMap((t) => d.d.tracks[t].staves.map((s) => s.bars)), meta: T.flatMap((t) => [d.d.tracks[t].name, ...d.d.tracks[t].staves.flatMap((s) => [s.stringtuning, s.chords, s.capo])]) };
+    const now = { key: T.join() + '|' + this.profile() + this.p.scale + JSON.stringify(d.d.page ? [d.d.systemslayout, d.track().systemslayout, d.track().defaultsystemslayout] : 0), mb: d.d.masterbars, bars: T.flatMap((t) => d.d.tracks[t].staves.map((s) => s.bars)), meta: T.flatMap((t) => [d.d.tracks[t].name, ...d.d.tracks[t].staves.flatMap((s) => [s.stringtuning, s.chords, s.capo])]) };
     let first = 0;
     if (!full && was && was.key === now.key && was.mb.length === now.mb.length && was.bars.length === now.bars.length && was.meta.every((x, k) => x === now.meta[k])) {
       while (first < now.mb.length && was.mb[first] === now.mb[first] && now.bars.every((b, k) => b[first] === was.bars[k][first])) first++;
@@ -158,7 +158,7 @@ export class TabEditView {
     }
     this._shown = now;
     const prof = this.AT.StaveProfile[this.profile()], set = this.api.settings.display;
-    if (set.staveProfile !== prof || set.scale !== this.p.scale) { set.staveProfile = prof; set.scale = this.p.scale; this.api.updateSettings(); first = 0; }
+    if (set.staveProfile !== prof || set.scale !== this.p.scale || set.systemsLayoutMode !== (d.d.page ? 1 : 0)) { set.systemsLayoutMode = d.d.page ? 1 : 0; set.staveProfile = prof; set.scale = this.p.scale; this.api.updateSettings(); first = 0; }
     const w = this.el.querySelector('.te-wrap'); w.style.minHeight = `${w.offsetHeight}px`; // pas de saut de page pendant le dessin
     this._follow = true;
     try { this.api.renderScore(d.score(this.AT, this.showAll ? null : d.cur.t), T.map((_, i) => i), first ? { reuseViewport: true, firstChangedMasterBar: first } : { reuseViewport: true }); } catch (e) { console.error(e); toast(explain(e), 5000); }
@@ -244,12 +244,12 @@ export class TabEditView {
     this.$('durs').innerHTML = `<button type="button" class="te-b te-play" data-a="play" aria-label="Écouter à partir d’ici" title="Écouter à partir d’ici (Espace)">${icon(this.pl?.playing ? 'pause' : 'play')}</button>`
       + (n ? bt('unsel', `${n} temps sélectionné${n > 1 ? 's' : ''} ✕`, true, 'Quitter la sélection (Échap)', 'te-w') : '') + '<span class="te-sep"></span>'
       + DURS.map((k) => bt('d' + k, glyph(k), cd === k, DUR[k])).join('') + bt('dot', `<b class="te-dot">${dots === 2 ? '••' : '•'}</b>`, dots > 0, 'Pointée, puis doublement pointée (.)') + bt('tup', tup ? String(x.tupletnumerator) : '3', tup, 'Triolet (T)') + bt('tups', 'n ▾', false, 'Quintolet, sextolet…') + bt('rest', 'Silence', false, 'Silence, et passer à la suite (R)', 'te-w') + bt('del', icon('trash'), false, 'Effacer (Suppr)')
-      + `<span class="te-sep"></span>${bt('auto', 'Avance auto', p.auto, 'Passer au temps suivant après chaque note posée', 'te-w')}${bt('v1', 'Voix 1', d.cur.v === 0, 'Première voix (mélodie)', 'te-w')}${bt('v2', 'Voix 2', d.cur.v === 1, 'Deuxième voix, indépendante (basse, accompagnement)', 'te-w')}`
+      + `<span class="te-sep"></span>${bt('auto', 'Avance auto', p.auto, 'Passer au temps suivant après chaque note posée', 'te-w')}<span class="te-vx">Voix</span>${[1, 2, 3, 4].map((k) => bt('v' + k, String(k), d.cur.v === k - 1, k === 1 ? 'Première voix (mélodie)' : `Voix ${k}, indépendante`)).join('')}`
       + (d.track().staves.length > 1 ? d.track().staves.map((_, k) => bt('st' + k, k ? 'Main gauche' : 'Main droite', d.cur.st === k, k ? 'Portée du bas' : 'Portée du haut', 'te-w')).join('') : '');
     this.$('tabs').innerHTML = Object.entries(PAL).map(([k, [l]]) => `<button type="button" role="tab" aria-selected="${p.pal === k}" class="${p.pal === k ? 'on' : ''}" data-pal="${k}">${l}</button>`).join('');
     const dyn = DYN.find((q) => q[1] === (x?.dynamics ?? 5)), L = { dyns: `Nuance ${dyn ? dyn[0] : ''} ▾`, barm: `Mesure ${d.cur.b + 1} ▾`, sigs: `${m.timesignaturenumerator}/${m.timesignaturedenominator} ▾`, tempo: `♩ = ${d.tempoAt()}…`, speeds: `Vitesse ${Math.round(this.hp.speed * 100)} % ▾` };
     const grp = (list) => !rest && list.some((k) => d.has(k));
-    const ON = { dbl: m.isdoublebar, pick: m.isanacrusis, free: m.isfreetime, reps: m.isrepeatstart || m.repeatcount > 1, alts: m.alternateendings > 0, swings: m.tripletfeel > 0, jumps: m.directions?.length, part: m.section, allt: this.showAll, over: p.over, metro: this.hp.metro, count: this.hp.count, loop: this.hp.loop, midi: this._midi, grace: x?.gracetype > 0, bend: !rest && (d.note() || x.notes[0]).bendtype > 0, whammy: x?.whammybartype > 0, trills: !rest && (d.note() || x.notes[0]).trillvalue >= 0, chord: !!x?.chordid, words: !!x?.lyrics, 'x-text': !!x?.text, ferm: !!m.fermata?.[String(Math.round(d.startOf()))], pickb: !!this.pick,
+    const ON = { dbl: m.isdoublebar, pick: m.isanacrusis, free: m.isfreetime, reps: m.isrepeatstart || m.repeatcount > 1, alts: m.alternateendings > 0, swings: m.tripletfeel > 0, jumps: m.directions?.length, part: m.section, rows: d.d.page, scale: !!this.scale, allt: this.showAll, over: p.over, metro: this.hp.metro, count: this.hp.count, loop: this.hp.loop, midi: this._midi, grace: x?.gracetype > 0, bend: !rest && (d.note() || x.notes[0]).bendtype > 0, whammy: x?.whammybartype > 0, trills: !rest && (d.note() || x.notes[0]).trillvalue >= 0, chord: !!x?.chordid, words: !!x?.lyrics, 'x-text': !!x?.text, ferm: !!m.fermata?.[String(Math.round(d.startOf()))], pickb: !!this.pick,
       slides: grp(['slide', 'slideleg', 'slideup', 'slidedown', 'pickdown', 'pickup', 'slidefrom', 'slideover']), harms: grp(['harm', 'harmart', 'harmpinch', 'harmtap', 'harmsemi']), trems: grp(['trem8', 'trem16', 'trem32']), brushes: grp(['brushup', 'brushdown', 'arpup', 'arpdown']), fades: grp(['fadein', 'fadeout', 'swell']), wahs: grp(['wahopen', 'wahclose']), octs: grp(['oct8', 'oct8b']), turns: grp(['turn', 'iturn', 'mordent', 'umordent']) };
     this.$('pal').innerHTML = PAL[p.pal][1].filter((q) => q[3].includes(K)).map(([a, l, t]) => bt(a, esc(L[a] || l), a in ON ? ON[a] : a.startsWith('x-') ? d.has(a.slice(2)) : false, t, 'te-w')).join('');
     this.surface(kind, x);
@@ -263,10 +263,19 @@ export class TabEditView {
       if (kind === 'notes') { const k = pad.querySelector(`[data-p="${d.staff().bars[0].clef === 3 ? 43 : 67}"]`); pad.scrollLeft = Math.max(0, k.offsetLeft - pad.clientWidth / 2); }
     }
     if (kind === 'drums') { const on = new Set((x?.notes || []).map((q) => d.drumOf(q))); pad.querySelectorAll('[data-n]').forEach((b) => b.classList.toggle('on', on.has(+b.dataset.n))); return; }
-    if (kind === 'notes') { const on = new Set((x?.notes || []).map((q) => d.pitch(q))); pad.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', on.has(+b.dataset.p)); b.classList.toggle('cur', on.has(+b.dataset.p) && +b.dataset.p === d.cur.p); }); return; }
+    if (kind === 'notes') { const on = new Set((x?.notes || []).map((q) => d.pitch(q))); pad.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', on.has(+b.dataset.p)); b.classList.toggle('cur', on.has(+b.dataset.p) && +b.dataset.p === d.cur.p); }); this.paintScale(); return; }
     pad.querySelectorAll('.te-f.on').forEach((b) => b.classList.remove('on'));
     pad.querySelectorAll('.te-str').forEach((r) => r.classList.toggle('cur', +r.dataset.s === d.cur.s));
     for (const q of x?.notes || []) pad.querySelector(`[data-s="${q.string}"] [data-f="${q.fret}"]`)?.classList.add('on');
+    this.paintScale();
+  }
+
+  /** Notes de la gamme choisie, sur le manche ou le clavier (la tonique plus marquée). */
+  paintScale() {
+    const d = this.doc, s = this.scale, k = `${this._pad}|${s ? s.root + s.id : ''}|${d.staff().capo || 0}`; if (this._sk === k) return; this._sk = k;
+    const iv = s && SCALES.find((q) => q.id === s.id).iv, T = d.tuning(), set = (el, m) => { const r = iv ? iv.indexOf((((m - s.root) % 12) + 12) % 12) : -1; el.classList.toggle('sc', r >= 0); el.classList.toggle('rt', r === 0); };
+    this.$('pad').querySelectorAll('.te-f').forEach((el) => set(el, T[T.length - +el.parentElement.dataset.s] + (d.staff().capo || 0) + +el.dataset.f));
+    this.$('pad').querySelectorAll('.te-k').forEach((el) => set(el, +el.dataset.p));
   }
 
   neck() {
@@ -370,7 +379,7 @@ export class TabEditView {
         }
         const tab = (await getTab(this.tab.id)); if (!tab) return; // supprimée ailleurs
         const old = tab.blobId, blobId = await db.putBlob(new Blob([bytes], { type: 'application/octet-stream' }));
-        Object.assign(tab, { blobId, made: true, fmt: 'Guitar Pro', name: tab.name.replace(/\.[^.]+$/, '') + '.gp', title: d.d.title || tab.title, artist: d.d.artist || '', tracks: d.d.tracks.map((t, k) => t.name?.trim() || `Piste ${k + 1}`), sounds: d.d.sounds || {} });
+        Object.assign(tab, { blobId, made: true, fmt: 'Guitar Pro', name: tab.name.replace(/\.[^.]+$/, '') + '.gp', title: d.d.title || tab.title, artist: d.d.artist || '', tracks: d.d.tracks.map((t, k) => t.name?.trim() || `Piste ${k + 1}`), sounds: d.d.sounds || {}, page: !!d.d.page });
         await putTab(tab); if (old !== blobId) await db.deleteBlob(old).catch(() => {});
         this.tab = tab; this.saved = rev; this.cost = performance.now() - t0;
         if (!this.closed && d.rev === rev) this.$('state').textContent = 'Enregistré';
@@ -461,7 +470,7 @@ export class TabEditView {
     const A = {
       undo: () => this.step('undo'), redo: () => this.step('redo'), play: () => this.play(),
       left: () => this.move('left'), right: () => this.move('right'), up: () => this.move('up'), down: () => this.move('down'),
-      v1: () => { d.sel = null; d.cur.v = 0; d.clamp(); this.tools(); this.mark(); }, v2: () => { d.sel = null; d.cur.v = 1; d.clamp(); this.tools(); this.mark(); },
+      ...Object.fromEntries([0, 1, 2, 3].map((k) => [`v${k + 1}`, () => { d.sel = null; d.cur.v = k; d.clamp(); this.tools(); this.mark(); }])),
       dot: () => { const x = d.beat(), has = x.notes.length > 0, n = ((has ? x.dots || 0 : p.dots) + 1) % 3; d.sel = null; if (has) { if (this.do((q) => q.setDuration(x.duration, n)) === false && n === 2) this.do((q) => q.setDuration(x.duration, 0)); } p.dots = n; setPref({ dots: n }); this.tools(); },
       tup: () => { d.sel = null; this.tuplet(3, 2); },
       tups: () => this.menu(b, 'Groupe irrégulier', TUPLETS.map(([n, k]) => ({ label: `${n} notes à la place de ${k}`, action: () => this.tuplet(n, k) }))),
@@ -490,6 +499,9 @@ export class TabEditView {
       swings: () => this.menu(b, 'Swing', SWING.map(([k, label]) => ({ icon: (m.tripletfeel || 0) === k ? 'check' : undefined, label, action: () => this.do((q) => q.swing(a0, k)) })), 'À partir d’ici, jusqu’au prochain changement'),
       jumps: () => this.menu(b, 'Sauts', JUMPS.map(([k, label]) => ({ icon: m.directions?.includes(k) ? 'check' : undefined, label, action: () => this.do((q) => q.direction(a0, k)) }))),
       dbl: () => this.do((q) => q.master(a1, a1, { isdoublebar: !d.d.masterbars[a1].isdoublebar })), free: () => this.do((q) => q.master(a0, a1, { isfreetime: !m.isfreetime })), pick: () => this.do((q) => q.pickup(a0)),
+      ramp: () => this.rampDialog(a0, a1), scale: () => this.scaleDialog(),
+      brk: () => { if (this.do((q) => q.lineBreak(a1)) === false) toast('C’est déjà la dernière ligne'); },
+      rows: () => this.menu(b, 'Mise en page', [{ icon: d.d.page ? undefined : 'check', label: 'Automatique, selon l’écran', action: () => this.do((q) => q.perRow(0)) }, ...[1, 2, 3, 4, 5, 6, 8].map((n) => ({ label: `${n} mesure${n > 1 ? 's' : ''} par ligne`, action: () => this.do((q) => q.perRow(n)) }))], 'Gardée dans le fichier, et à l’impression'),
       fix: () => { const r = this.do((q) => q.fixBars()); toast(r ? `${d.fixed} mesure${d.fixed > 1 ? 's' : ''} corrigée${d.fixed > 1 ? 's' : ''}` : 'Toutes les mesures font le compte', 3000); },
       // édition
       pickb: () => { this.pick = this.pick ? 0 : 1; d.sel = null; if (this.pick) toast('Touche la première note', 8000); this.tools(); this.mark(); },
@@ -557,7 +569,7 @@ export class TabEditView {
       { icon: 'plus', label: 'Agrandir', action: () => this.zoom(0.1) }, { icon: 'search', label: 'Réduire', action: () => this.zoom(-0.1) },
       { icon: 'list', label: this.showAll ? 'Une seule piste à l’écran' : 'Afficher toutes les pistes', action: () => this.act('allt') },
       { icon: 'download', label: 'Exporter…', action: () => this.act('exps', btn) },
-      { icon: 'info', label: 'Raccourcis du clavier', action: () => dialog(`<div class="dlg"><h2>Raccourcis du clavier</h2><ul class="te-keys">${[['Flèches', 'temps et corde (Maj : sélectionner)'], ['0 à 9', 'case (1 puis 2 = case 12)'], ['+ et −', 'plus court, plus long'], ['. T R', 'pointée, triolet, silence'], ['Suppr', 'effacer'], ['Inser', 'insérer un temps'], ['Ctrl+Suppr', 'retirer le temps'], ['L H S B V P X', 'liée, hammer, slide, bend, vibrato, palm mute, étouffée'], ['G A', 'ornement, accord'], ['Maj+↑ ↓', 'transposer d’un demi-ton'], ['Alt+↑ ↓', 'changer de corde'], ['W', 'voix 1 ou 2'], ['Espace', 'écouter ou arrêter'], ['M', 'métronome'], ['Ctrl+Z Y', 'annuler, rétablir'], ['Ctrl+C X V A', 'copier, couper, coller, tout'], ['Page ↑ ↓', 'mesure précédente, suivante']].map(([k, v]) => `<li><kbd>${k}</kbd> ${v}</li>`).join('')}</ul><div class="actions"><button class="btn primary" data-close="">Fermer</button></div></div>`) },
+      { icon: 'info', label: 'Raccourcis du clavier', action: () => dialog(`<div class="dlg"><h2>Raccourcis du clavier</h2><ul class="te-keys">${[['Flèches', 'temps et corde (Maj : sélectionner)'], ['0 à 9', 'case (1 puis 2 = case 12)'], ['+ et −', 'plus court, plus long'], ['. T R', 'pointée, triolet, silence'], ['Suppr', 'effacer'], ['Inser', 'insérer un temps'], ['Ctrl+Suppr', 'retirer le temps'], ['L H S B V P X', 'liée, hammer, slide, bend, vibrato, palm mute, étouffée'], ['G A', 'ornement, accord'], ['Maj+↑ ↓', 'transposer d’un demi-ton'], ['Alt+↑ ↓', 'changer de corde'], ['W', 'voix suivante'], ['Espace', 'écouter ou arrêter'], ['M', 'métronome'], ['Ctrl+Z Y', 'annuler, rétablir'], ['Ctrl+C X V A', 'copier, couper, coller, tout'], ['Page ↑ ↓', 'mesure précédente, suivante']].map(([k, v]) => `<li><kbd>${k}</kbd> ${v}</li>`).join('')}</ul><div class="actions"><button class="btn primary" data-close="">Fermer</button></div></div>`) },
     ]);
   }
 
@@ -590,10 +602,24 @@ export class TabEditView {
     const r = await done; if (r === 'off') this.do((q) => q.setChord('')); else if (r) { d.sel = null; this.do((q) => q.setChord(r.n, r.v, r.w, this.p.dur, this.p.dots), { hear: r.w }); }
   }
 
+  /** Accélérer ou ralentir. */
+  async rampDialog(a, z) {
+    const d = this.doc, now = d.tempoAt(a), opt = (k) => d.d.masterbars.map((_, i) => `<option value="${i}"${i === k ? ' selected' : ''}>${i + 1}</option>`).join('');
+    const { done } = dialog(`<form class="dlg"><h2>Tempo progressif</h2><div class="te-two"><label class="field">De la mesure<select name="a">${opt(a)}</select></label><label class="field">À la fin de la mesure<select name="z">${opt(z > a ? z : Math.min(d.count - 1, a + 1))}</select></label><label class="field">Tempo de départ<input name="f" type="number" min="20" max="400" step="any" value="${now}" required></label><label class="field">Tempo d’arrivée<input name="t" type="number" min="20" max="400" step="any" value="${Math.round(now * 0.75)}" required></label></div><p class="note">Le tempo change un peu à chaque temps, puis garde le tempo d’arrivée.</p><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Appliquer</button></div></form>`, { onOpen: (q, close) => q.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; close({ a: Math.min(+f.a.value, +f.z.value), z: Math.max(+f.a.value, +f.z.value), f: +f.f.value, t: +f.t.value }); }) });
+    const r = await done; if (r) this.do((q) => q.ramp(r.a, r.z, r.f, r.t));
+  }
+
+  /** Gamme : trouvée d'après les notes, ou choisie. */
+  async scaleDialog() {
+    const d = this.doc, L = d.findScales(), s = this.scale || L[0] || { root: 0, id: 'maj' }, nm = (q) => `${NOTE[q.root]} ${SCALES.find((x) => x.id === q.id).name}`;
+    const { done } = dialog(`<form class="dlg"><h2>Gamme</h2>${L.length ? `<p class="note">D’après les notes ${d.sel ? 'sélectionnées' : 'de la piste'} :</p><div class="te-sg">${L.map((q, i) => `<button type="button" class="btn small" data-g="${i}">${nm(q)} <small>${Math.round(q.ratio * 100)} %</small></button>`).join('')}</div>` : ''}<div class="te-two"><label class="field">Tonique<select name="r">${NOTE.map((n, i) => `<option value="${i}"${i === s.root ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="field">Gamme<select name="g">${SCALES.map((q) => `<option value="${q.id}"${q.id === s.id ? ' selected' : ''}>${q.name}</option>`).join('')}</select></label></div><p class="note">Ses notes s’affichent sur ${d.kind() === 'strings' ? 'le manche' : 'le clavier'}, la tonique en plus foncé.</p><div class="actions">${this.scale ? '<button type="button" class="btn ghost" data-close="off">Masquer</button>' : ''}<button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Afficher</button></div></form>`, { onOpen: (q, close) => { q.querySelector('.te-sg')?.addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) close(L[+b.dataset.g]); }); q.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); close({ root: +e.target.r.value, id: e.target.g.value }); }); } });
+    const r = await done; if (!r) return; this.scale = r === 'off' ? null : { root: r.root, id: r.id }; this.tools();
+  }
+
   async lyricsDialog() {
     const d = this.doc, was = d.lyricsFrom();
-    const { done } = dialog(`<form class="dlg"><h2>Paroles à partir d’ici</h2><label class="field">Une syllabe par note<textarea name="x" rows="5" placeholder="Dans- le port d’Am- ster- dam">${esc(was)}</textarea></label><p class="note">Un espace ou un tiret passe à la note suivante ; « _ » laisse une note sans syllabe.</p><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Appliquer</button></div></form>`, { onOpen: (q, close) => q.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); close({ x: e.target.x.value }); }) });
-    const r = await done; if (r) this.do((q) => q.lyrics(r.x));
+    const { done } = dialog(`<form class="dlg"><h2>Paroles à partir d’ici</h2><label class="field">Couplet<select name="l">${[1, 2, 3, 4, 5].map((k) => `<option value="${k - 1}">Ligne ${k}</option>`).join('')}</select></label><label class="field">Une syllabe par note<textarea name="x" rows="5" placeholder="Dans- le port d’Am- ster- dam">${esc(was)}</textarea></label><p class="note">Un espace ou un tiret passe à la note suivante ; « _ » laisse une note sans syllabe.</p><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Appliquer</button></div></form>`, { onOpen: (q, close) => { const f = q.querySelector('form'); f.l.addEventListener('change', () => { f.x.value = d.lyricsFrom(+f.l.value); }); f.addEventListener('submit', (e) => { e.preventDefault(); close({ x: f.x.value, l: +f.l.value }); }); } });
+    const r = await done; if (r) this.do((q) => q.lyrics(r.x, r.l));
   }
 
   /** Mixage : son, volume, panoramique, couper et seul, enregistrés dans le fichier. */
@@ -681,7 +707,7 @@ export class TabEditView {
       const M = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdn' }[k];
       if (M) { e.preventDefault(); this.move(M, e.shiftKey && (M === 'left' || M === 'right')); return; }
       if (k === '+' || k === '-' || k === '=') { e.preventDefault(); const c = d.beat().notes.length ? d.beat().duration : this.p.dur, i = DURS.indexOf(c); this.act('d' + DURS[Math.max(0, Math.min(DURS.length - 1, (i < 0 ? 2 : i) + (k === '-' ? -1 : 1)))]); return; }
-      a = { ' ': 'play', '.': 'dot', ';': 'dot', t: 'tup', r: 'rest', Delete: 'del', Backspace: 'del', Insert: 'ins', l: 'x-tie', h: 'x-hammer', s: 'x-slide', b: 'bend', v: 'x-vib', p: 'x-palm', x: 'x-dead', g: 'grace', a: 'chord', m: 'metro', w: d.cur.v ? 'v1' : 'v2', Escape: 'unsel' }[k.length === 1 ? l : k];
+      a = { ' ': 'play', '.': 'dot', ';': 'dot', t: 'tup', r: 'rest', Delete: 'del', Backspace: 'del', Insert: 'ins', l: 'x-tie', h: 'x-hammer', s: 'x-slide', b: 'bend', v: 'x-vib', p: 'x-palm', x: 'x-dead', g: 'grace', a: 'chord', m: 'metro', w: `v${((d.cur.v + 1) % 4) + 1}`, Escape: 'unsel' }[k.length === 1 ? l : k];
       if (a && kind !== 'strings' && ['x-hammer', 'x-slide', 'bend', 'x-palm', 'x-dead'].includes(a)) return;
     }
     if (a) { e.preventDefault(); this.act(a, this.el.querySelector(`[data-a="${a}"]`) || this.$('pal')); }

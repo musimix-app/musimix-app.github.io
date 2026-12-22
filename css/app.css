@@ -3224,6 +3224,13 @@ dialog.fx-dialog[open] { display: flex; }
 .te-str { height: 32px; position: relative; }
 .te-str em { position: sticky; left: 0; z-index: 2; font-style: normal; font-weight: 700; font-size: 13px; background: var(--surface); display: grid; place-items: center; color: var(--ink-2); }
 .te-str.cur em { color: var(--bg); background: var(--ink); border-radius: 8px; }
+.te-f.sc i { background: color-mix(in srgb, #2f7de1 26%, var(--surface)); color: var(--ink-2); width: 22px; height: 22px; margin: -11px; font-size: 11.5px; }
+.te-f.rt i { background: #2f6fc4; color: #fff; }
+.te-f.on.sc i { background: var(--playhead); color: #1a1200; width: 28px; height: 28px; margin: -14px; font-size: 14px; }
+.te-k.sc::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, #2f7de1 55%, #fff); margin-bottom: 4px; }
+.te-k.rt::before { background: #2f6fc4; }
+.te-vx { flex: none; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.te-sg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .te-tools .te-f { touch-action: pan-x; }
 .te-f { border: 0; border-right: 2px solid var(--line-2); padding: 0; position: relative; color: transparent; background: linear-gradient(var(--ink-3), var(--ink-3)) center / 100% 1.5px no-repeat, var(--bg-2); }
 .te-f.open { border-right: 5px solid var(--ink-2); background: linear-gradient(var(--ink-3), var(--ink-3)) center / 100% 1.5px no-repeat, var(--surface); }

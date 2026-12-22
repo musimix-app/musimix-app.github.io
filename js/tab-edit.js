@@ -30,6 +30,13 @@ export const KINDS = [
   { id: 'banjo', name: 'Banjo', prog: 105, tun: 'banjo' }, { id: 'mando', name: 'Mandoline', prog: 25, tun: 'mando' },
 ];
 
+/** Gammes affichables sur le manche et le clavier. */
+export const SCALES = [
+  { id: 'pmin', name: 'pentatonique mineure', iv: [0, 3, 5, 7, 10] }, { id: 'pmaj', name: 'pentatonique majeure', iv: [0, 2, 4, 7, 9] }, { id: 'blues', name: 'blues', iv: [0, 3, 5, 6, 7, 10] },
+  { id: 'maj', name: 'majeure', iv: [0, 2, 4, 5, 7, 9, 11] }, { id: 'min', name: 'mineure naturelle', iv: [0, 2, 3, 5, 7, 8, 10] }, { id: 'harm', name: 'mineure harmonique', iv: [0, 2, 3, 5, 7, 8, 11] }, { id: 'mel', name: 'mineure mélodique', iv: [0, 2, 3, 5, 7, 9, 11] },
+  { id: 'dor', name: 'dorienne', iv: [0, 2, 3, 5, 7, 9, 10] }, { id: 'phr', name: 'phrygienne', iv: [0, 1, 3, 5, 7, 8, 10] }, { id: 'lyd', name: 'lydienne', iv: [0, 2, 4, 6, 7, 9, 11] }, { id: 'mix', name: 'mixolydienne', iv: [0, 2, 4, 5, 7, 9, 10] }, { id: 'loc', name: 'locrienne', iv: [0, 1, 3, 5, 6, 8, 10] },
+];
+
 /** Éléments de batterie du pavé : [nom, numéro]. */
 export const DRUMS = [['Grosse caisse', 36], ['Caisse claire', 38], ['Rimshot', 37], ['Charley fermé', 42], ['Charley ouvert', 46], ['Charley au pied', 44], ['Ride', 51], ['Cloche de ride', 53], ['Crash', 49], ['Crash 2', 57], ['Splash', 55], ['China', 52], ['Tom aigu', 48], ['Tom médium', 47], ['Tom grave', 45], ['Tom basse', 43]];
 
@@ -87,8 +94,8 @@ function fill(pos, n) {
 
 /** La plus longue durée écrivable qui tient dans `n` tics. */
 function longest(n) {
-  for (const d of [1, 2, 4, 8, 16, 32, 64]) for (const p of [1, 0]) if (rawTicks(d, p) <= n + EPS) return [d, p];
-  return [64, 0];
+  for (const d of [1, 2, 4, 8, 16, 32, 64, 128, 256]) for (const p of [1, 0]) if (rawTicks(d, p) <= n + EPS) return [d, p];
+  return [256, 0];
 }
 
 /** Groupe (triolet…) auquel appartient le temps i : [premier, dernier]. */
@@ -493,11 +500,12 @@ export class TabDoc {
   }
   chordName() { const id = this.beat()?.chordid; return id ? this.staff().chords?.[id]?.name || '' : ''; }
   /** Paroles à partir du curseur, une syllabe par note (espace ou tiret : note suivante ; « _ » : rien sur cette note). */
-  lyrics(text) {
+  lyrics(text, line = 0) {
     const W = text.trim().replace(/-\s*(?=\S)/g, '- ').split(/\s+/).filter(Boolean);
-    return this.edit(() => { let k = 0; for (let b = this.cur.b; b < this.count && k <= W.length; b++) { if (!this.beats(b).some((x) => x.notes?.length || x.lyrics)) continue; this.ownVoice(b).beats.forEach((x, i) => { if ((b === this.cur.b && i < this.cur.i) || isGrace(x)) return; if (isRest(x) || x.notes.every((n) => n.istiedestination)) return; const w = W[k++]; if (w === undefined) { if (!W.length) x.lyrics = null; return; } x.lyrics = w === '_' ? null : [w]; }); } });
+    const put = (x, w) => { const L = [...(x.lyrics || [])]; while (L.length <= line) L.push(''); L[line] = w; while (L.length && !L[L.length - 1]) L.pop(); x.lyrics = L.length ? L : null; };
+    return this.edit(() => { let k = 0; for (let b = this.cur.b; b < this.count && k <= W.length; b++) { if (!this.beats(b).some((x) => x.notes?.length || x.lyrics)) continue; this.ownVoice(b).beats.forEach((x, i) => { if ((b === this.cur.b && i < this.cur.i) || isGrace(x)) return; if (isRest(x) || x.notes.every((n) => n.istiedestination)) return; const w = W[k++]; if (w === undefined) { if (!W.length) put(x, ''); return; } put(x, w === '_' ? '' : w); }); } });
   }
-  lyricsFrom() { const out = []; for (let b = this.cur.b; b < this.count; b++) this.beats(b).forEach((x, i) => { if ((b === this.cur.b && i < this.cur.i) || isGrace(x) || isRest(x) || x.notes.every((n) => n.istiedestination)) return; out.push(x.lyrics?.[0] || '_'); }); while (out[out.length - 1] === '_') out.pop(); return out.join(' '); }
+  lyricsFrom(line = 0) { const out = []; for (let b = this.cur.b; b < this.count; b++) this.beats(b).forEach((x, i) => { if ((b === this.cur.b && i < this.cur.i) || isGrace(x) || isRest(x) || x.notes.every((n) => n.istiedestination)) return; out.push(x.lyrics?.[line] || '_'); }); while (out[out.length - 1] === '_') out.pop(); return out.join(' '); }
 
   /** Liaison : la note tient depuis le temps précédent (qui doit avoir la même corde). */
   tie(dur, dots) {
@@ -625,7 +633,7 @@ export class TabDoc {
     const out = []; let p = 0;
     for (let i = 0; i < v.beats.length && p < cap - EPS;) {
       const [, z] = inTuplet(v.beats[i]) ? group(v.beats, i) : [i, i], U = v.beats.slice(i, z + 1), n = U.reduce((q, y) => q + ticks(y, { beats: [0, 0] }, cap), 0);
-      if (p + n <= cap + EPS) { out.push(...U); p += n; } else { if (U.length === 1 && !isRest(U[0])) { const [d, o] = longest(cap - p); out.push({ ...U[0], duration: d, dots: o }); p += rawTicks(d, o); } break; }
+      if (p + n <= cap + EPS) { out.push(...U); p += n; } else { if (U.length === 1 && !isRest(U[0]) && cap - p > 14) { const [d, o] = longest(cap - p); out.push({ ...U[0], duration: d, dots: o }); p += rawTicks(d, o); } break; }
       i = z + 1;
     }
     while (out.length && isGrace(out[out.length - 1])) out.pop();
@@ -647,6 +655,41 @@ export class TabDoc {
   }
   tempoAt(b = this.cur.b) { for (let k = b; k >= 0; k--) { const a = this.d.masterbars[k].tempoautomations; if (a?.length) return Math.round(a[a.length - 1].value * 100) / 100; } return this.d.tempo || 120; }
   tempo(b, bpm) { return this.edit(() => { this.d.masterbars[b] = { ...this.d.masterbars[b], tempoautomations: [{ islinear: false, type: 0, value: bpm, ratioposition: 0, text: '', isvisible: true }] }; }); }
+  /** Tempo progressif de la mesure a à la fin de z : un palier par temps (joué partout, seuls les deux bouts sont écrits). */
+  ramp(a, z, from, to) {
+    return this.edit(() => {
+      const M = this.d.masterbars, at = (v, r, vis) => ({ islinear: false, type: 0, value: Math.round(v * 10) / 10, ratioposition: r, text: '', isvisible: vis });
+      let n = 0, k = 0; for (let b = a; b <= z; b++) n += M[b].timesignaturenumerator;
+      for (let b = a; b <= z; b++) { const c = M[b].timesignaturenumerator; M[b] = { ...M[b], tempoautomations: Array.from({ length: c }, (_, i) => at(from + ((to - from) * k++) / n, i / c, b === a && i === 0)) }; }
+      if (z + 1 < M.length) M[z + 1] = { ...M[z + 1], tempoautomations: [at(to, 0, true)] };
+    });
+  }
+  // ───────────────────────── mise en page
+  /** Lignes de la partition : [mesures par ligne…], pour la piste du curseur. */
+  rows() { const t = this.track(), L = t.systemslayout || [], n = Math.max(1, t.defaultsystemslayout || 3), out = []; let k = 0; for (let i = 0; k < this.count; i++) { const c = Math.min(this.count - k, L[i] || n); out.push(c); k += c; } return out; }
+  setRows(R, n) { this.d.page = true; this.d.defaultsystemslayout = n; this.d.systemslayout = [...R]; this.d.tracks = this.d.tracks.map((t) => ({ ...t, defaultsystemslayout: n, systemslayout: [...R] })); }
+  /** n mesures par ligne ; 0 : automatique, selon la largeur de l'écran. */
+  perRow(n) { return this.edit(() => { if (!n) { this.d.page = false; return; } this.setRows([], n); }); }
+  /** Passe à la ligne après la mesure b, ou recolle les deux lignes si la ligne finit déjà là. */
+  lineBreak(b) {
+    return this.edit(() => {
+      const R = this.d.page ? this.rows() : [this.count], n = this.d.page ? this.track().defaultsystemslayout || 4 : 4; let k = 0, i = 0;
+      if (!this.d.page) { R.length = 0; for (let c = this.count; c > 0; c -= 4) R.push(Math.min(4, c)); }
+      while (k + R[i] <= b) k += R[i++];
+      const p = b - k + 1;
+      if (p === R[i]) { if (i + 1 >= R.length) return false; R.splice(i, 2, R[i] + R[i + 1]); } else R.splice(i, 1, p, R[i] - p);
+      this.setRows(R, n); return true;
+    });
+  }
+  /** Gammes qui vont avec les notes de la sélection (sinon de toute la piste) : [{ root, id, ratio }], les meilleures d'abord. */
+  findScales() {
+    const W = Array(12).fill(0); if (this.isDrums()) return [];
+    const add = (x) => { for (const n of x.notes || []) W[((this.pitch(n) % 12) + 12) % 12] += 1; };
+    if (this.sel) this.picked().forEach(add); else this.staff().bars.forEach((b) => b.voices.forEach((v) => v.beats.forEach(add)));
+    const all = W.reduce((a, b) => a + b, 0); if (!all) return [];
+    const out = []; for (let root = 0; root < 12; root++) for (const s of SCALES) { const inn = s.iv.reduce((a, i) => a + W[(root + i) % 12], 0) / all; out.push({ root, id: s.id, ratio: inn, score: inn - s.iv.length * 0.012 + (W[root] / all) * 0.25 }); }
+    return out.sort((a, b) => b.score - a.score).slice(0, 5);
+  }
   section(b, name) { return this.edit(() => { const m = { ...this.d.masterbars[b] }; if (name) m.section = { marker: '', text: name }; else delete m.section; this.d.masterbars[b] = m; }); }
   /** Change des champs d'une ou plusieurs mesures (double barre, temps libre, swing, sauts, fins de reprise…). */
   master(a, b, patch) { return this.edit(() => { for (let k = a; k <= b; k++) { const m = { ...this.d.masterbars[k] }, p = typeof patch === 'function' ? patch(m) : patch; for (const [q, v] of Object.entries(p)) if (v === undefined) delete m[q]; else m[q] = v; this.d.masterbars[k] = m; } }); }
@@ -736,7 +779,7 @@ export class TabDoc {
 
   /** Partition alphaTab ; only : une seule piste (affichage, bien plus rapide). */
   score(AT, only = null) {
-    const { sounds: _s, ...d } = this.d, T = only === null ? d.tracks : [d.tracks[only]];
+    const { sounds: _s, page: _p, ...d } = this.d, T = only === null ? d.tracks : [d.tracks[only]];
     // les liens par numéro (liaisons, coulés) ne sont gardés que si les deux notes existent encore
     const tracks = T.map((t) => {
       const ids = new Set(); for (const s of t.staves) for (const b of s.bars) for (const v of b.voices) for (const q of v.beats) for (const n of q.notes || []) ids.add(n.id);
