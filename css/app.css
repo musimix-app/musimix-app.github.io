@@ -3268,6 +3268,14 @@ dialog.fx-dialog[open] { display: flex; }
 .te-d { min-height: 56px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--ink); font-weight: 600; font-size: 14px; padding: 4px 6px; }
 .te-d.on { background: var(--playhead); border-color: transparent; color: #1a1200; }
 .te-track { max-width: 190px; }
+.te-kinds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.te-kinds label { position: relative; }
+.te-kinds label.more { display: none; }
+.te-kinds.all label.more { display: block; }
+.te-kinds input { position: absolute; opacity: 0; inset: 0; }
+.te-kinds span { display: grid; place-items: center; min-height: 42px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 12px; font-weight: 600; font-size: 14.5px; color: var(--ink); cursor: pointer; }
+.te-kinds input:checked + span { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.te-kinds input:focus-visible + span { outline: 2px solid #2f6fc4; outline-offset: 2px; }
 .te-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .te-keys { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 7px; }
 .te-keys kbd { display: inline-block; min-width: 116px; font: 600 13px var(--font-ui); }

@@ -168,10 +168,12 @@ export class TabDoc {
   // ───────────────────────── modification
   /** Une modification annulable. fn peut lever EditError : rien ne change alors. */
   edit(fn) {
+    if (this._in) return fn() !== false; // action faite de plusieurs autres : une seule étape à annuler
     const d = this.d, cur = { ...this.cur }, sel = this.sel;
     this.d = { ...d, masterbars: [...d.masterbars], tracks: [...d.tracks] };
     let r;
-    try { r = fn(); } catch (e) { this.d = d; this.cur = cur; this.sel = sel; throw e; }
+    this._in = true;
+    try { r = fn(); } catch (e) { this.d = d; this.cur = cur; this.sel = sel; throw e; } finally { this._in = false; }
     if (r === false) { this.d = d; this.cur = cur; return false; }
     this.past.push({ d, cur }); if (this.past.length > 300) this.past.shift();
     this.next = []; this.rev++; this.clamp(); return true;
@@ -481,6 +483,48 @@ export class TabDoc {
     const T = this.tuning().map((q) => q + (this.staff().capo || 0)), F = fingering(pitches, T, this.hand());
     if (!F) throw new EditError('Cette note ou cet accord ne se joue pas sur ce manche');
     return this.edit(() => { const v = this.ownVoice(), x = v.beats[this.cur.i]; this.shape(v, dur, dots); x.dynamics = this.dyn(x); x.notes = F.map(([s, f]) => ({ id: this.uid(), string: s, fret: f, dynamics: x.dynamics })); this.cur.s = F[F.length - 1][0]; });
+  }
+  /** Touche du piano à l'écran, sur un instrument à cordes : ajoute la note là où la main est, ou l'enlève si elle y est. */
+  putKey(m, dur, dots = 0) {
+    if (this.kind() === 'notes') return this.putPitch(m, dur, dots);
+    const N = this.beat()?.notes || [], old = N.find((n) => this.pitch(n) === m);
+    if (old) return this.putFret(old.string, old.fret, dur, dots);
+    const T = this.tuning(), cap = this.staff().capo || 0, h = this.hand(), used = new Set(N.map((n) => n.string)), F = N.map((n) => n.fret).filter((f) => f > 0);
+    const L = T.map((q, k) => ({ s: T.length - k, f: m - q - cap })).filter((x) => x.f >= 0 && x.f <= 24);
+    if (!L.length) throw new EditError('Cette note n’existe pas sur ce manche');
+    // une corde libre à portée de main ; sinon tout l'accord est redoigté
+    const ok = L.filter((x) => !used.has(x.s) && (!x.f || !F.length || Math.max(x.f, ...F) - Math.min(x.f, ...F) <= 4)).sort((a, b) => (a.f ? Math.abs(a.f - h) : 1) - (b.f ? Math.abs(b.f - h) : 1))[0];
+    if (ok) return this.putFret(ok.s, ok.f, dur, dots);
+    return this.playIn([...N.map((n) => this.pitch(n)), m].sort((a, b) => a - b), dur, dots);
+  }
+  pitchOn(n, t, st) { const S = this.track(t).staves[st], T = S.stringtuning?.tunings || []; return (n.string > 0 && T.length ? T[T.length - n.string] + n.fret + (S.capo || 0) : (n.octave || 0) * 12 + (n.tone || 0)) - (S.transpositionpitch || 0); }
+  /** Copie toute la piste du curseur sur une nouvelle piste d'un autre instrument, par la hauteur ; piano : partagé entre les deux mains. */
+  rewriteAs(AT, kind, name) {
+    const src = this.cur.t, k = KINDS.find((x) => x.id === kind);
+    if (this.isDrums(src) || k.drums) throw new EditError('Une batterie ne peut pas être réécrite pour un autre instrument (ni l’inverse)');
+    const from = this.track(src).staves.map((s, st) => s.bars.map((b) => b.voices.map((v) => v.beats.map((x) => ({ x, P: (x.notes || []).map((n) => this.pitchOn(n, src, st)) })))));
+    return this.edit(() => {
+      this.addTrack(AT, kind, name);
+      const t = this.cur.t, T = this.d.tracks[t], two = T.staves.length > 1, strings = this.kind(t) === 'strings', tun = strings ? this.tuning(t) : null;
+      T.staves.forEach((S, st) => {
+        const use = two && from.length > 1 ? [from[st]] : from; // piano vers piano : chaque main reste à sa place
+        S.bars = S.bars.map((bar, b) => {
+          const all = use.flatMap((stf) => stf[b]).filter((v, i) => i === 0 || v.some((q) => !q.x.isempty)).slice(0, 4);
+          const V = all.map((v) => ({ id: this.uid(), beats: v.map(({ x, P }) => {
+            const y = structuredClone({ ...x, notes: [], automations: [], chordid: null }); y.id = this.uid();
+            let L = P.map((p, i) => ({ p, n: x.notes[i] })); if (two && from.length === 1) L = L.filter((q) => (st ? q.p < 60 : q.p >= 60));
+            const F = strings && L.length ? fingering(L.map((q) => q.p), tun, 3) : null;
+            y.notes = L.flatMap(({ p, n }) => { const m = { ...unlink(structuredClone(n)), id: this.uid(), istiedestination: !!n.istiedestination }; for (const f of ['bendtype', 'slideintype', 'slideouttype', 'harmonictype']) if (!strings) delete m[f]; if (!strings) { delete m.bendpoints; delete m.string; delete m.fret; const w = p + (S.transpositionpitch || 0); m.octave = Math.floor(w / 12); m.tone = w % 12; return w >= 0 && w < 128 ? [m] : []; } const f = F?.find(([s, q]) => tun[tun.length - s] + q === p); if (!f) return []; delete m.octave; delete m.tone; return [{ ...m, string: f[0], fret: f[1] }]; });
+            return y;
+          }) }));
+          const keep = bar.voices[0].beats[0].automations; V[0].beats[0].automations = keep; V[0].beats[0].isempty = false;
+          return { ...bar, voices: V };
+        });
+        const N = Math.max(...S.bars.map((x) => x.voices.length));
+        S.bars = S.bars.map((y) => (y.voices.length < N ? { ...y, voices: [...y.voices, ...Array.from({ length: N - y.voices.length }, () => ({ id: this.uid(), beats: [{ ...rest(1), id: this.uid(), isempty: true }] }))] } : y));
+      });
+      return true;
+    });
   }
   /** Case autour de laquelle la main se trouve (dernières notes frettées). */
   hand() { const L = []; let p = [this.cur.b, this.cur.i], k = 0; while (p && L.length < 4 && k++ < 24) { for (const n of this.beats(p[0])[p[1]]?.notes || []) if (n.fret > 0) L.push(n.fret); p = this.prevOf(p[0], p[1]); } return L.length ? L.reduce((a, b) => a + b, 0) / L.length : 2; }

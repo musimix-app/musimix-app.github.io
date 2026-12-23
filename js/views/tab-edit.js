@@ -34,7 +34,7 @@ const PAL = {
   play: ['Jeu', [['dyns', '', 'Nuance : du plus doux (ppp) au plus fort (fff)', 'snd'], ['x-cresc', 'Crescendo', 'De plus en plus fort (sélectionne le passage)', 'snd'], ['x-decresc', 'Decrescendo', 'De moins en moins fort', 'snd'], ['x-accent', 'Accent >', 'Accentuée', 'snd'], ['x-heavy', 'Accent fort ^', 'Très accentuée', 'snd'], ['x-stac', 'Staccato', 'Note courte', 'sn'], ['x-tenuto', 'Tenuto', 'Note bien tenue', 'sn'], ['x-down', 'Médiator ↓', 'Coup vers le bas', 's'], ['x-up', 'Médiator ↑', 'Coup vers le haut', 's'], ['brushes', 'Balayage ▾', 'Accord balayé ou arpégé', 'sn'], ['barres', 'Barré ▾', 'Barré ou demi-barré, trouvé tout seul ou choisi', 's'], ['fingers', 'Doigté ▾', 'Doigt main gauche ou droite', 'sn'], ['ferm', 'Point d’orgue', 'Note tenue librement', 'snd'], ['octs', '8va ▾', 'Écrire une octave plus haut ou plus bas', 'sn'], ['fades', 'Fondu ▾', 'Volume : entrée, sortie, swell', 's'], ['wahs', 'Wah ▾', 'Pédale wah ouverte ou fermée', 's'], ['x-golpe', 'Golpe', 'Frapper la caisse (flamenco)', 's'], ['x-deadslap', 'Frappe étouffée', 'Toutes les cordes étouffées', 's']]],
   bar: ['Mesure', [['bar+', '+ Mesure', 'Ajouter une mesure après', 'snd'], ['barm', '', 'Copier, répéter, vider, supprimer…', 'snd'], ['sigs', '', 'Signature', 'snd'], ['tempo', '', 'Tempo à partir d’ici', 'snd'], ['ramp', 'Tempo progressif…', 'Accélérer ou ralentir sur les mesures sélectionnées', 'snd'], ['keys', 'Armure ▾', 'Tonalité écrite à la clé', 'sn'], ['clefs', 'Clé ▾', 'Clé de cette portée', 'n'], ['reps', 'Reprise ▾', 'Barres de reprise', 'snd'], ['alts', 'Fins 1, 2 ▾', 'Fins différentes selon le passage', 'snd'], ['part', 'Partie…', 'Nom : Couplet, Refrain, Solo…', 'snd'], ['swings', 'Swing ▾', 'Croches ternaires, pointées…', 'snd'], ['jumps', 'Sauts ▾', 'Coda, segno, D.C., Fine', 'snd'], ['dbl', 'Double barre', 'Double barre à la fin de la mesure', 'snd'], ['pick', 'Levée', 'Mesure incomplète du début', 'snd'], ['free', 'Temps libre', 'Mesure sans pulsation', 'snd'], ['brk', 'Aller à la ligne', 'Passer à la ligne après cette mesure (ou recoller les deux lignes)', 'snd'], ['rows', 'Mise en page ▾', 'Nombre de mesures par ligne', 'snd'], ['wids', 'Largeurs ▾', 'Largeur de chaque mesure, à la main ou automatique', 'snd'], ['fix', 'Vérifier', 'Compléter les mesures qui ne font pas le compte', 'snd']]],
   edit: ['Édition', [['pickb', 'Sélection', 'Toucher la première puis la dernière note (ou glisser à la souris)', 'snd'], ['copy', 'Copier', 'Copier la sélection ou le temps (Ctrl+C)', 'snd'], ['cutb', 'Couper', 'Couper (Ctrl+X)', 'snd'], ['paste', 'Coller', 'Coller ici, même sur un autre instrument (Ctrl+V)', 'snd'], ['ins', 'Insérer', 'Insérer un silence, la suite se décale (Inser)', 'snd'], ['rem', 'Retirer', 'Retirer le temps, la suite avance (Ctrl+Suppr)', 'snd'], ['t+1', '+ ½ ton', 'Monter d’un demi-ton (Maj+↑)', 'sn'], ['t-1', '− ½ ton', 'Baisser d’un demi-ton (Maj+↓)', 'sn'], ['t+12', '+ octave', 'Monter d’une octave', 'sn'], ['t-12', '− octave', 'Baisser d’une octave', 'sn'], ['s+', 'Corde ↑', 'Même note, corde plus aiguë (Alt+↑)', 's'], ['s-', 'Corde ↓', 'Même note, corde plus grave (Alt+↓)', 's'], ['chord', 'Accord…', 'Nom et diagramme d’accord (A)', 'sn'], ['words', 'Paroles…', 'Une syllabe par note', 'snd'], ['scale', 'Gamme…', 'Afficher une gamme sur le manche, ou trouver celle du passage', 'sn'], ['x-text', 'Texte…', 'Texte au-dessus de la note', 'snd']]],
-  track: ['Piste', [['tr+', '+ Piste ▾', 'Ajouter un instrument', 'snd'], ['mixer', 'Mixage…', 'Son, volume, panoramique, couper, seul', 'snd'], ['tuning', 'Accordage…', 'Accordage et capo', 's'], ['trname', 'Renommer…', 'Nom de la piste', 'snd'], ['trcopy', 'Dupliquer', 'Copier la piste entière', 'snd'], ['trup', 'Monter', 'Déplacer la piste vers le haut', 'snd'], ['trdown', 'Descendre', 'Déplacer la piste vers le bas', 'snd'], ['trdel', 'Supprimer', 'Supprimer la piste', 'snd'], ['allt', 'Toutes les pistes', 'Afficher la partition complète', 'snd'], ['over', 'Vue d’ensemble', 'Toutes les mesures de toutes les pistes en miniature', 'snd']]],
+  track: ['Piste', [['tr+', '+ Piste ▾', 'Ajouter un instrument', 'snd'], ['mixer', 'Mixage…', 'Son, volume, panoramique, couper, seul', 'snd'], ['rew', 'Réécrire pour ▾', 'Copier cette piste pour un autre instrument (guitare → piano…)', 'sn'], ['tuning', 'Accordage…', 'Accordage et capo', 's'], ['trname', 'Renommer…', 'Nom de la piste', 'snd'], ['trcopy', 'Dupliquer', 'Copier la piste entière', 'snd'], ['trup', 'Monter', 'Déplacer la piste vers le haut', 'snd'], ['trdown', 'Descendre', 'Déplacer la piste vers le bas', 'snd'], ['trdel', 'Supprimer', 'Supprimer la piste', 'snd'], ['allt', 'Toutes les pistes', 'Afficher la partition complète', 'snd'], ['over', 'Vue d’ensemble', 'Toutes les mesures de toutes les pistes en miniature', 'snd']]],
   hear: ['Lecture', [['speeds', '', 'Vitesse d’écoute', 'snd'], ['metro', 'Métronome', 'Clic pendant l’écoute (M)', 'snd'], ['count', 'Décompte', 'Une mesure de clics avant de partir', 'snd'], ['loop', 'Boucle', 'Répéter la sélection, ou tout le morceau', 'snd'], ['midi', 'Clavier MIDI', 'Écrire en jouant sur un piano ou une batterie branchés', 'snd'], ['exps', 'Exporter ▾', 'Guitar Pro, MIDI ou audio', 'snd']]],
 };
 
@@ -44,13 +44,16 @@ function glyph(d) {
   return `<svg viewBox="0 0 20 30" aria-hidden="true"><ellipse cx="7.5" cy="24" rx="5" ry="3.6" transform="rotate(-20 7.5 24)" ${open ? 'fill="none" stroke="currentColor" stroke-width="2"' : 'fill="currentColor"'}/>${d > 1 ? '<path d="M12 22.5V4" stroke="currentColor" stroke-width="1.7"/>' : ''}${Array.from({ length: flags }, (_, k) => `<path d="M12 ${4 + k * 4.2}c1 4 6 4 5 8" fill="none" stroke="currentColor" stroke-width="1.8"/>`).join('')}</svg>`;
 }
 
+/** Instruments proposés d'abord. */
+const FIRST = ['steel', 'piano', 'bass', 'drums', 'voice', 'dist'];
+
 /** Boîte « Nouvelle tablature » ; retourne la fiche créée, ou null. */
 export async function newTab() {
   const { done } = dialog(`<form class="dlg te-new"><h2>Nouvelle tablature</h2><label class="field">Titre<input type="text" name="t" required placeholder="Mon riff"></label><label class="field">Artiste<input type="text" name="a"></label>
-    <label class="field">Instrument<select name="k">${KINDS.map((k) => `<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select></label>
+    <div class="field"><span>Instrument</span><div class="te-kinds" role="radiogroup" aria-label="Instrument">${[...FIRST.map((id) => KINDS.find((k) => k.id === id)), ...KINDS.filter((k) => !FIRST.includes(k.id))].map((k, i) => `<label${i >= FIRST.length ? ' class="more"' : ''}><input type="radio" name="k" value="${k.id}"${i ? '' : ' checked'}><span>${esc(k.name)}</span></label>`).join('')}<button type="button" class="btn small ghost" data-more>Autres instruments…</button></div></div>
     <div class="te-two"><label class="field">Tempo<input name="b" type="number" min="30" max="300" value="100" required></label><label class="field">Mesure<select name="s">${['4/4', '3/4', '2/4', '6/8', '12/8', '5/4', '7/8'].map((s) => `<option>${s}</option>`).join('')}</select></label></div>
     <p class="note">Tu pourras ajouter d’autres pistes ensuite.</p><div class="actions"><button type="button" class="btn ghost" data-close="">Annuler</button><button class="btn primary">Créer</button></div></form>`, {
-    onOpen: (d, close) => d.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; close({ title: f.t.value.trim(), artist: f.a.value.trim(), kind: f.k.value, tempo: +f.b.value, sig: f.s.value.split('/').map(Number) }); }) });
+    onOpen: (d, close) => { d.querySelector('[data-more]').addEventListener('click', (e) => { e.target.parentElement.classList.add('all'); e.target.remove(); }); d.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; close({ title: f.t.value.trim(), artist: f.a.value.trim(), kind: f.k.value, tempo: +f.b.value, sig: f.s.value.split('/').map(Number) }); }); } });
   const r = await done;
   if (!r?.title) return null;
   const AT = await loadAlphaTab(), doc = new TabDoc(blankScore(AT, r.kind, { title: r.title, artist: r.artist, tempo: r.tempo, num: r.sig[0], den: r.sig[1] }));
@@ -95,7 +98,7 @@ export class TabEditView {
     this.app.mount(el);
     this.$ = (k) => el.querySelector(`[data-r="${k}"]`);
     el.addEventListener('click', (e) => this.onClick(e));
-    this.$('track').addEventListener('change', (e) => this.setTrack(+e.target.value));
+    this.$('track').addEventListener('change', (e) => { const v = e.target.value; if (v.startsWith('new:')) { this.newTrack(v.slice(4)); return; } this.setTrack(+v); });
     this.$('ov').addEventListener('click', (e) => this.tapOver(e));
     document.addEventListener('keydown', this._key = (e) => this.onKey(e));
     document.addEventListener('visibilitychange', this._vis = () => { if (document.hidden) this.save(); });
@@ -139,6 +142,13 @@ export class TabEditView {
 
   get showAll() { return !!this._all; }
   profile() { const d = this.doc; return this.showAll ? 'Default' : d.kind() !== 'strings' ? 'Score' : this.p.layout === 'tab' ? 'Tab' : 'Default'; }
+
+  /** Nouvel instrument ; il remplace la piste de départ si rien n'y est encore écrit. */
+  newTrack(kind) {
+    const d = this.doc, k = KINDS.find((q) => q.id === kind), blank = d.d.tracks.length === 1 && d.d.tracks[0].staves.every((s) => s.bars.every((b) => b.voices.every((v) => v.beats.every((x) => !x.notes?.length)))); d.sel = null;
+    this.do((q) => q.edit(() => { q.addTrack(this.AT, kind, this.freeName(k.name)); if (blank) q.deleteTrack(0); return true; }));
+    toast(blank ? `Instrument : ${k.name}` : `${k.name} ajouté. Change d’instrument avec ce même menu.`, 3500);
+  }
 
   setTrack(t) {
     const d = this.doc; if (this.pl?.playing) this.pl.pause();
@@ -236,7 +246,7 @@ export class TabEditView {
 
   tools() {
     const d = this.doc, x = d.beat(), rest = !x?.notes?.length, kind = d.kind(), K = { strings: 's', notes: 'n', drums: 'd' }[kind], p = this.p, m = d.d.masterbars[d.cur.b];
-    this.$('track').innerHTML = d.d.tracks.map((t, i) => `<option value="${i}"${i === d.cur.t ? ' selected' : ''}>${esc(t.name?.trim() || `Piste ${i + 1}`)}</option>`).join('');
+    this.$('track').innerHTML = d.d.tracks.map((t, i) => `<option value="${i}"${i === d.cur.t ? ' selected' : ''}>${esc(t.name?.trim() || `Piste ${i + 1}`)}</option>`).join('') + `<optgroup label="Ajouter un instrument">${[...FIRST.slice(1, 2), 'steel', ...FIRST.slice(2), ...KINDS.map((k) => k.id).filter((k) => !FIRST.includes(k))].map((k) => `<option value="new:${k}">+ ${esc(KINDS.find((q) => q.id === k).name)}</option>`).join('')}</optgroup>`;
     this.el.querySelector('[data-a="undo"]').disabled = !d.past.length; this.el.querySelector('[data-a="redo"]').disabled = !d.next.length;
     this.$('zoom').textContent = `${Math.round(p.scale * 100)} %`;
     const cd = x && !rest && !x.gracetype ? x.duration : p.dur, dots = x && !rest ? x.dots || 0 : p.dots, tup = x?.tupletnumerator > 0;
@@ -246,6 +256,7 @@ export class TabEditView {
       + (n ? bt('unsel', `${n} temps sélectionné${n > 1 ? 's' : ''} ✕`, true, 'Quitter la sélection (Échap)', 'te-w') : '') + '<span class="te-sep"></span>'
       + DURS.map((k) => bt('d' + k, glyph(k), cd === k, DUR[k])).join('') + bt('dot', `<b class="te-dot">${dots === 2 ? '••' : '•'}</b>`, dots > 0, 'Pointée, puis doublement pointée (.)') + bt('tup', tup ? String(x.tupletnumerator) : '3', tup, 'Triolet (T)') + bt('tups', 'n ▾', false, 'Quintolet, sextolet…') + bt('rest', 'Silence', false, 'Silence, et passer à la suite (R)', 'te-w') + bt('del', icon('trash'), false, 'Effacer (Suppr)')
       + `<span class="te-sep"></span>${bt('auto', 'Avance auto', p.auto, 'Passer au temps suivant après chaque note posée', 'te-w')}<span class="te-vx">Voix</span>${[1, 2, 3, 4].map((k) => bt('v' + k, String(k), d.cur.v === k - 1, k === 1 ? 'Première voix (mélodie)' : `Voix ${k}, indépendante`)).join('')}`
+      + (kind === 'strings' ? `<span class="te-sep"></span>${bt('board', p.keys ? 'Manche' : 'Clavier de piano', false, p.keys ? 'Écrire avec le manche' : 'Écrire avec un clavier de piano', 'te-w')}` : '')
       + (d.track().staves.length > 1 ? d.track().staves.map((_, k) => bt('st' + k, k ? 'Main gauche' : 'Main droite', d.cur.st === k, k ? 'Portée du bas' : 'Portée du haut', 'te-w')).join('') : '');
     this.$('tabs').innerHTML = Object.entries(PAL).map(([k, [l]]) => `<button type="button" role="tab" aria-selected="${p.pal === k}" class="${p.pal === k ? 'on' : ''}" data-pal="${k}">${l}</button>`).join('');
     const dyn = DYN.find((q) => q[1] === (x?.dynamics ?? 5)), L = { dyns: `Nuance ${dyn ? dyn[0] : ''} ▾`, barm: `Mesure ${d.cur.b + 1} ▾`, sigs: `${m.timesignaturenumerator}/${m.timesignaturedenominator} ▾`, tempo: `♩ = ${d.tempoAt()}…`, speeds: `Vitesse ${Math.round(this.hp.speed * 100)} % ▾` };
@@ -258,10 +269,11 @@ export class TabEditView {
 
   /** Manche, clavier ou fûts, avec les notes du temps. */
   surface(kind, x) {
-    const d = this.doc, pad = this.$('pad'), key = `${kind}:${d.tuning().join()}:${kind === 'notes' ? d.cur.st : ''}`;
+    const d = this.doc, pad = this.$('pad'), guitar = kind === 'strings'; if (guitar && this.p.keys) kind = 'notes'; // clavier de piano pour un instrument à cordes
+    const key = `${kind}:${d.tuning().join()}:${kind === 'notes' ? d.cur.st : ''}`;
     if (this._pad !== key) {
       this._pad = key; pad.innerHTML = kind === 'drums' ? this.pads() : kind === 'strings' ? this.neck() : this.piano(); pad.scrollLeft = 0;
-      if (kind === 'notes') { const k = pad.querySelector(`[data-p="${d.staff().bars[0].clef === 3 ? 43 : 67}"]`); pad.scrollLeft = Math.max(0, k.offsetLeft - pad.clientWidth / 2); }
+      if (kind === 'notes') { const k = pad.querySelector(`[data-p="${guitar ? Math.min(...d.tuning()) + 12 : d.staff().bars[0].clef === 3 ? 43 : 67}"]`); pad.scrollLeft = Math.max(0, k.offsetLeft - pad.clientWidth / 2); }
     }
     if (kind === 'drums') { const on = new Set((x?.notes || []).map((q) => d.drumOf(q))); pad.querySelectorAll('[data-n]').forEach((b) => b.classList.toggle('on', on.has(+b.dataset.n))); return; }
     if (kind === 'notes') { const on = new Set((x?.notes || []).map((q) => d.pitch(q))); pad.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', on.has(+b.dataset.p)); b.classList.toggle('cur', on.has(+b.dataset.p) && +b.dataset.p === d.cur.p); }); this.paintScale(); return; }
@@ -403,7 +415,7 @@ export class TabEditView {
     if (!this.doc) { if (e.target.closest('[data-a="back"]')) this.app.go('#/tabs'); return; }
     const f = e.target.closest('.te-f'); if (f) { this.fret(+f.closest('[data-s]').dataset.s, +f.dataset.f); return; }
     const k = e.target.closest('.te-k');
-    if (k) { const d = this.doc, m = +k.dataset.p; d.sel = null; const had = d.beat()?.notes.some((n) => d.pitch(n) === m); this.do((q) => q.putPitch(m, this.p.dur, this.p.dots), { hear: had ? false : m, next: !had && this.p.auto }); return; }
+    if (k) { const d = this.doc, m = +k.dataset.p; d.sel = null; const had = d.beat()?.notes.some((n) => d.pitch(n) === m); this.do((q) => q.putKey(m, this.p.dur, this.p.dots), { hear: had ? false : d.kind() === 'strings' ? true : m, next: !had && this.p.auto }); return; }
     const dr = e.target.closest('.te-d'); if (dr) { this.drum(+dr.dataset.n); return; }
     const pl = e.target.closest('[data-pal]'); if (pl) { this.p.pal = pl.dataset.pal; setPref({ pal: this.p.pal }); this.$('pal').scrollLeft = 0; this.tools(); return; }
     const l = e.target.closest('[data-lay]');
@@ -519,7 +531,9 @@ export class TabEditView {
       's+': () => this.do((q) => q.moveString(1)), 's-': () => this.do((q) => q.moveString(-1)), chord: () => this.chordDialog(), words: () => this.lyricsDialog(),
       'x-text': async () => { const s = await this.ask('Texte', 'Au-dessus de la note', d.beat().text || '', { max: 60, empty: true }); if (s !== null) this.do((q) => q.text(s)); },
       // pistes
-      'tr+': () => this.menu(b, 'Nouvelle piste', KINDS.map((k) => ({ label: k.name, action: () => { d.sel = null; this.do((q) => q.addTrack(this.AT, k.id, this.freeName(k.name))); } }))),
+      'tr+': () => this.menu(b, 'Nouvelle piste', KINDS.map((k) => ({ label: k.name, action: () => this.newTrack(k.id) }))),
+      rew: () => this.menu(b, 'Réécrire pour…', KINDS.filter((k) => !k.drums).map((k) => ({ label: k.name, action: () => { d.sel = null; if (this.do((q) => q.rewriteAs(this.AT, k.id, this.freeName(k.name)))) toast(`Copié sur une nouvelle piste : ${k.name}`, 3000); } })), 'Copie toute cette piste pour un autre instrument'),
+      board: () => { this.p.keys = !this.p.keys; setPref({ keys: this.p.keys }); this.tools(); },
       mixer: () => this.mixer(), tuning: () => this.tuningDialog(d.cur.t), trcopy: () => this.do((q) => q.copyTrack(q.cur.t)), trup: () => this.do((q) => q.moveTrack(q.cur.t, -1)), trdown: () => this.do((q) => q.moveTrack(q.cur.t, 1)),
       trname: async () => { const s = await this.ask('Nom de la piste', '', d.track().name?.trim() || '', { max: 40 }); if (s) this.do((q) => q.renameTrack(q.cur.t, s)); },
       trdel: async () => { if (d.d.tracks.length < 2) { toast('Il faut garder au moins une piste'); return; } if (await confirmBox('Supprimer cette piste ?', `« ${d.track().name?.trim() || 'Piste'} » et toutes ses notes. Le bouton Annuler la remet.`, { ok: 'Supprimer', danger: true })) { d.sel = null; this.do((q) => q.deleteTrack(q.cur.t)); } },
