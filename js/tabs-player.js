@@ -76,6 +76,29 @@ function styleFx(c, snd, a, b) {
 const lower = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].t < t) lo = m + 1; else hi = m; } return lo; };
 
 /** Partition → { notes: [{ t, d, pitch, vel, tr, prog, drum, bends }], bars: [{ t, e, index, start }], beats: [{ t, one }], end } (secondes à vitesse normale). */
+/** Bruit du doigt sur la corde, pour une note étouffée. */
+const HISS = 0.3;
+
+/**
+ * alphaTab ne donne que des hauteurs et des durées : on retrouve ici la façon de jouer chaque note (art), pour lui donner son vrai son.
+ * 'dead' : corde étouffée ; 'palm' : palm mute (durée écrite rendue) ; 'ham' : hammer-on ou pull-off (sans attaque).
+ */
+function tagPlaying(score, bars, notes, sec) {
+  const W = new Map(); // « piste:hauteur » → [{ a, z, art, d }]
+  for (const m of bars) for (const t of score.tracks) for (const s of t.staves) {
+    if (s.isPercussion) continue;
+    for (const v of s.bars[m.index]?.voices || []) for (const b of v.beats) for (const n of b.notes) {
+      const art = n.isDead ? 'dead' : n.isPalmMute ? 'palm' : n.isHammerPullDestination ? 'ham' : ''; if (!art) continue;
+      const k = `${t.index}:${n.calculateRealValue(true, true)}`, a = m.start + b.playbackStart; (W.get(k) || W.set(k, []).get(k)).push({ a: sec(a), z: sec(a + b.playbackDuration), art });
+    }
+  }
+  if (W.size) for (const n of notes) {
+    if (n.drum) continue; let best = null;
+    for (const w of W.get(`${n.tr}:${n.pitch}`) || []) if (n.t > w.a - 0.02 && n.t < w.z - 0.005 && (!best || w.a > best.a)) best = w;
+    if (best) { n.art = best.art; if (n.art === 'palm') n.d = Math.max(n.d, (best.z - n.t) * 0.95); }
+  }
+}
+
 export function scoreEvents(AT, score) {
   const file = new AT.midi.MidiFile(), gen = new AT.midi.MidiFileGenerator(score, new AT.Settings(), new AT.midi.AlphaSynthMidiFileHandler(file, true));
   gen.generate();
@@ -105,6 +128,7 @@ export function scoreEvents(AT, score) {
   }
   notes.sort((a, b) => a.t - b.t);
   const bars = gen.tickLookup.masterBars.map((m) => ({ t: sec(m.start), e: sec(m.end), index: m.masterBar.index, start: m.start, end: m.end, mb: m.masterBar }));
+  tagPlaying(score, bars, notes, sec);
   const beats = [];
   for (const b of bars) {
     const step = (div * 4) / b.mb.timeSignatureDenominator;
@@ -283,11 +307,28 @@ export class TabPlayer extends EventTarget {
     while (this.segs.length > 2 && this.segs[1].ct < now - 1) this.segs.shift();
   }
 
+  /** Entrée d'une note étouffée, en palm mute ou liée : filtre et enveloppe de la corde sous la main. */
+  muted(n, dest, when) {
+    const c = this.ctx, bass = n.prog >= 32 && n.prog <= 39, g = c.createGain(), f = c.createBiquadFilter(); f.type = 'lowpass'; g.connect(f); f.connect(dest);
+    if (n.art === 'ham') { f.frequency.value = 20000; g.gain.setValueAtTime(0.25, when); g.gain.linearRampToValueAtTime(1, when + 0.018); return g; } // pas de coup de médiator
+    if (n.art === 'palm') {
+      // la main au chevalet : aigus coupés, corde qui s'éteint vite (un peu moins dans le grave)
+      f.frequency.setValueAtTime(bass ? 1100 : 2200, when); f.frequency.setTargetAtTime(bass ? 330 : 620, when, 0.035); f.Q.value = 0.9;
+      g.gain.setValueAtTime(1.35, when); g.gain.setTargetAtTime(0, when + 0.02, bass ? 0.13 : 0.1); return g;
+    }
+    // corde étouffée : un « tchac » presque sans hauteur
+    f.frequency.value = bass ? 620 : 1500; f.Q.value = 0.8; g.gain.setValueAtTime(1.9, when); g.gain.setTargetAtTime(0, when + 0.006, 0.014);
+    if (!this._hiss) { const b = this._hiss = c.createBuffer(1, Math.round(c.sampleRate * 0.12), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    const s = c.createBufferSource(), p = c.createBiquadFilter(), h = c.createGain(); s.buffer = this._hiss; p.type = 'bandpass'; p.frequency.value = bass ? 850 : 2100; p.Q.value = 0.9;
+    h.gain.setValueAtTime(HISS * (0.35 + 0.65 * n.vel), when); h.gain.setTargetAtTime(0, when + 0.004, 0.013); s.connect(p); p.connect(h); h.connect(dest); s.start(when); s.stop(when + 0.12);
+    return g;
+  }
+
   note(n, when, stop) {
     const c = this.ctx, bank = sharedBank(), snd = this.sound(n), inst = bank.get(bankId(snd)), dest = this.mix[n.tr]?.in;
     if (!inst?.zones?.length || !dest || when < c.currentTime - 0.05) return;
     when = Math.max(c.currentTime, when);
-    const v = inst.noteOn(c, dest, n.pitch, n.vel, when);
+    const v = inst.noteOn(c, n.art ? this.muted(n, dest, when) : dest, n.pitch, n.vel, when);
     // guitare saturée : enregistrée plus fort que les autres
     if (v && bankId(snd) === 'distguitar') { v.amp *= 0.6; v.g.gain.setValueAtTime(v.amp, when); }
     if (!v) return;
