@@ -9,6 +9,7 @@ import { scanLibraryLevels } from '../levels.js';
 import { keyName } from '../theory.js';
 import { setlistDuration, fmtLong, GAPS } from '../concert.js';
 import { explain } from '../audio-core.js';
+import { Folders } from '../lib-folders.js';
 
 export class LibraryView {
   constructor(app) { this.app = app; this.q = ''; this.sort = 'recent'; }
@@ -16,11 +17,13 @@ export class LibraryView {
   async open() {
     this.songs = await db.allSongs();
     this.sort = (await this.app.prefs()).librarySort || 'recent';
+    this.F = await Folders.load(); this.all = !!(await this.app.prefs()).libraryAll; this.picked = null;
+    const asked = /[?&]d=([^&]+)/.exec(location.hash)?.[1]; this.folder = this.F.get(asked || this.app.libFolder)?.id || null; this.setFolder(this.folder, false);
     const el = document.createElement('section');
     el.className = 'view';
     el.innerHTML = `
       <header class="topbar">
-        <a class="icon-btn lib-home" href="#/" aria-label="Accueil" title="Accueil">${icon('back')}</a>
+        <button class="icon-btn lib-home" data-act="up" aria-label="Retour" title="Retour">${icon('back')}</button>
         <div class="spacer"></div>
         <button class="icon-btn" data-act="refresh" aria-label="Actualiser" title="Actualiser (synchro et mise à jour)">${icon('sync')}</button>
         <button class="studio-pill sync-pill" data-act="sync" hidden>${icon('sync')}<span></span></button>
@@ -28,24 +31,26 @@ export class LibraryView {
       </header>
       <main class="library">
         <div class="lib-head">
-          <div><h1>Bibliothèque</h1><p data-r="count"></p></div>
+          <div><nav class="crumbs" data-r="crumbs" aria-label="Dossiers" hidden></nav><h1 data-r="h1">Bibliothèque</h1><p data-r="count"></p></div>
           <div class="spacer"></div>
           <button class="btn primary" data-act="import">${icon('plus')} Ajouter un morceau</button>
         </div>
         <div data-r="jobs"></div>
         <div data-r="takes"></div>
         <div data-r="content"></div>
-      </main>`;
+      </main>
+      <div class="pickbar" data-r="pick" hidden></div>`;
     this.el = el;
     this.app.mount(el);
     el.addEventListener('click', (e) => this.onClick(e));
     el.addEventListener('input', (e) => { if (e.target.matches('[data-r="q"]')) { this.q = e.target.value; this.renderList(); } });
+    this.wireDrag();
     this.renderStudio();
     this._st = () => this.renderStudio();
     this.app.studio.addEventListener('change', this._st);
     this.renderSync();
     this._sy = () => this.renderSync();
-    this._pull = async () => { this.songs = await db.allSongs(); this.render(); };
+    this._pull = async () => { this.songs = await db.allSongs(); this.F = await Folders.load(); if (!this.F.get(this.folder)) this.setFolder(null, false); this.render(); };
     this.app.sync.addEventListener('change', this._sy);
     this.app.sync.addEventListener('pulled', this._pull);
     // partages suivis (liens d'amis) : nouveaux morceaux et mises à jour, tout seuls
@@ -89,8 +94,11 @@ export class LibraryView {
   }
 
   render() {
-    const n = this.songs.length;
-    this.el.querySelector('[data-r="count"]').textContent = n ? `${n} morceau${n > 1 ? 'x' : ''}` : '';
+    const n = this.songs.length, F = this.F, cur = F.get(this.folder), here = cur ? F.count(cur.id, this.songs) : n;
+    this.el.querySelector('[data-r="count"]').textContent = n ? `${here} morceau${here > 1 ? 'x' : ''}` : '';
+    this.el.querySelector('[data-r="h1"]').textContent = cur?.name || 'Bibliothèque';
+    const cr = this.el.querySelector('[data-r="crumbs"]'); cr.hidden = !cur;
+    cr.innerHTML = cur ? [`<button data-dir="">Bibliothèque</button>`, ...F.path(cur.id).slice(0, -1).map((x) => `<button data-dir="${x.id}">${esc(x.name)}</button>`)].join('<i>›</i>') : '';
     const c = this.el.querySelector('[data-r="content"]');
     if (!n) {
       c.innerHTML = `<div class="empty">
@@ -109,6 +117,8 @@ export class LibraryView {
           <button data-sort="title" class="${this.sort === 'title' ? 'on' : ''}">Titre</button>
           <button data-sort="artist" class="${this.sort === 'artist' ? 'on' : ''}">Artiste</button>
         </div>
+        ${F.all().length && !cur ? `<div class="seg" role="tablist" aria-label="Afficher"><button data-all="" class="${this.all ? '' : 'on'}">Dossiers</button><button data-all="1" class="${this.all ? 'on' : ''}">Tout</button></div>` : ''}
+        <span class="dir-acts"><button class="btn" data-act="new-dir">${icon('folder')} Nouveau dossier</button><button class="icon-btn" data-act="dir-tools" aria-label="Ranger" title="Ranger les morceaux">${icon('more')}</button></span>
       </div>
       <div class="legend" aria-hidden="true">
         <span><span class="knobs"><i class="knob voice on"></i></span>paroles synchronisées</span>
@@ -123,11 +133,14 @@ export class LibraryView {
     const ul = this.el.querySelector('[data-r="list"]');
     if (!ul) return;
     const q = norm(this.q);
-    let list = this.songs.filter((s) => !q || norm(`${s.title} ${s.artist} ${s.doc?.lines?.map((l) => l.text || '').join(' ')}`).includes(q));
+    // une recherche regarde partout ; sinon, le contenu du dossier ouvert (à la racine : les morceaux pas rangés)
+    const F = this.F, flat = q || (this.all && !this.folder), dirs = flat ? (q ? F.all().filter((x) => norm(x.name).includes(q)) : []) : F.children(this.folder);
+    let list = (flat ? this.songs : F.songsIn(this.folder, this.songs)).filter((s) => !q || norm(`${s.title} ${s.artist} ${s.doc?.lines?.map((l) => l.text || '').join(' ')}`).includes(q));
     const cmp = { recent: (a, b) => (b.lastPlayedAt || b.createdAt) - (a.lastPlayedAt || a.createdAt), title: (a, b) => (a.title || '').localeCompare(b.title || '', 'fr'), artist: (a, b) => (a.artist || '').localeCompare(b.artist || '', 'fr') || (a.title || '').localeCompare(b.title || '', 'fr') }[this.sort];
     list.sort(cmp);
-    if (!list.length) { ul.innerHTML = `<li class="note" style="padding:20px 4px">Aucun morceau ne correspond à « ${esc(this.q)} ».</li>`; return; }
-    ul.innerHTML = list.map((s) => {
+    const dirRow = (x) => { const k = F.count(x.id, this.songs), sub = F.children(x.id).length; return `<li class="song-row dir-row" data-dir="${x.id}" tabindex="0" ${this.picked ? '' : 'draggable="true"'} aria-label="Dossier ${esc(x.name)}"><div class="t"><span class="dir-i">${icon('folder')}</span><div><b>${esc(x.name)}</b><span>${k ? `${k} morceau${k > 1 ? 'x' : ''}` : 'vide'}${sub ? ` · ${sub} dossier${sub > 1 ? 's' : ''}` : ''}${q && F.parentOf(x.id) ? ` · dans ${esc(F.label(F.parentOf(x.id)))}` : ''}</span></div></div><div class="meta"></div><button class="icon-btn more" data-act="dir-menu" aria-label="Actions pour le dossier ${esc(x.name)}">${icon('more')}</button></li>`; };
+    if (!list.length && !dirs.length) { ul.innerHTML = `<li class="note" style="padding:20px 4px">${q ? `Aucun morceau ne correspond à « ${esc(this.q)} ».` : 'Ce dossier est vide. Touche « Ajouter un morceau », ou range ici des morceaux de ta bibliothèque.'}${!q && this.folder ? '<br><button class="btn small" data-act="fill" style="margin-top:12px">Choisir des morceaux à ranger ici</button>' : ''}</li>`; return; }
+    ul.innerHTML = dirs.map(dirRow).join('') + list.map((s) => {
       const synced = s.doc?.lines?.some((l) => l.s != null && l.words?.length && !l.words[0].est) || s.doc?.lines?.some((l) => l.s != null);
       const chords = s.doc?.lines?.some((l) => l.chords?.length) || s.detectedChords?.length;
       const stems = s.stems.length > 1;
@@ -135,8 +148,9 @@ export class LibraryView {
       const k = songKey(s);
       const sep = sepInfo(s), nv = (s.sepVersions || []).length;
       const sepTag = sep ? ` <i class="sep-q sep-${sep.quality}" title="Séparation ${esc(sep.name)}${nv ? ` · ${nv} autre${nv > 1 ? 's' : ''} version${nv > 1 ? 's' : ''} gardée${nv > 1 ? 's' : ''} : ${(s.sepVersions || []).map((v) => SEP_NAMES[v.quality] || 'Studio').join(', ')}` : ''}">${esc(sep.name)}${nv ? ` +${nv}` : ''}</i>` : '';
-      return `<li class="song-row" data-id="${s.id}" tabindex="0" aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
-        <div class="t"><b>${esc(s.title || 'Sans titre')}</b><div class="tl"><span class="ar">${esc(s.artist || '—')}</span><span class="tags">${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${pst}</span></div></div>
+      const pk = this.picked?.has(s.id), where = flat && F.folderOf(s.id);
+      return `<li class="song-row${this.picked ? ' picking' : ''}${pk ? ' picked' : ''}" data-id="${s.id}" tabindex="0" ${this.picked ? `role="checkbox" aria-checked="${!!pk}"` : 'draggable="true"'} aria-label="${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}">
+        <div class="t"><b>${esc(s.title || 'Sans titre')}</b><div class="tl"><span class="ar">${esc(s.artist || '—')}${where ? ` · <span class="dir-tag">${icon('folder')}${esc(F.get(where).name)}</span>` : ''}</span><span class="tags">${s.shared ? ` <i class="shared-tag" title="Partagé par lien">partagé</i>` : s.sharedFrom ? ` <i class="shared-tag" title="Reçu d’un partage : se met à jour tout seul">reçu</i>` : ''}${sepTag}${pst}</span></div></div>
         <div class="meta">
           <span class="knobs" title="${[synced && 'Paroles synchronisées', chords && 'Accords', stems && 'Pistes séparées'].filter(Boolean).join(' · ') || 'Audio seul'}"><i class="knob voice ${synced ? 'on' : ''}"></i><i class="knob harmony ${chords ? 'on' : ''}"></i><i class="knob rhythm ${stems ? 'on' : ''}"></i></span>
           <span class="bpm">${s.bpm ? Math.round(s.bpm) + ' bpm' : ''}</span>
@@ -203,12 +217,22 @@ export class LibraryView {
   onClick(e) {
     const pb = e.target.closest('[data-prep]');
     if (pb) { e.stopPropagation(); this.app.go(`#/play/${pb.dataset.prep}?prep=1`); return; }
+    const allB = e.target.closest('[data-all]');
+    if (allB) { this.all = !!allB.dataset.all; this.app.setPref('libraryAll', this.all); this.render(); return; }
     const sortB = e.target.closest('[data-sort]');
     if (sortB) { this.sort = sortB.dataset.sort; this.app.setPref('librarySort', this.sort); this.render(); return; }
     const act = e.target.closest('[data-act]');
     if (act) {
       const a = act.dataset.act;
-      if (a === 'import') this.app.importDialog();
+      if (a === 'up') { if (this.picked) this.pick(null); else if (this.folder) this.setFolder(this.F.parentOf(this.folder)); else this.app.go('#/'); }
+      else if (a === 'new-dir') this.newFolder();
+      else if (a === 'dir-menu') { e.stopPropagation(); this.dirMenu(act, act.closest('[data-dir]').dataset.dir); }
+      else if (a === 'dir-tools') this.dirTools(act);
+      else if (a === 'fill') { const to = this.folder; this.pick(new Set(), to); }
+      else if (a === 'pick-ok') this.placePicked();
+      else if (a === 'pick-no') this.pick(null);
+      else if (a === 'pick-all') { this.el.querySelectorAll('.song-row[data-id]').forEach((r) => this.picked.add(r.dataset.id)); this.renderList(); this.renderPick(); }
+      else if (a === 'import') this.app.importDialog();
       else if (a === 'demo') this.app.loadDemo();
       else if (a === 'settings') this.app.go('#/settings');
       else if (a === 'tuner') import('../tuner.js').then((m) => m.tunerDialog(this.app));
@@ -224,8 +248,84 @@ export class LibraryView {
       else if (a === 'song-menu') { e.stopPropagation(); this.songMenu(act, act.closest('[data-id]').dataset.id); }
       return;
     }
+    const dir = e.target.closest('[data-dir]');
+    if (dir) { this.setFolder(dir.dataset.dir || null); return; }
     const row = e.target.closest('.song-row[data-id]');
+    if (row && this.picked) { const id = row.dataset.id; if (!this.picked.delete(id)) this.picked.add(id); const on = this.picked.has(id); row.classList.toggle('picked', on); row.setAttribute('aria-checked', String(on)); this.renderPick(); return; }
     if (row) this.app.go(`#/play/${row.dataset.id}`);
+  }
+
+  // ───────────────────────── dossiers
+  /** Ouvre un dossier (null : la bibliothèque). Gardé dans l'adresse, et au retour d'un morceau. */
+  setFolder(id, show = true) {
+    this.folder = this.app.libFolder = id || null; const h = id ? `#/biblio?d=${id}` : '#/biblio';
+    if (/^#\/biblio/.test(location.hash) && location.hash !== h) history.replaceState(history.state, '', h);
+    if (show) { this.q = ''; this.render(); window.scrollTo(0, 0); }
+  }
+  async keep(msg) { await this.F.save(); this.render(); this.renderPick(); if (msg) toast(msg, 3000); }
+  async newFolder(parent = this.folder) {
+    const name = await askName('Nouveau dossier', '', { label: parent ? `Nom (dans « ${this.F.get(parent).name} »)` : 'Nom' }); if (!name) return null;
+    this.F = await Folders.load(); const x = this.F.create(name, parent); if (!x) return null;
+    if (this.all && !this.folder) { this.all = false; this.app.setPref('libraryAll', false); }
+    await this.keep(`Dossier « ${x.name} » créé`); return x;
+  }
+  dirMenu(anchor, id) {
+    const F = this.F, x = F.get(id); if (!x) return;
+    openMenu(anchor, [
+      { icon: 'plus', label: 'Y ranger des morceaux…', action: () => { this.setFolder(null, false); this.pick(new Set(), id); } },
+      { icon: 'folder', label: 'Nouveau dossier à l’intérieur…', action: () => this.newFolder(id) },
+      { icon: 'edit', label: 'Renommer…', action: async () => { const n = await askName('Renommer le dossier', x.name); if (n && F.rename(id, n)) this.keep(); } },
+      F.all().length > 1 && { icon: 'next', label: 'Déplacer dans…', action: async () => { const to = await this.chooseFolder('Déplacer le dossier', { not: F.within(id), now: F.parentOf(id) }); if (to !== undefined && F.move(id, to)) this.keep('Dossier déplacé'); } },
+      { icon: 'list', label: 'En faire une setlist', action: async () => { const L = F.within(id).flatMap((k) => F.songsIn(k, this.songs)).map((s) => s.id); if (!L.length) { toast('Ce dossier est vide'); return; } const l = { id: uid(), name: x.name, songs: L, createdAt: Date.now() }; await db.putSetlist(l); this.app.go(`#/setlists/${l.id}`); } },
+      '-',
+      { icon: 'trash', label: 'Supprimer le dossier', danger: true, action: async () => { const k = F.count(id, this.songs); if (k && !(await confirmBox('Supprimer ce dossier ?', `« ${x.name} » disparaît, mais ses ${k > 1 ? `${k} morceaux restent` : 'morceaux restent'} dans ta bibliothèque.`, { ok: 'Supprimer le dossier', danger: true }))) return; const up = F.parentOf(id); F.remove(id, this.songs); if (this.folder === id) this.setFolder(up, false); this.keep('Dossier supprimé, morceaux gardés'); } },
+    ]);
+  }
+  dirTools(anchor) {
+    openMenu(anchor, [
+      { icon: 'check', label: 'Sélectionner plusieurs morceaux…', action: () => this.pick(new Set()) },
+      { icon: 'sparkle', label: 'Ranger tout seul par artiste…', action: () => this.byArtist() },
+    ]);
+  }
+  async byArtist() {
+    const M = this.F.plan(this.songs), n = [...M.values()].reduce((a, x) => a + x.length, 0), alone = this.F.songsIn(null, this.songs).length - n;
+    if (!n) { toast('Rien à ranger : tous les morceaux avec un artiste ont déjà un dossier', 4000); return; }
+    if (!(await confirmBox('Ranger par artiste ?', `${n} morceau${n > 1 ? 'x' : ''} pas encore rangé${n > 1 ? 's' : ''} ${n > 1 ? 'vont' : 'va'} dans ${M.size} dossier${M.size > 1 ? 's' : ''}, un par artiste. Ceux qui ont déjà un dossier ne bougent pas.${alone ? ` ${alone} sans artiste ${alone > 1 ? 'restent' : 'reste'} dans la bibliothèque.` : ''}`, { ok: 'Ranger' }))) return;
+    this.F = await Folders.load(); for (const [a, ids] of M) this.F.put(ids, this.F.create(a, null).id);
+    this.all = false; this.app.setPref('libraryAll', false); this.setFolder(null, false); this.keep(`${n} morceau${n > 1 ? 'x' : ''} rangé${n > 1 ? 's' : ''} par artiste`);
+  }
+  /** Choisit un dossier : identifiant, null (aucun) ou undefined (annulé). */
+  async chooseFolder(title, { not = [], now } = {}) {
+    const row = (id, name, depth, i) => `<button type="button" class="dir-pick${id === (now || '') ? ' on' : ''}" data-close="${id || 'root'}" style="padding-left:${14 + depth * 22}px">${icon(i)}<span>${esc(name)}</span>${id === (now || '') ? icon('check') : ''}</button>`;
+    const { done } = dialog(`<div class="dlg"><h2>${esc(title)}</h2><div class="dir-list">${row('', 'Aucun dossier (bibliothèque)', 0, 'list')}${this.F.tree().filter((x) => !not.includes(x.id)).map((x) => row(x.id, x.name, x.depth, 'folder')).join('')}</div><div class="actions"><button class="btn" data-close="new">${icon('plus')} Nouveau dossier</button><button class="btn ghost" data-close="">Annuler</button></div></div>`);
+    const r = await done; if (!r) return undefined; if (r === 'root') return null;
+    if (r === 'new') { const n = await askName('Nouveau dossier'); if (!n) return undefined; const x = this.F.create(n, null); return x ? x.id : undefined; }
+    return r;
+  }
+  async place(ids, to) {
+    if (to === undefined) to = await this.chooseFolder(ids.length > 1 ? `Ranger ${ids.length} morceaux dans…` : 'Ranger dans…', { now: ids.length === 1 ? this.F.folderOf(ids[0]) : undefined });
+    if (to === undefined) return false;
+    this.F.put(ids, to); this.picked = null; await this.keep(to ? `Rangé${ids.length > 1 ? 's' : ''} dans « ${this.F.get(to).name} »` : `Sorti${ids.length > 1 ? 's' : ''} du dossier`); return true;
+  }
+  /** Sélection de plusieurs morceaux ; to : dossier déjà choisi (on montre alors toute la bibliothèque). */
+  pick(set, to) {
+    if (!set && this._back) { this.all = this._back.all; this.setFolder(this._back.folder, false); this._back = null; }
+    this.picked = set; this.pickTo = set ? to : undefined;
+    if (set && to) { this._back = { all: this.all, folder: to }; this.folder = null; this.all = true; }
+    this.render(); this.renderPick();
+  }
+  async placePicked() { const ids = [...this.picked], to = this.pickTo; if (!ids.length) return; const back = this._back; if (await this.place(ids, to)) { this.pickTo = undefined; this._back = null; if (back) { this.all = back.all; this.setFolder(to); } this.renderPick(); } }
+  renderPick() {
+    const b = this.el.querySelector('[data-r="pick"]'), n = this.picked?.size || 0; b.hidden = !this.picked; this.el.classList.toggle('is-picking', !!this.picked); if (!this.picked) return;
+    b.innerHTML = `<span>${n ? `${n} choisi${n > 1 ? 's' : ''}` : 'Touche les morceaux'}</span><button class="btn small ghost" data-act="pick-all">Tous</button><button class="btn small ghost" data-act="pick-no">Annuler</button><button class="btn small primary" data-act="pick-ok" ${n ? '' : 'disabled'}>${this.pickTo ? `Ranger dans « ${esc(this.F.get(this.pickTo).name)} »` : 'Ranger dans…'}</button>`;
+  }
+  /** À la souris : glisser un morceau ou un dossier sur un dossier (ou sur le chemin, en haut). */
+  wireDrag() {
+    const T = 'application/x-musimix', el = this.el, over = (e) => e.dataTransfer?.types?.includes(T) && e.target.closest?.('[data-dir]');
+    el.addEventListener('dragstart', (e) => { const r = e.target.closest?.('.song-row'); if (!r) return; this._drag = r.dataset.id ? { song: r.dataset.id } : { dir: r.dataset.dir }; e.dataTransfer.setData(T, '1'); e.dataTransfer.effectAllowed = 'move'; r.classList.add('dragging'); });
+    el.addEventListener('dragend', () => { this._drag = null; el.querySelectorAll('.dragging, .over').forEach((x) => x.classList.remove('dragging', 'over')); });
+    el.addEventListener('dragover', (e) => { const d = over(e); el.querySelectorAll('.over').forEach((x) => x !== d && x.classList.remove('over')); if (d && d.dataset.dir !== this._drag?.dir) { e.preventDefault(); d.classList.add('over'); } });
+    el.addEventListener('drop', (e) => { const d = over(e), g = this._drag; if (!d || !g) return; e.preventDefault(); e.stopPropagation(); const to = d.dataset.dir || null; if (g.song) this.place([g.song], to); else if (g.dir !== to && this.F.move(g.dir, to)) this.keep('Dossier déplacé'); });
   }
 
   songMenu(anchor, id) {
@@ -238,6 +338,7 @@ export class LibraryView {
       { head: 'Finaliser et partager' },
       { icon: 'pdf', label: 'PDF / Imprimer', action: () => this.app.printSong(s) },
       this.app.isAdmin && { icon: 'mix', label: 'Exporter pour Zoom R20', action: () => this.app.zoomExport(s) },
+      { icon: 'folder', label: this.F.folderOf(id) ? `Changer de dossier (${this.F.get(this.F.folderOf(id)).name})…` : 'Ranger dans un dossier…', action: () => this.place([id]) },
       { icon: 'list', label: 'Ajouter à une setlist', action: () => this.app.addToSetlist(s) },
       { icon: 'plus', label: 'Faire une copie (ma version)…', action: () => this.app.copySong(s) },
       { icon: 'users', label: `Partager avec…${s.sharedWith && ((s.sharedWith.guests || s.sharedWith.people || []).length + (s.sharedWith.groups || []).length) ? ' (partagé)' : ''}`, action: () => this.app.shareWithDialog(s) },

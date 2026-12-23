@@ -464,6 +464,8 @@ export class Sync extends EventTarget {
       await db.set('syncTombs', tombs);
       if (chR) { await this.putSmall({ fileId: rComp?.id, name: 'compos.json', folder, appProperties: { kind: 'compos' }, data: JSON.stringify({ items: mI, tombs: mT }) }); n++; }
     } catch (e) { console.warn('[compos]', e); }
+    // ── dossiers de la bibliothèque
+    try { const { syncFolders } = await import('./lib-folders.js'); n += await syncFolders(this, API, folder, files); } catch (e) { if (e.status === 401) throw e; console.warn('[dossiers]', e); }
     // ── tablatures (fichiers Guitar Pro et autres)
     try { const { syncTabs } = await import('./tabs.js'); n += await syncTabs(this, API, folder, files); } catch (e) { if (e.status === 401) throw e; console.warn('[tablatures]', e); }
     // ── MusiMix Piano : progression, temps de pratique, essais (fusion entre appareils)

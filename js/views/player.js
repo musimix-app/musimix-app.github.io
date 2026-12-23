@@ -113,6 +113,7 @@ export class PlayerView {
     this.applyPartView(false);
     this.applyRail(); this.el.classList.toggle('hud-off', !this.hudOn());
     await this.loadAudio();
+    if (!this.song) return; // quitté pendant le chargement
     song.playCount = (song.playCount || 0) + 1;
     song.lastPlayedAt = Date.now();
     // simple statistique d'écoute : ne rend pas cette copie « plus récente » pour la synchro
@@ -1026,8 +1027,10 @@ export class PlayerView {
     this.engine.missing = missing;
     const dur0 = this.el.querySelector('[data-r="dur"]'); if (dur0 && s.duration) dur0.textContent = fmtTime(s.duration);
     try { const { appleEngine, playable } = await import('../apple-audio.js'); if (appleEngine()) stems = await playable(s.id, stems, (i, n) => toast(i < n ? `Préparation du son pour cet appareil : piste ${i + 1} sur ${n}… (la première fois seulement)` : 'Le son est prêt', i < n ? 60000 : 2000)); } catch (e) { console.warn('[iPhone]', e); }
+    if (this.song !== s) { this.engine.loading = false; return; } // morceau quitté pendant le chargement
     this.engine.setFxInfo({ key: songKey(s), bpm: s.bpm || null });
     await this.engine.load(stems, { duration: s.duration });
+    if (this.song !== s) return;
     this.engine.setFxInfo(this.fxInfo());
     // mesure des pistes encore inconnues (une fois), puis mixage sans les pistes vides
     ensureLevels(s).then((ch) => { if (ch && this.song === s) { db.putSong(s); this.renderMixer(); } }).catch(() => {});

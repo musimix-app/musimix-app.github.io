@@ -289,7 +289,7 @@ export class HomeView {
     const act = e.target.closest('[data-act]');
     if (!act) return;
     const a = act.dataset.act;
-    if (a === 'library') this.app.go('#/biblio');
+    if (a === 'library') { this.app.libFolder = null; this.app.go('#/biblio'); }
     else if (a === 'piano') location.href = 'piano.html';
     else if (a === 'compo') this.app.go('#/compo');
     else if (a === 'looper') this.app.go('#/looper');

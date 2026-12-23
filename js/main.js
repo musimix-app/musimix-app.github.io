@@ -425,6 +425,8 @@ class App extends EventTarget {
   }
 
   async handleFiles(files) {
+    const dossier = this.view instanceof LibraryView ? this.view.folder : null; // ajouté depuis un dossier : y reste
+    const ranger = async (L) => { if (!dossier || !L.length) return; const { Folders } = await import('./lib-folders.js'), F = await Folders.load(); if (F.get(dossier)) { F.put(L.map((x) => x.id), dossier); await F.save(); } };
     files = [...files];
     // une vidéo : on en extrait le son, qui se prépare ensuite comme n'importe quel morceau (séparation, accords, paroles)
     const vids = files.filter((f) => isVideoFile(f) && !/^audio\//.test(f.type || ''));
@@ -464,6 +466,7 @@ class App extends EventTarget {
     try {
       let lastMsg = 0;
       const { songs, audioOnly, extras } = await importFiles(files, (m, f) => { this.busy(null, m, f); if (Date.now() - lastMsg > 400) { lastMsg = Date.now(); toast(m, 4000); } }).finally(() => this.busy(false));
+      await ranger(songs);
       if (songs.length) {
         toast(songs.length === 1 ? `Ajouté : ${songs[0].title}` : `${songs.length} morceaux ajoutés`);
         if (songs.length === 1 && !audioOnly.length) { this.go(`#/play/${songs[0].id}`); return; }
@@ -476,7 +479,7 @@ class App extends EventTarget {
         for (const f of audioOnly) {
           const g = guessTitleArtist(f.name);
           let song = await importSingleAudio(f, { sheetText: audioOnly.length === 1 ? sheets.sheet : '', title: g.title, artist: g.artist });
-          added.push(song);
+          added.push(song); await ranger([song]);
           this.autoPrepare(song, { lrc: audioOnly.length === 1 ? sheets.lrc : '' });
         }
         toast(added.length === 1 ? `« ${added[0].title} » se prépare tout seul : tu peux faire autre chose en attendant` : `${added.length} morceaux ajoutés : ils se préparent l’un après l’autre`, 6000);

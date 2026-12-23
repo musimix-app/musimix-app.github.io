@@ -1,6 +1,6 @@
 // MusiMix — service worker : l'appli fonctionne hors ligne une fois ouverte.
 // Les morceaux sont stockés dans l'appareil (IndexedDB), pas dans ce cache.
-const VERSION = 'musimix-5.36.2';
+const VERSION = 'musimix-5.37.0';
 const SHELL = [
   './',
   'assets/fonts/Atkinson.ttf',
@@ -57,7 +57,7 @@ const SHELL = [
   'js/native-midi.js',
   'js/native-audio.js',
   'js/folders.js',
-  'js/access.js', 'js/install.js', 'js/apple-audio.js', 'js/midi-take.js', 'js/help.js',
+  'js/access.js', 'js/install.js', 'js/apple-audio.js', 'js/midi-take.js', 'js/lib-folders.js', 'js/help.js',
   'js/melody.js', 'js/learn.js', 'js/parts.js', 'js/tabs.js', 'js/tabs-convert.js', 'js/tabs-player.js', 'js/views/tabs.js', 'js/tab-edit.js', 'js/views/tab-edit.js', 'js/drums.js', 'js/views/drums.js', 'js/concert.js', 'js/accomp.js', 'js/views/journal.js',
   'js/ctc-core.js',
   'js/workers/ctc-worker.js',

@@ -150,6 +150,33 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
   padding: 14px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 0;
   transition: background .12s;
 }
+.dir-acts { display: inline-flex; align-items: center; gap: 4px; }
+@media (max-width: 480px) { .lib-tools .dir-acts .btn { padding: 0 12px; } }
+.dir-row .t { display: flex; align-items: center; gap: 14px; }
+.dir-row .t > div { min-width: 0; }
+.dir-i { flex: none; display: grid !important; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: color-mix(in srgb, var(--playhead) 18%, var(--surface)); color: var(--ink) !important; }
+.song-row.over, .crumbs button.over { background: color-mix(in srgb, var(--playhead) 24%, var(--surface)); }
+.song-row.dragging { opacity: .45; }
+.song-row.picking { grid-template-columns: 1fr auto; padding-left: 44px; position: relative; }
+.song-row.picking .more { display: none; }
+.song-row.picking::before { content: ''; position: absolute; left: 8px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 7px; border: 2px solid var(--ink-3); }
+.song-row.picked { background: color-mix(in srgb, var(--playhead) 13%, transparent); }
+.song-row.picked::before { background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/16px no-repeat; border-color: var(--ink); }
+.dir-tag { display: inline !important; }
+.dir-tag svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 0 0 6px -8px; color: var(--ink-3); }
+.crumbs[hidden] { display: none; }
+.crumbs button { border: 0; background: none; padding: 6px 8px; border-radius: 8px; color: var(--ink-2); font-weight: 600; font-size: 14.5px; }
+.pickbar { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 20px); padding: 10px 12px 10px 18px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 28px rgb(0 0 0 / .2); }
+.pickbar[hidden] { display: none; }
+.pickbar span { font-weight: 600; white-space: nowrap; margin-right: auto; }
+.pickbar .primary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-picking .library { padding-bottom: 110px; }
+.dir-list { display: grid; gap: 4px; max-height: 50vh; overflow: auto; margin-bottom: 14px; }
+.dir-pick { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 14px; border: 0; border-radius: 11px; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: left; }
+.dir-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-pick:hover, .dir-pick.on { background: var(--surface-2); }
+@media (max-width: 480px) { .pickbar { width: calc(100vw - 20px); gap: 4px; padding-left: 12px; } }
 .song-row:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
 .song-row .t { min-width: 0; }
 .song-row .t b { display: block; font: 600 19px/1.25 var(--font-display); font-variation-settings: 'opsz' 24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
