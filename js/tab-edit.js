@@ -69,6 +69,7 @@ const rest = (duration, dots = 0) => ({ notes: [], isempty: false, duration, dot
 const isRest = (b) => !b.notes?.length;
 const EMPTY = () => ({ beats: [{ ...rest(1), isempty: true }] });
 const used = (v) => v.beats.some((q) => !q.isempty);
+const plainRest = (b) => isRest(b) && !b.isempty && !b.gracetype && !(b.tupletnumerator > 0 && b.tupletdenominator > 0) && !b.text && !b.chordid && !b.lyrics?.length;
 const inTuplet = (b) => b.tupletnumerator > 0 && b.tupletdenominator > 0;
 const isGrace = (b) => !!b.gracetype;
 const rawTicks = (dur, dots) => { const t = dur > 0 ? (4 * Q) / dur : -dur * 4 * Q; return dots === 1 ? t * 1.5 : dots === 2 ? t * 1.75 : t; };
@@ -87,7 +88,7 @@ function fill(pos, n) {
   const out = [];
   while (n > 14) {
     const step = [3840, 1920, 960, 480, 240, 120, 60, 30, 15].find((s) => s <= n + EPS && Math.abs(pos / s - Math.round(pos / s)) < 0.01) || [3840, 1920, 960, 480, 240, 120, 60, 30, 15].find((s) => s <= n + EPS);
-    out.push(rest((4 * Q) / step)); pos += step; n -= step;
+    out.push({ ...rest((4 * Q) / step), soft: true }); pos += step; n -= step; // soft : silence de remplissage, que l'on peut regrouper
   }
   return out;
 }
@@ -175,6 +176,7 @@ export class TabDoc {
     this._in = true;
     try { r = fn(); } catch (e) { this.d = d; this.cur = cur; this.sel = sel; throw e; } finally { this._in = false; }
     if (r === false) { this.d = d; this.cur = cur; return false; }
+    this.clamp(); this.regroup();
     this.past.push({ d, cur }); if (this.past.length > 300) this.past.shift();
     this.next = []; this.rev++; this.clamp(); return true;
   }
@@ -219,7 +221,7 @@ export class TabDoc {
     let pos = 0; for (let k = 0; k < i; k++) pos += ticks(B[k], v, cap);
     const want = rawTicks(dur, dots);
     if (want > Math.min(max, total - pos) + EPS) throw new EditError('Pas la place : la mesure est trop courte pour cette durée ici');
-    Object.assign(x, { duration: dur, dots });
+    Object.assign(x, { duration: dur, dots }); delete x.soft;
     if (want < have - EPS) { B.splice(i + 1, 0, ...fill(pos + want, have - want)); return; }
     let need = want - have;
     while (need > EPS && B[i + 1]) {
@@ -295,13 +297,50 @@ export class TabDoc {
   /** Efface la note du curseur, tout le temps, ou la sélection. Une note d'ornement vidée disparaît. */
   erase(all = false) {
     const x = this.beat(), n = this.note();
-    if (this.sel) return this.edit(() => { this.eachBeat((q) => { q.notes = []; }); this.tidy(); });
-    if (!x || (isRest(x) && !isGrace(x))) return false;
+    if (this.sel) return this.edit(() => { this.eachBeat((q) => { q.notes = []; q.soft = true; }); this.tidy(); for (let b = this.sel.a[0], z = this.sel.z[0]; b <= z; b++) this.regroupBar(b, true); this.cur.b = this.sel.a[0]; this.cur.i = Math.min(this.sel.a[1], this.beats(this.cur.b).length - 1); this.sel = null; });
+    if (!x) return false;
+    // sur un silence : le regroupe avec ses voisins
+    if (isRest(x) && !isGrace(x)) { const B = this.beats(); let i = this.cur.i; while (i > 0 && plainRest(B[i - 1]) && plainRest(B[i])) i--; return this.edit(() => { this.cur.i = i; return this.regroupBar(this.cur.b, true); }); }
     return this.edit(() => {
       const v = this.ownVoice(), q = v.beats[this.cur.i];
-      q.notes = all || !n || this.isDrums() ? [] : q.notes.filter((m) => m.id !== n.id);
+      q.notes = all || !n || this.isDrums() ? [] : q.notes.filter((m) => m.id !== n.id); if (!q.notes.length) q.soft = true;
       if (isGrace(q) && !q.notes.length) v.beats.splice(this.cur.i, 1);
       this.tidy();
+    });
+  }
+  /** Regroupe les silences de remplissage voisins (jamais ceux écrits exprès) ; hard : tous. Une coupure reste au curseur. */
+  regroupBar(b, hard = false, at = this.cur) {
+    const { t, st, v: k } = at, S = this.d.tracks[t]?.staves[st], V = S?.bars[b]?.voices[k]; if (!V || V.beats.length < 2) return false;
+    const cap = this.cap(b, t), ok = (x) => plainRest(x) && (hard || x.soft), here = t === this.cur.t && st === this.cur.st && k === this.cur.v && b === this.cur.b; let p = 0, i = 0, hit = false, B = V.beats;
+    while (i < B.length) {
+      if (!ok(B[i])) { p += ticks(B[i], V, cap); i++; continue; }
+      let z = i, n = 0, c = null; for (; z < B.length && ok(B[z]); z++) { if (here && z === this.cur.i) c = n; n += ticks(B[z], V, cap); }
+      if (z - i > 1 && n > 14) {
+        const A = c ? fill(p, c) : [], N = [...A, ...fill(p + (c || 0), n - (c || 0))], one = i === 0 && z === B.length && N.length === 1;
+        if (N.length < z - i) {
+          N[0].automations = B[i].automations || []; N.forEach((x) => { x.id = this.uid(); if (hard) delete x.soft; }); if (one) N[0].duration = 1;
+          B = [...B.slice(0, i), ...N, ...B.slice(z)];
+          if (here) { if (c !== null) this.cur.i = i + A.length; else if (this.cur.i >= z) this.cur.i += N.length - (z - i); }
+          z = i + N.length; hit = true;
+        }
+      }
+      p += n; i = z;
+    }
+    if (!hit) return false;
+    const keep = this.cur.st; this.cur.st = st; const W = this.ownBar(t, b); this.cur.st = keep; W.voices[k].beats = B; return true;
+  }
+  /** Après chaque action : la mesure du curseur, et celle d'où il vient. */
+  regroup() { const c = this.cur, o = this._was; if (this.sel) return; if (o && (o.b !== c.b || o.t !== c.t || o.st !== c.st || o.v !== c.v) && o.b < this.count) this.regroupBar(o.b, false, o); this.regroupBar(c.b); this._was = { t: c.t, st: c.st, v: c.v, b: c.b }; }
+  /** Prolonge la note du curseur (ou la dernière avant lui) sur les silences qui la suivent. */
+  extend() {
+    const B = this.beats(); let i = this.cur.i; while (i >= 0 && isRest(B[i])) i--; if (i < 0 || inTuplet(B[i])) return false;
+    let z = i + 1; while (z < B.length && plainRest(B[z])) z++; if (z === i + 1) return false;
+    return this.edit(() => {
+      const v = this.ownVoice(), cap = this.cap(this.cur.b); let p = 0; for (let k = 0; k < i; k++) p += ticks(v.beats[k], v, cap);
+      let n = 0; for (let k = i; k < z; k++) n += ticks(v.beats[k], v, cap);
+      const x = v.beats[i], [d, o] = longest(n), L = Math.abs(rawTicks(d, o) - n) < 1 ? [rest(d, o)] : fill(p, n);
+      const out = L.map((r, k) => (k ? { ...rest(r.duration, r.dots), id: this.uid(), dynamics: x.dynamics, notes: this.isDrums() ? [] : x.notes.map((m) => ({ ...unlink(structuredClone(m)), id: this.uid(), istiedestination: true })) } : { ...x, duration: r.duration, dots: r.dots }));
+      v.beats.splice(i, z - i, ...out); this.cur.i = i; return true;
     });
   }
   /** Une deuxième voix sans note redevient vide. */
@@ -702,17 +741,19 @@ export class TabDoc {
   go(b, i, s) { Object.assign(this.cur, { b, i, ...(s ? { s } : {}) }); this.clamp(); }
   /** Avance d'un temps ; au bout de la dernière mesure, en ajoute une. */
   right(dur, dots) {
-    const c = this.cur; this.sel = null;
+    const c = this.cur, was = { ...c }; this.sel = null;
     // sur un long silence, avancer d'une durée d'écriture (comme si on posait un silence)
     if (dur && isRest(this.beat()) && !inTuplet(this.beat())) {
       const v = this.voice(), have = ticks(this.beat(), v, this.cap(c.b)), want = rawTicks(dur, dots);
-      if (want < have - EPS && v.beats.some((x) => !isRest(x)) ) this.edit(() => { this.shape(this.ownVoice(), dur, dots); });
+      if (want < have - EPS && v.beats.some((x) => !isRest(x)) ) { this.edit(() => { const w = this.ownVoice(); this.shape(w, dur, dots); w.beats[c.i].soft = true; if (c.i < w.beats.length - 1) c.i++; return true; }); return; }
     }
-    if (c.i < this.beats().length - 1) c.i++;
-    else if (c.b < this.count - 1) { c.b++; c.i = 0; }
+    if (c.i < this.beats().length - 1) { c.i++; this.left_(was); }
+    else if (c.b < this.count - 1) { c.b++; c.i = 0; this.left_(was); }
     else { this.insertBars(this.count, 1); c.b = this.count - 1; c.i = 0; }
   }
-  left() { const p = this.prevOf(); if (p) [this.cur.b, this.cur.i] = p; }
+  left() { const p = this.prevOf(), was = { ...this.cur }; if (p) { [this.cur.b, this.cur.i] = p; this.left_(was); } }
+  /** Le curseur quitte un endroit : les silences de remplissage qu'il coupait se regroupent. */
+  left_(was) { this.edit(() => this.regroupBar(was.b, false, was)); }
 
   // ───────────────────────── mesures
   blankBar(like) {
