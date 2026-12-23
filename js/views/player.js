@@ -3718,7 +3718,7 @@ export class PlayerView {
           { icon: 'users', label: `Ma partie : ${PARTS.find((x) => x[0] === this.part)?.[1] || 'Tout'}…`, action: () => this.action('part-menu', this.el.querySelector('[data-act="menu"]')) },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           { icon: 'rec', label: 'Prompteur pour la R20 (son coupé)', action: () => this.enterFullStage({ prompter: true }) },
-          this.app.isAdmin && { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
+          { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
           this.learn && { icon: 'lyrics', label: this.learn.bandOn ? '✓ Mélodie du chant' : 'Mélodie du chant', action: () => this.learn.toggleBand() },
           this.learn && { icon: 'sparkle', label: 'Ma tonalité de voix…', action: () => this.learn.voiceDialog() },
           this.learn && { icon: 'impro', label: this.learn.quiz?.on ? '✓ Quiz d’oreille (arrêter)' : 'Quiz d’oreille : deviner l’accord suivant', action: () => this.learn.toggleQuiz() },

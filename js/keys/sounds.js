@@ -148,6 +148,8 @@ export class SoundBank extends EventTarget {
   }
 }
 
+let noOgg = false; // vrai dès que le navigateur a refusé un son Ogg
+
 class Instrument {
   constructor(def) {
     this.def = def;
@@ -160,7 +162,9 @@ class Instrument {
   }
 
   async addPack(ctx, meta, buf) {
-    const dec = (o, l) => ctx.decodeAudioData(buf.slice(o, o + l));
+    // iPhone avant iOS 18.4 : l'Ogg n'est pas lu, MusiMix le décode lui-même
+    const own = async (o, l) => (await import('../apple-audio.js')).oggBuffer(ctx, buf.slice(o, o + l));
+    const dec = (o, l) => (noOgg ? own(o, l) : ctx.decodeAudioData(buf.slice(o, o + l)).catch(async (e) => { const b = await own(o, l).catch(() => null); if (!b) throw e; noOgg = true; return b; }));
     if (meta.gain) this.gain = meta.gain;
     if (meta.sustain != null) this.sustain = meta.sustain;
     if (meta.drums) this.drumMap = meta.drums;

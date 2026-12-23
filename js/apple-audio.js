@@ -43,6 +43,18 @@ export async function oggToWav(blob) {
   return new Blob([h.buffer, ...parts], { type: 'audio/wav' });
 }
 
+let one = null, line = Promise.resolve();
+/** Petit son Ogg Opus → AudioBuffer, sans l'aide du navigateur (un seul décodeur, chacun son tour). */
+export function oggBuffer(ctx, bytes) {
+  const job = line.then(async () => {
+    if (!one) { const { OggOpusDecoder } = await decoderLib(); one = new OggOpusDecoder(); }
+    await one.ready; const r = await one.decodeFile(new Uint8Array(bytes)); await one.reset();
+    if (!r.samplesDecoded) throw new Error('Son illisible');
+    const n = Math.min(2, r.channelData.length), b = ctx.createBuffer(n, r.samplesDecoded, 48000); for (let c = 0; c < n; c++) b.getChannelData(c).set(r.channelData[c].subarray(0, r.samplesDecoded)); return b;
+  });
+  line = job.catch(() => {}); return job;
+}
+
 /**
  * Pistes prêtes à lire sur cet appareil : [{ blob, … }] → mêmes pistes, Ogg remplacé par du WAV si besoin.
  * onStep(fait, total) : avancement. keys : identifiants des fichiers d'origine, pour les garder d'une fois sur l'autre.

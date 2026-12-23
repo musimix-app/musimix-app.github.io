@@ -85,6 +85,7 @@ with sync_playwright() as p:
     tex = pg.evaluate("import('/js/tabs-convert.js').then((m) => m.asciiToTex('HH|x-x-x-x-x-x-x-x-|\\nSD|----o-------o---|\\nBD|o-------o-------|'))")
     check('Tablatures : texte de batterie converti', 'percussion' in tex and tex.count('Snare (hit)') == 2)
 
+    pg.evaluate("localStorage.setItem('mmx-access', JSON.stringify({ role: 'admin' }))")
     pg.goto(URL + '/piano.html'); time.sleep(3)
     pg.evaluate("() => (document.getElementById('btn-free') || document.getElementById('btn-free2'))?.click()"); time.sleep(1.5)
     pg.click('#free [data-f="k2"]'); time.sleep(0.5)

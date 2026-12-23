@@ -7,8 +7,17 @@ import { db } from './db.js';
 import { mountSchool } from './keys/school.js';
 import { keepScreenOn } from './wakelock.js';
 import { explain } from './audio-core.js';
-// réservée à l'administrateur : un invité revient à l'accueil
-try { if (JSON.parse(localStorage.getItem('mmx-access') || '{}').role === 'guest') location.replace('./'); } catch { /* */ }
+// l'administrateur a tout ; un invité a la bibliothèque, le jeu libre et le clavier MIDI (sans le parcours, la formation musicale ni les progrès) ;
+// une personne sans accès vérifié (ou un invité hors ligne depuis plus de 7 jours) repasse par l'accueil, qui vérifie
+let st = {}; try { st = JSON.parse(localStorage.getItem('mmx-access') || '{}'); } catch { /* */ }
+const guest = st.role !== 'admin';
+if (st.role !== 'admin' && !(st.role === 'guest' && Date.now() - (st.checked || 0) < 7 * 24 * 3600 * 1000)) location.replace('./');
+if (guest) {
+  const $ = (id) => document.getElementById(id);
+  $('btn-start').textContent = 'Choisir un morceau'; $('btn-lib').hidden = $('btn-fm').hidden = true;
+  $('btn-school').title = 'Bibliothèque de morceaux'; $('btn-school').querySelector('span').textContent = 'Morceaux';
+  document.querySelector('.hero p').textContent = 'Branche ton piano ou ton clavier en USB, ouvre un morceau et suis les notes lumineuses. MusiMix compte les notes justes et les fausses, affiche la grille d’accords et les paroles, et joue le reste avec un vrai piano à queue.';
+}
 keepScreenOn();
 
 const app = mountKeys(document.getElementById('app'), { soundsBase: 'assets/sounds/' });
@@ -19,10 +28,10 @@ import('./swupdate.js').then(({ autoUpdate }) => autoUpdate({
   canReload: () => !app.isBusy?.(),
   notify: () => app.toast?.('Nouvelle version prête : elle s’installera à la prochaine pause.', 5000),
 }));
-const school = mountSchool(document.body, app);
+const school = mountSchool(document.body, app, { guest });
 window.mmxSchool = school;
 document.getElementById('btn-school').addEventListener('click', () => school.show());
-document.getElementById('btn-start').addEventListener('click', async () => { await app.audio(); school.show('path'); });
+document.getElementById('btn-start').addEventListener('click', async () => { await app.audio(); school.show(guest ? 'lib' : 'path'); });
 document.getElementById('btn-lib').addEventListener('click', () => school.show('lib'));
 document.getElementById('btn-fm').addEventListener('click', () => school.show('fm'));
 

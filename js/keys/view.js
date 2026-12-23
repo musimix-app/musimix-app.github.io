@@ -451,9 +451,9 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     if (lesson) {
       const r = lesson.onResult?.({ accuracy: a, wait: S.wait, rate: transport.rate, hit: s.hit, wrong: s.wrong, miss: s.miss }) || {};
       stars = r.newStars ?? stars;
-      const mineSong = lesson.lesson.mine;
+      const mineSong = lesson.lesson.mine || lesson.free;
       extra = `<p class="lesson-res">${mineSong ? (r.improved ? `Nouveau record : ${a} %` : `Ton record : ${r.best} %`) : stars >= 1 ? (r.improved ? 'Nouveau record — étape validée !' : 'Étape validée.') : 'Il faut 75 % pour valider cette étape.'}${!r.full && a >= 90 ? ' Pour la 3e étoile : à 100 % de vitesse, sans « Attendre ».' : ''}</p>`;
-      nextBtn = `<button class="btn ghost" data-act="school">${lesson.lesson.mine ? 'Mes morceaux' : 'Parcours'}</button>` + (r.next ? `<button class="btn primary" data-act="next">Étape suivante →</button>` : '');
+      nextBtn = `<button class="btn ghost" data-act="school">${lesson.schoolLabel || (lesson.lesson.mine ? 'Mes morceaux' : 'Parcours')}</button>` + (r.next ? `<button class="btn primary" data-act="next">Étape suivante →</button>` : '');
     }
     el.results.innerHTML = `
       <div class="card res">
@@ -769,7 +769,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     // à l'oreille : choix gardé ; la première fois, automatique s'il n'y a pas de clavier MIDI ou si l'entrée audio est allumée
     const ear = S.freeAudio ?? (!midi.devices.length || !!audioIn?.on);
     if (ear) { freeListen(true); if (!noteIn) audioNotes(true); }
-    else if (!midi.devices.length) toast('Joue avec ta P-95 (MIDI), les touches à l’écran, ou touche « Écouter le son » si le piano est branché en audio', 6000);
+    else if (!midi.devices.length) toast('Joue avec ton piano branché en MIDI, les touches à l’écran, ou touche « Écouter le son » si le piano est branché en audio', 6000);
   }
   function stopFree(toHome = false) {
     if (!free) return;
@@ -1021,7 +1021,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const body = {
       intro: `<h2>Caler mon clavier</h2>
         <p>Tu vas entendre <b>4 clics</b> pour prendre le tempo, puis joue <b>n’importe quelle touche</b> en même temps que chacun des <b>8 clics</b> suivants.</p>
-        <p class="muted small">Utilise le son que tu utilises pour jouer (celui de ta P-95 ou celui de l’appli). Le résultat règle le « décalage du clavier ».</p>
+        <p class="muted small">Utilise le son que tu utilises pour jouer (celui de ton piano ou celui de l’appli). Le résultat règle le « décalage du clavier ».</p>
         <div class="row"><button class="btn ghost" data-cal="close">Annuler</button><button class="btn primary" data-cal="go">Commencer</button></div>`,
       run: `<h2>Écoute… puis joue avec le clic</h2><div class="cal-dots">${dots}</div><p class="muted small cal-hint">Prépare-toi</p>`,
       result: `<h2>${data.ok ? 'Ton clavier est calé' : 'Résultat irrégulier'}</h2>
@@ -1222,7 +1222,7 @@ export function mountKeys(root, { soundsBase = 'sounds/' } = {}) {
     const devs = inDevices.length ? inDevices : [{ id: '', label: 'Entrée par défaut' }];
     const inMore = `
           <label>Entrée<select data-set="inDevice">${devs.map((d) => `<option value="${esc(d.id)}" ${d.id === (S.inDevice || audioIn?.deviceId || '') ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
-          <p class="muted small">Branche la sortie casque (Phones) de la P-95 sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
+          <p class="muted small">Branche la sortie casque (Phones) de ton piano sur l’entrée de la carte son, du Zoom R20 ou de la tablette. Avec un micro et des haut-parleurs, mets un casque, sinon ça siffle (larsen). Le son passe par l’appareil : il peut arriver avec un léger retard.</p>`;
     return `
       <h3>Toi et le guide</h3>
       ${row('guide', '#ffb52e', 'Guide (notes de la partition)', guideSub, 'hearMine', S.hearMine, 100, S.guideMute)}

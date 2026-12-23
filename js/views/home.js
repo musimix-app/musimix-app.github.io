@@ -7,7 +7,7 @@ import { explain } from '../audio-core.js';
 
 const TILES = [
   { act: 'library', icon: 'lyrics', t: 'Bibliothèque', d: 'Tes morceaux : paroles, accords et pistes séparées.', c: 'amber', big: true },
-  { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', c: 'piano', big: true },
+  { act: 'piano', icon: 'piano', t: 'Piano', d: 'Notes qui tombent, parcours et formation musicale.', dg: 'Notes qui tombent, clavier MIDI, morceaux prêts à jouer.', c: 'piano', big: true }, // ouvert aux invités sans l'école (23/12/2026),
   { act: 'looper', icon: 'infinity', t: 'Looper', d: 'Joue, superpose tes couches : MusiMix cale le tempo et t’accompagne.', c: 'looper', big: true },
   { act: 'harpe', icon: 'omnichord', t: 'Omnichord', d: 'Boutons d’accords, plaque à gratter, rythmes.', c: 'pink', big: true }, // ouvert à tous (07/12/2026)
   { act: 'tabs', icon: 'neck', t: 'Tablatures', d: 'Tes fichiers Guitar Pro, affichés et joués avec tous les instruments.', c: 'tabs' },
@@ -59,10 +59,10 @@ export class HomeView {
         <div data-r="resume"></div>
         <div data-r="studio-offer"></div>
         <nav class="home-grid" aria-label="Raccourcis">
-          ${ordered(TILES.filter((x) => !x.off && ((x.act !== 'piano' && !x.admin) || this.app.isAdmin))).map((x) => `
+          ${ordered(TILES.filter((x) => !x.off && (!x.admin || this.app.isAdmin))).map((x) => `
             <button class="home-tile c-${x.c}${x.big ? ' big' : ''}" data-act="${x.act}">
               <span class="ht-ico">${icon(x.icon)}</span>
-              <span class="ht-txt"><b>${x.t}</b><small>${x.d}</small>${x.act === 'library' ? '<em data-r="count"></em>' : ''}</span>
+              <span class="ht-txt"><b>${x.t}</b><small>${(!this.app.isAdmin && x.dg) || x.d}</small>${x.act === 'library' ? '<em data-r="count"></em>' : ''}</span>
               <span class="ht-go" aria-hidden="true">${icon('chev')}</span>
             </button>`).join('')}
         </nav>

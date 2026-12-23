@@ -21,7 +21,7 @@ const CAT_ICON = {
 
 const starsHtml = (n) => `<span class="st3">${[1, 2, 3].map((k) => `<i class="${k <= n ? 'on' : ''}">★</i>`).join('')}</span>`;
 
-export function mountSchool(root, app) {
+export function mountSchool(root, app, { guest = false } = {}) {
   const el = document.createElement('div');
   el.className = 'school';
   el.hidden = true;
@@ -38,10 +38,11 @@ export function mountSchool(root, app) {
     <div class="sc-body"></div>
     <div class="sc-drill" hidden></div>
     <input type="file" class="my-file" multiple hidden accept=".mid,.midi,.kar,.rmi,.synthesia,.xml,.zip">`;
+  if (guest) { el.querySelectorAll('.sc-tabs [data-t]:not([data-t="lib"])').forEach((b) => b.remove()); el.querySelector('[data-close]').setAttribute('aria-label', 'Fermer la bibliothèque'); }
   root.appendChild(el);
   const body = el.querySelector('.sc-body');
   const drillHost = el.querySelector('.sc-drill');
-  let tab = 'path', libFilter = 0, libQuery = '', fmCat = 'all', drillRun = null;
+  let tab = guest ? 'lib' : 'path', libFilter = 0, libQuery = '', fmCat = 'all', drillRun = null;
   let mine = [], mineErr = null, confirmDel = null;
   const myInput = el.querySelector('.my-file');
   async function refreshMine() {
@@ -52,6 +53,7 @@ export function mountSchool(root, app) {
 
   function show(t) {
     if (t) tab = t;
+    if (guest) tab = 'lib'; // invités : seulement la bibliothèque
     el.hidden = false;
     app.pause();
     el.querySelectorAll('.sc-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
@@ -120,7 +122,7 @@ export function mountSchool(root, app) {
         <div class="chips">${[[0, 'Tous']].concat(LEVELS.map((L) => [L.id, L.name])).filter(([id]) => !id || LIBRARY.some((l) => l.level === id)).map(([id, n]) => `<button class="chip ${libFilter === id ? 'on' : ''}" data-lf="${id}">${esc(n)}</button>`).join('')}</div>
       </div>
       ${libFilter ? '' : myHtml(P, q)}
-      ${libFilter ? '' : '<h3 class="lib-h">Morceaux de la méthode</h3>'}
+      ${libFilter ? '' : `<h3 class="lib-h">${guest ? 'Morceaux prêts à jouer' : 'Morceaux de la méthode'}</h3>`}
       <div class="lib-grid">${list.map((l) => {
         const r = P[l.id];
         return `<button class="song-card" data-lesson="${l.id}" style="--c:${LCOL[l.level - 1]}">
@@ -129,7 +131,7 @@ export function mountSchool(root, app) {
           <span class="sc-meta"><em>Niveau ${l.level} · ${esc(LEVELS[l.level - 1].name)}</em>${starsHtml(r?.stars || 0)}</span>
         </button>`;
       }).join('') || '<p class="muted">Aucun morceau ne correspond.</p>'}</div>
-      <p class="muted small lib-note">Les morceaux de la méthode sont du domaine public, arrangés pour l’apprentissage.</p>`;
+      <p class="muted small lib-note">${guest ? 'Ces morceaux' : 'Les morceaux de la méthode'} sont du domaine public, arrangés pour l’apprentissage.</p>`;
   }
   function myHtml(P, q) {
     const list = mine.filter((m) => !q || (m.title + ' ' + m.composer).toLowerCase().includes(q));
@@ -272,7 +274,7 @@ export function mountSchool(root, app) {
   // ── ouverture d'une leçon / d'un exercice
   async function openLesson(id) {
     const item = LESSONS.find((l) => l.id === id);
-    if (!item) return;
+    if (!item || (guest && !LIBRARY.includes(item))) return;
     hide();
     const P = loadProgress();
     const song = buildLesson(item);
@@ -282,16 +284,16 @@ export function mountSchool(root, app) {
       onResult: (r) => {
         const res = saveResult(item.id, r);
         const i = LESSONS.indexOf(item);
-        return { ...res, next: res.newStars >= 1 ? LESSONS[i + 1] : null };
+        return { ...res, next: !guest && res.newStars >= 1 ? LESSONS[i + 1] : null };
       },
       onNext: () => { const i = LESSONS.indexOf(item); if (LESSONS[i + 1]) openLesson(LESSONS[i + 1].id); },
-      onSchool: () => show('path'),
+      onSchool: () => show(guest ? 'lib' : 'path'), schoolLabel: guest ? 'Autres morceaux' : null, free: guest,
     });
   }
 
   function openDrill(id) {
     const d = DRILLS.find((x) => x.id === id);
-    if (!d) return;
+    if (!d || guest) return;
     drillHost.hidden = false;
     drillRun?.stop();
     drillRun = runDrill(drillHost, d, {
