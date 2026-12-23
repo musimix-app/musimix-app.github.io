@@ -35,7 +35,7 @@ const PAL = {
   bar: ['Mesure', [['bar+', '+ Mesure', 'Ajouter une mesure après', 'snd'], ['barm', '', 'Copier, répéter, vider, supprimer…', 'snd'], ['sigs', '', 'Signature', 'snd'], ['tempo', '', 'Tempo à partir d’ici', 'snd'], ['ramp', 'Tempo progressif…', 'Accélérer ou ralentir sur les mesures sélectionnées', 'snd'], ['keys', 'Armure ▾', 'Tonalité écrite à la clé', 'sn'], ['clefs', 'Clé ▾', 'Clé de cette portée', 'n'], ['reps', 'Reprise ▾', 'Barres de reprise', 'snd'], ['alts', 'Fins 1, 2 ▾', 'Fins différentes selon le passage', 'snd'], ['part', 'Partie…', 'Nom : Couplet, Refrain, Solo…', 'snd'], ['swings', 'Swing ▾', 'Croches ternaires, pointées…', 'snd'], ['jumps', 'Sauts ▾', 'Coda, segno, D.C., Fine', 'snd'], ['dbl', 'Double barre', 'Double barre à la fin de la mesure', 'snd'], ['pick', 'Levée', 'Mesure incomplète du début', 'snd'], ['free', 'Temps libre', 'Mesure sans pulsation', 'snd'], ['brk', 'Aller à la ligne', 'Passer à la ligne après cette mesure (ou recoller les deux lignes)', 'snd'], ['rows', 'Mise en page ▾', 'Nombre de mesures par ligne', 'snd'], ['wids', 'Largeurs ▾', 'Largeur de chaque mesure, à la main ou automatique', 'snd'], ['fix', 'Vérifier', 'Compléter les mesures qui ne font pas le compte', 'snd']]],
   edit: ['Édition', [['pickb', 'Sélection', 'Toucher la première puis la dernière note (ou glisser à la souris)', 'snd'], ['copy', 'Copier', 'Copier la sélection ou le temps (Ctrl+C)', 'snd'], ['cutb', 'Couper', 'Couper (Ctrl+X)', 'snd'], ['paste', 'Coller', 'Coller ici, même sur un autre instrument (Ctrl+V)', 'snd'], ['ins', 'Insérer', 'Insérer un silence, la suite se décale (Inser)', 'snd'], ['rem', 'Retirer', 'Retirer le temps, la suite avance (Ctrl+Suppr)', 'snd'], ['t+1', '+ ½ ton', 'Monter d’un demi-ton (Maj+↑)', 'sn'], ['t-1', '− ½ ton', 'Baisser d’un demi-ton (Maj+↓)', 'sn'], ['t+12', '+ octave', 'Monter d’une octave', 'sn'], ['t-12', '− octave', 'Baisser d’une octave', 'sn'], ['s+', 'Corde ↑', 'Même note, corde plus aiguë (Alt+↑)', 's'], ['s-', 'Corde ↓', 'Même note, corde plus grave (Alt+↓)', 's'], ['chord', 'Accord…', 'Nom et diagramme d’accord (A)', 'sn'], ['words', 'Paroles…', 'Une syllabe par note', 'snd'], ['scale', 'Gamme…', 'Afficher une gamme sur le manche, ou trouver celle du passage', 'sn'], ['x-text', 'Texte…', 'Texte au-dessus de la note', 'snd']]],
   track: ['Piste', [['tr+', '+ Piste ▾', 'Ajouter un instrument', 'snd'], ['mixer', 'Mixage…', 'Son, volume, panoramique, couper, seul', 'snd'], ['rew', 'Réécrire pour ▾', 'Copier cette piste pour un autre instrument (guitare → piano…)', 'sn'], ['tuning', 'Accordage…', 'Accordage et capo', 's'], ['trname', 'Renommer…', 'Nom de la piste', 'snd'], ['trcopy', 'Dupliquer', 'Copier la piste entière', 'snd'], ['trup', 'Monter', 'Déplacer la piste vers le haut', 'snd'], ['trdown', 'Descendre', 'Déplacer la piste vers le bas', 'snd'], ['trdel', 'Supprimer', 'Supprimer la piste', 'snd'], ['allt', 'Toutes les pistes', 'Afficher la partition complète', 'snd'], ['over', 'Vue d’ensemble', 'Toutes les mesures de toutes les pistes en miniature', 'snd']]],
-  hear: ['Lecture', [['speeds', '', 'Vitesse d’écoute', 'snd'], ['metro', 'Métronome', 'Clic pendant l’écoute (M)', 'snd'], ['count', 'Décompte', 'Une mesure de clics avant de partir', 'snd'], ['loop', 'Boucle', 'Répéter la sélection, ou tout le morceau', 'snd'], ['midi', 'Clavier MIDI', 'Écrire en jouant sur un piano ou une batterie branchés', 'snd'], ['exps', 'Exporter ▾', 'Guitar Pro, MIDI ou audio', 'snd']]],
+  hear: ['Lecture', [['speeds', '', 'Vitesse d’écoute', 'snd'], ['metro', 'Métronome', 'Clic pendant l’écoute (M)', 'snd'], ['count', 'Décompte', 'Une mesure de clics avant de partir', 'snd'], ['loop', 'Boucle', 'Répéter la sélection, ou tout le morceau', 'snd'], ['midi', 'Clavier MIDI ▾', 'Écrire en jouant sur un piano ou une batterie branchés', 'snd'], ['exps', 'Exporter ▾', 'Guitar Pro, MIDI ou audio', 'snd']]],
 };
 
 /** Petit dessin de note : pas de police de musique à charger. */
@@ -124,6 +124,7 @@ export class TabEditView {
       notation: { rhythmMode: AT.TabRhythmMode.ShowWithBars },
       player: { playerMode: AT.PlayerMode.Disabled },
     });
+    this.autoMidi();
     this.api.error.on((e) => { console.warn('[éditeur]', e); });
     this.api.postRenderFinished.on(() => { this.el.querySelector('.te-wrap').style.minHeight = ''; this.mark(this._follow); this._follow = false; });
     this.$('msg').hidden = true; this.el.querySelector('.te-tools').hidden = false; this.$('state').textContent = '';
@@ -255,7 +256,7 @@ export class TabEditView {
     this.$('durs').innerHTML = `<button type="button" class="te-b te-play" data-a="play" aria-label="Écouter à partir d’ici" title="Écouter à partir d’ici (Espace)">${icon(this.pl?.playing ? 'pause' : 'play')}</button>`
       + (n ? bt('unsel', `${n} temps sélectionné${n > 1 ? 's' : ''} ✕`, true, 'Quitter la sélection (Échap)', 'te-w') : '') + '<span class="te-sep"></span>'
       + DURS.map((k) => bt('d' + k, glyph(k), cd === k, DUR[k])).join('') + bt('dot', `<b class="te-dot">${dots === 2 ? '••' : '•'}</b>`, dots > 0, 'Pointée, puis doublement pointée (.)') + bt('tup', tup ? String(x.tupletnumerator) : '3', tup, 'Triolet (T)') + bt('tups', 'n ▾', false, 'Quintolet, sextolet…') + bt('rest', 'Silence', false, 'Silence, et passer à la suite (R)', 'te-w') + bt('del', icon('trash'), false, 'Effacer (Suppr)')
-      + `<span class="te-sep"></span>${bt('auto', 'Avance auto', p.auto, 'Passer au temps suivant après chaque note posée', 'te-w')}<span class="te-vx">Voix</span>${[1, 2, 3, 4].map((k) => bt('v' + k, String(k), d.cur.v === k - 1, k === 1 ? 'Première voix (mélodie)' : `Voix ${k}, indépendante`)).join('')}`
+      + `<span class="te-sep"></span>${bt('auto', 'Avance auto', p.auto, 'Passer au temps suivant après chaque note posée', 'te-w')}${bt('midib', `${this._midi?.midi.devices.length ? '<i class="te-led"></i>' : ''}Clavier MIDI ▾`, false, 'Écrire en jouant sur un clavier branché', 'te-w')}${this._midi ? bt('rec', this.rec ? '■ Terminer' : '● Jouer en rythme', !!this.rec, 'Jouer au métronome, MusiMix écrit la partition', 'te-w te-recb') : ''}<span class="te-vx">Voix</span>${[1, 2, 3, 4].map((k) => bt('v' + k, String(k), d.cur.v === k - 1, k === 1 ? 'Première voix (mélodie)' : `Voix ${k}, indépendante`)).join('')}`
       + (kind === 'strings' ? `<span class="te-sep"></span>${bt('board', p.keys ? 'Manche' : 'Clavier de piano', false, p.keys ? 'Écrire avec le manche' : 'Écrire avec un clavier de piano', 'te-w')}` : '')
       + (d.track().staves.length > 1 ? d.track().staves.map((_, k) => bt('st' + k, k ? 'Main gauche' : 'Main droite', d.cur.st === k, k ? 'Portée du bas' : 'Portée du haut', 'te-w')).join('') : '');
     this.$('tabs').innerHTML = Object.entries(PAL).map(([k, [l]]) => `<button type="button" role="tab" aria-selected="${p.pal === k}" class="${p.pal === k ? 'on' : ''}" data-pal="${k}">${l}</button>`).join('');
@@ -541,7 +542,7 @@ export class TabEditView {
       // lecture
       speeds: () => this.menu(b, 'Vitesse d’écoute', [25, 50, 60, 70, 80, 90, 100, 110, 125, 150].map((v) => ({ icon: Math.round(hp.speed * 100) === v ? 'check' : undefined, label: `${v} %`, action: () => { hp.speed = v / 100; this.pl?.setSpeed(hp.speed); this.tools(); } }))),
       metro: () => { hp.metro = !hp.metro; if (this.pl) this.pl.metro = hp.metro; this.tools(); }, count: () => { hp.count = !hp.count; if (this.pl) this.pl.count = hp.count; this.tools(); }, loop: () => { hp.loop = !hp.loop; if (this.pl) this.pl.loop = hp.loop || !!this.pl.range; this.tools(); },
-      midi: () => this.toggleMidi(), exps: () => this.menu(b, 'Exporter', [{ icon: 'download', label: 'Guitar Pro (.gp)', action: () => this.export('gp') }, { icon: 'download', label: 'MIDI (.mid)', action: () => this.export('mid') }, { icon: 'download', label: 'Audio (.wav), avec les sons de MusiMix', action: () => this.export('wav') }], 'Pour imprimer ou faire un PDF : flèche retour, puis menu « … »'),
+      midi: () => this.midiMenu(b), midib: () => this.midiMenu(b), rec: () => this.startRec(), exps: () => this.menu(b, 'Exporter', [{ icon: 'download', label: 'Guitar Pro (.gp)', action: () => this.export('gp') }, { icon: 'download', label: 'MIDI (.mid)', action: () => this.export('mid') }, { icon: 'download', label: 'Audio (.wav), avec les sons de MusiMix', action: () => this.export('wav') }], 'Pour imprimer ou faire un PDF : flèche retour, puis menu « … »'),
     };
     A[a]?.();
   }
@@ -715,25 +716,91 @@ export class TabEditView {
   }
 
   // ───────────────────────── clavier MIDI
-  async toggleMidi() {
-    if (this._midi) { this.midiOff(); this.tools(); toast('Clavier MIDI coupé'); return; }
+  /** Déjà autorisé une fois : le clavier se connecte tout seul à l'ouverture, et dès qu'on le branche. */
+  async autoMidi() {
     try {
-      const { midi } = await import('../midi-input.js'); await midi.enable(); if (this.closed) return;
-      const held = new Set(), on = (e) => this.midiNote(e.detail.note, held), off = (e) => { held.delete(e.detail.note); if (!held.size) this._mdone = true; };
-      midi.addEventListener('noteon', on); midi.addEventListener('noteoff', off);
-      this._midi = { midi, on, off }; this._mdone = false; this.tools();
-      toast(midi.devices.length ? `${midi.devices.join(', ')} : chaque note jouée s’écrit à la durée choisie, un accord joué d’un coup s’écrit d’un coup` : 'MIDI prêt : branche le clavier', 5000);
+      if (!navigator.requestMIDIAccess || this.p.midiOff || (await navigator.permissions?.query({ name: 'midi' }))?.state !== 'granted') return;
+      const { midi } = await import('../midi-input.js'); await midi.enable(); if (this.closed || this._midi) return;
+      const go = () => { if (this.closed) { midi.removeEventListener('devices', go); return; } if (midi.devices.length && !this._midi && !this.p.midiOff) this.toggleMidi(true); };
+      this._plug = () => midi.removeEventListener('devices', go); midi.addEventListener('devices', go); go();
+    } catch { /* pas de MIDI ici */ }
+  }
+  async toggleMidi(auto = false) {
+    if (this._midi) { this.midiOff(); this.p.midiOff = true; setPref({ midiOff: true }); this.tools(); toast('Clavier MIDI coupé'); return; }
+    try {
+      const { midi } = await import('../midi-input.js'); await midi.enable(); if (this.closed || this._midi) return;
+      const held = new Set(), on = (e) => this.midiNote(e.detail.note, held, e.detail), off = (e) => { held.delete(e.detail.note); if (this.rec) this.rec.up(this.recKey(e.detail.note), performance.now()); if (!held.size) this._mdone = true; };
+      // pédale : un silence (pas à pas)
+      const ped = (e) => { if (e.detail.down && !held.size && !this.rec && !document.querySelector('dialog[open], .menu')) { if (this._mdone && !this.doc.isDrums()) this.stepOn(); this._mdone = false; this.act('rest'); } };
+      const dev = () => this.tools();
+      midi.addEventListener('noteon', on); midi.addEventListener('noteoff', off); midi.addEventListener('sustain', ped); midi.addEventListener('devices', dev);
+      this._midi = { midi, on, off, ped, dev }; this._mdone = false; if (this.p.midiOff) { this.p.midiOff = false; setPref({ midiOff: false }); } this.tools();
+      toast(midi.devices.length ? `${midi.devices.join(', ')} connecté : joue, les notes s’écrivent. Bouton « Jouer en rythme » pour jouer au métronome.` : 'MIDI prêt : branche le clavier en USB', auto ? 3500 : 6000);
     } catch (e) { toast(explain(e), 6000); }
   }
-  midiOff() { const m = this._midi; if (!m) return; m.midi.removeEventListener('noteon', m.on); m.midi.removeEventListener('noteoff', m.off); this._midi = null; }
-  midiNote(n, held) {
+  midiOff() { this.stopRec(false); const m = this._midi; if (!m) return; for (const [k, f] of [['noteon', m.on], ['noteoff', m.off], ['sustain', m.ped], ['devices', m.dev]]) m.midi.removeEventListener(k, f); this._midi = null; }
+  /** Éléments de batterie électronique ramenés à ceux du pavé. */
+  drumKey(n) { const k = { 40: 38, 35: 36, 26: 46, 22: 42, 59: 51, 50: 48, 58: 43, 41: 43 }[n] || n; return DRUMS.some((x) => x[1] === k) ? k : null; }
+  recKey(n) { return this.doc.isDrums() ? this.drumKey(n) : n; }
+  /** Fait entendre une note jouée. */
+  monitor(n, vel) {
+    const d = this.doc, pl = this.pl; if (this.p.mute || !pl?.mix[d.cur.t]) return;
+    pl.note({ t: 0, d: 0.8, pitch: n, vel: 0.3 + 0.6 * (vel ?? 0.6), tr: d.cur.t, prog: d.track().playbackinfo.program, drum: d.isDrums(), bends: [] }, pl.ctx.currentTime, 10);
+  }
+  /** Pas à pas : avance de la durée écrite, avec une nouvelle mesure à la fin. */
+  stepOn() { const d = this.doc, p = this.p; if (d.cur.b === d.count - 1 && d.cur.i === d.beats().length - 1) d.edit(() => { d.addBarsRaw(1); return true; }); d.right(p.dur, p.dots); }
+  midiNote(n, held, { vel, ts } = {}) {
     if (this.closed || document.querySelector('dialog[open], .menu')) return;
+    if (this.rec) { const k = this.recKey(n); if (k != null) { this.rec.down(k, ts); this.monitor(k, vel); this.lit(k); } return; }
     const d = this.doc, p = this.p; d.sel = null;
-    if (!held.size && this._mdone) d.right(p.dur, p.dots);
-    this._mdone = false; held.add(n);
-    if (d.isDrums()) { const k = { 40: 38, 35: 36, 26: 46, 22: 42, 59: 51, 50: 48, 58: 43, 41: 43 }[n] || n; if (DRUMS.some((x) => x[1] === k)) this.drum(k, false); return; }
-    if (held.size > 1 && this._mrev === d.rev) d.undo();
-    this.do((q) => q.playIn([...held], p.dur, p.dots), { hear: held.size === 1 }); this._mrev = d.rev;
+    if (!held.size && this._mdone) this.stepOn();
+    this._mdone = false; const first = !held.size; held.add(n);
+    if (d.isDrums()) { const k = this.drumKey(n); if (k != null) this.drum(k, false); return; }
+    if (!first && this._mrev === d.rev) d.undo();
+    if (d.kind() === 'notes' && d.track().staves.length > 1 && p.split !== false) {
+      if (first) { const x = d.beat(); this._mt = [d.cur.b, d.startOf(), x?.duration, x?.dots]; this._H0 = { ...(this._H ||= { r: 67, l: 48 }) }; }
+      this._H = { ...this._H0 }; const L = d.constructor.hands([...held].map((q) => ({ p: q })), this._H);
+      this.do((q) => q.playHands(L, this._mt[0], this._mt[1], p.dur, p.dots));
+    } else this.do((q) => q.playIn([...held], p.dur, p.dots));
+    this._mrev = d.rev; this.monitor(n, vel);
+  }
+  lit(n) { const k = this.$('pad').querySelector(`.te-k[data-p="${n}"], .te-d[data-n="${n}"]`); if (!k) return; k.classList.add('hit'); setTimeout(() => k.classList.remove('hit'), 180); }
+
+  /** Jouer en rythme : décompte, métronome, puis écriture. */
+  async startRec() {
+    if (this.rec) { this.stopRec(); return; }
+    if (!this._midi) { await this.toggleMidi(); if (!this._midi) return; }
+    if (!this._midi.midi.devices.length) { toast('Branche d’abord ton clavier en USB', 4000); return; }
+    const d = this.doc; if (this.pl?.playing) this.pl.pause(); d.sel = null; d.go(d.cur.b, 0);
+    if (!this.pl || this.plKey !== this.soundKey()) await this.makePlayer();
+    try { await this.pl.load(); } catch (e) { toast(explain(e), 4000); return; } if (this.closed) return;
+    const { MidiTake } = await import('../midi-take.js'), r = this.rec = new MidiTake(this.pl, d, d.cur.b, this.hp.speed), b0 = d.cur.b;
+    let box = this.el.querySelector('.te-rec'); if (!box) { box = document.createElement('div'); box.className = 'te-rec'; box.innerHTML = '<b></b><span></span><button type="button" class="btn small" data-a="rec">Terminer</button>'; this.el.append(box); }
+    box.hidden = false; const say = (x, y, c) => { box.querySelector('b').textContent = x; box.querySelector('span').textContent = y; box.classList.toggle('go', c); };
+    r.addEventListener('step', ({ detail: e }) => { if (e.count) say(e.count, 'Prépare-toi…', false); else { say('●', `Mesure ${b0 + e.bar + 1}, temps ${e.beat}`, true); if (b0 + e.bar < d.count && d.cur.b !== b0 + e.bar) { d.go(b0 + e.bar, 0); this.mark(true); } } });
+    this.tools(); await r.start();
+  }
+  /** Fin de la prise. write : l'écrit sur la partition. */
+  stopRec(write = true) {
+    const r = this.rec; if (!r) return; const N = r.stop(); this.rec = null; const box = this.el.querySelector('.te-rec'); if (box) box.hidden = true;
+    if (this.closed) return; this.doc.go(r.b0, 0); this._mdone = false;
+    if (!write || !N.length) { this.tools(); this.mark(true); if (write) toast('Aucune note reçue du clavier', 3500); return; }
+    this.take = { N, b0: r.b0, t: this.doc.cur.t, st: this.doc.cur.st, v: this.doc.cur.v }; this.writeTake();
+  }
+  writeTake() { const k = this.take; let n = 0; this.do((q) => { n = q.writeTake(k.N, k.b0, { grid: this.p.grid || 'auto', split: this.p.split !== false }); return n > 0; }); k.rev = this.doc.rev; if (n) toast(`${n} note${n > 1 ? 's' : ''} écrite${n > 1 ? 's' : ''}. Rythme pas juste ? Clavier MIDI → Rythme écrit`, 5000); }
+  /** Change la finesse du rythme ; la dernière prise est réécrite si rien n'a bougé depuis. */
+  setGrid(g) {
+    this.p.grid = g; setPref({ grid: g }); const k = this.take, d = this.doc;
+    if (k && k.rev === d.rev && d.past.length) { d.undo(); Object.assign(d.cur, { t: k.t, st: k.st, v: k.v }); d.go(k.b0, 0); this.writeTake(); } else this.tools();
+  }
+  midiMenu(b) {
+    const p = this.p, on = !!this._midi, L = this._midi?.midi.devices || [], two = this.doc.track().staves.length > 1, ck = (c) => (c ? 'check' : undefined);
+    this.menu(b, on ? (L.length ? L.join(', ') : 'Aucun clavier branché') : 'Clavier MIDI', [
+      ...(on ? [{ icon: 'rec', label: 'Jouer en rythme (métronome)', action: () => this.startRec() }, '-'] : [{ icon: 'check', label: 'Connecter le clavier', action: () => this.toggleMidi() }]),
+      ...(on ? [...[['auto', 'Rythme écrit : automatique'], ['8', 'Rythme écrit : noires et croches'], ['16', 'Rythme écrit : jusqu’aux doubles'], ['3', 'Rythme écrit : triolets']].map(([g, l]) => ({ icon: ck((p.grid || 'auto') === g), label: l, action: () => this.setGrid(g) })), '-',
+        ...(two ? [{ icon: ck(p.split !== false), label: 'Répartir entre les deux mains', action: () => { p.split = p.split === false; setPref({ split: p.split }); } }] : []),
+        { icon: ck(!p.mute), label: 'Entendre les notes dans MusiMix', action: () => { p.mute = !p.mute; setPref({ mute: p.mute }); } }, { label: 'Couper le clavier', action: () => this.toggleMidi() }] : []),
+    ], on ? 'Pas à pas : choisis la durée, puis joue. La pédale écrit un silence.' : 'Branche ton piano, ton clavier ou ta batterie en USB');
   }
 
   // ───────────────────────── exports
@@ -751,6 +818,7 @@ export class TabEditView {
 
   onKey(e) {
     if (!this.doc || e.target.closest?.('input, select, textarea') || document.querySelector('dialog[open], .menu')) return;
+    if (this.rec) { if (e.key === ' ' || e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); this.stopRec(e.key !== 'Escape'); } return; }
     const k = e.key, l = k.toLowerCase(), d = this.doc, ctrl = e.ctrlKey || e.metaKey, kind = d.kind(); let a = null;
     if (ctrl) { a = { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', c: 'copy', x: 'cutb', v: 'paste', delete: 'rem' }[l]; if (l === 'a') { e.preventDefault(); d.selBars(0, d.count - 1); this.tools(); this.mark(); return; } if (!a) return; } else if (e.altKey) { a = { ArrowUp: 's+', ArrowDown: 's-' }[k]; if (!a) return; } else if (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown') && kind !== 'drums') a = k === 'ArrowUp' ? 't+1' : 't-1';
     else if (/^\d$/.test(k) || /^(Digit|Numpad)\d$/.test(e.code)) { // rangée du haut d'un clavier français comprise
@@ -773,7 +841,7 @@ export class TabEditView {
   async leave() { this.pl?.pause(); await this.save(); }
 
   close() {
-    this.closed = true; this.save(); clearTimeout(this._sv); this.midiOff();
+    this.closed = true; this.save(); clearTimeout(this._sv); this.midiOff(); this._plug?.();
     document.removeEventListener('keydown', this._key); document.removeEventListener('visibilitychange', this._vis); if (this._up) window.removeEventListener('pointerup', this._up);
     this.pl?.destroy(); this.pl = null;
     try { this.api?.destroy(); } catch { /* */ }

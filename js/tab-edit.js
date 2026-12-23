@@ -484,6 +484,136 @@ export class TabDoc {
     if (!F) throw new EditError('Cette note ou cet accord ne se joue pas sur ce manche');
     return this.edit(() => { const v = this.ownVoice(), x = v.beats[this.cur.i]; this.shape(v, dur, dots); x.dynamics = this.dyn(x); x.notes = F.map(([s, f]) => ({ id: this.uid(), string: s, fret: f, dynamics: x.dynamics })); this.cur.s = F[F.length - 1][0]; });
   }
+  // ───────────────────────── clavier MIDI
+  /** Notes de { p, … } réparties entre les deux mains (0 : droite, 1 : gauche) ; H garde la place des mains d'un accord au suivant. */
+  static hands(L, H = { r: 67, l: 48 }) {
+    const S = [...L].sort((a, b) => a.p - b.p); let best = null;
+    for (let k = 0; k <= S.length; k++) { // k notes à gauche
+      const lo = S.slice(0, k), hi = S.slice(k), m = (A) => A.reduce((q, x) => q + x.p, 0) / A.length;
+      let c = 0; if (lo.length) c += Math.abs(m(lo) - H.l) + Math.max(0, lo[k - 1].p - lo[0].p - 14) * 4 + Math.max(0, lo[k - 1].p - 62) * 1.5; if (hi.length) c += Math.abs(m(hi) - H.r) + Math.max(0, hi[hi.length - 1].p - hi[0].p - 14) * 4 + Math.max(0, 57 - hi[0].p) * 1.5;
+      if (lo.length && hi.length) c /= 2;
+      if (!best || c < best.c) best = { c, lo, hi, ml: lo.length ? m(lo) : null, mr: hi.length ? m(hi) : null };
+    }
+    if (best.ml != null) H.l = Math.max(36, Math.min(57, H.l * 0.6 + best.ml * 0.4)); if (best.mr != null) H.r = Math.max(60, Math.min(84, H.r * 0.6 + best.mr * 0.4));
+    return [best.hi, best.lo];
+  }
+  /** Place le curseur de la portée st à un endroit précis de la mesure (coupe un silence s'il le faut). */
+  seek(st, b, tick) {
+    this.cur.st = st; this.cur.b = b; const v = this.ownVoice(b), cap = this.cap(b); let p = 0;
+    for (let i = 0; i < v.beats.length; i++) {
+      const n = ticks(v.beats[i], v, cap);
+      if (tick < p + n - EPS) {
+        if (tick - p > EPS && isRest(v.beats[i]) && !inTuplet(v.beats[i])) { const au = v.beats[i].automations, A = [...fill(p, tick - p), ...fill(tick, p + n - tick)]; A.forEach((x) => { x.id = this.uid(); }); A[0].automations = au || []; v.beats.splice(i, 1, ...A); this.cur.i = i; let q = p; while (q < tick - EPS) q += ticks(v.beats[this.cur.i++], v, cap); return; }
+        this.cur.i = i; return;
+      }
+      p += n;
+    }
+    this.cur.i = v.beats.length - 1;
+  }
+  /** Pas à pas, à deux mains : écrit L = [notes de la main droite, de la gauche] au même endroit. */
+  playHands(L, b, tick, dur, dots) {
+    return this.edit(() => {
+      if (b >= this.count) this.addBarsRaw(b - this.count + 1);
+      let main = null;
+      for (const st of [1, 0]) { if (!L[st].length) continue; this.seek(st, b, tick); this.playIn(L[st].map((x) => x.p).sort((x, y) => x - y), dur, dots); main = [st, this.cur.i]; }
+      if (!main) return false; this.cur.st = main[0]; this.cur.i = main[1]; return true;
+    });
+  }
+  /**
+   * Écrit ce qui a été joué en rythme. notes : [{ p (hauteur ou élément de batterie), t, e }] en tics depuis le début de la mesure b0.
+   * grid : 'auto', '8', '16' ou '3' (triolets). Remplace la voix du curseur sur les mesures jouées. Rend le nombre de notes écrites.
+   */
+  writeTake(notes, b0, { grid = 'auto', split = true } = {}) {
+    const N = notes.filter((n) => n.t > -Q / 2).map((n) => ({ ...n, t: Math.max(0, n.t) })).sort((a, b) => a.t - b.t); if (!N.length) return 0;
+    const kind = this.kind(), two = split && kind === 'notes' && this.track().staves.length > 1; let done = 0;
+    this.edit(() => {
+      // temps de chaque mesure
+      const U = [], B = []; let abs = 0; const last = N[N.length - 1].t;
+      for (let b = b0; ; b++) {
+        if (b >= this.count) this.addBarsRaw(1);
+        const m = this.d.masterbars[b], cap = this.cap(b), den = m.timesignaturedenominator, ter = den === 8 && m.timesignaturenumerator % 3 === 0, u = ter ? 1440 : den >= 4 ? (4 * Q) / den : Q; B.push({ b, abs, cap });
+        for (let p = 0; p < cap - EPS; p += u) U.push({ abs: abs + p, len: Math.min(u, cap - p), ter, u, div: 1, on: [] });
+        abs += cap; if (abs > last + 720 || b - b0 > 2000) break;
+      }
+      const end = abs, unit = (t) => { let a = 0, z = U.length - 1; while (a < z) { const m = (a + z + 1) >> 1; if (U[m].abs <= t) a = m; else z = m - 1; } return U[a]; };
+      for (const n of N) unit(n.t).on.push(n.t - unit(n.t).abs);
+      // découpage le plus simple qui explique ce qui a été joué
+      for (const x of U) {
+        if (!x.on.length) continue;
+        const all = x.ter ? [1, 3, 6] : x.u < Q ? [1, 2] : [1, 2, 4, 3], ok = grid === '8' ? (x.ter ? [1, 3] : [1, 2]) : grid === '16' ? (x.ter ? [1, 3, 6] : [1, 2, 4]) : grid === '3' ? (x.ter ? [1, 3] : [1, 3]) : all; let best = null;
+        for (const d of all.filter((k) => ok.includes(k))) {
+          const s = x.len / d; let c = 0; const seen = new Map();
+          for (const o of x.on) { const k = Math.round(o / s); c += Math.abs(o - k * s) / x.on.length; if (seen.has(k) && o - seen.get(k) > 110) c += 120; if (!seen.has(k)) seen.set(k, o); }
+          c += { 1: 0, 2: 22, 4: 55, 3: x.ter ? 22 : seen.size > 1 && [...seen.keys()].some((k) => k > 0 && k < 3) && x.on.length > 1 && seen.size < 3 ? 62 : 50, 6: 55 }[d]; if (!best || c < best.c) best = { c, d };
+        }
+        x.div = best.d;
+      }
+      const slot = (t) => { const x = unit(Math.min(t, end - 1)), s = x.len / x.div; return Math.min(end, Math.round(x.abs + Math.round((t - x.abs) / s) * s)); };
+      const EV = new Map(); for (const n of N) { const s = slot(n.t); if (!EV.has(s)) EV.set(s, []); if (!EV.get(s).some((x) => x.p === n.p)) EV.get(s).push(n); }
+      const H = { r: 67, l: 48 }, keys = [...EV.keys()].sort((a, b) => a - b), parts = two ? [[], []] : [[]];
+      for (const k of keys) { const L = two ? TabDoc.hands(EV.get(k), H) : [EV.get(k)]; L.forEach((x, st) => { if (x.length) parts[st].push({ a: k, L: x }); }); }
+      const T = this.ownTrack(this.cur.t), st0 = this.cur.st, vi = this.cur.v; let lastBar = b0;
+      const stop = Math.max(...keys); // les mesures après la dernière note ne sont pas touchées
+      parts.forEach((P, k) => {
+        const st = two ? k : st0; this.cur.st = st;
+        P.forEach((x, i) => {
+          const nx = P[i + 1]?.a ?? end, off = Math.max(...x.L.map((n) => n.e ?? n.t + 240)), un = unit(x.a), step = un.len / Math.max(un.div, un.u < Q ? 1 : 2);
+          if (kind === 'drums') x.z = Math.min(nx, unit(x.a).abs + unit(x.a).len);
+          else x.z = nx - off < Math.max(240, 0.4 * (nx - x.a)) && (P[i + 1] || off >= end - 240) ? nx : Math.max(Math.min(nx, x.a + Math.round(step)), Math.min(nx, slot(off)));
+          if (x.z <= x.a) x.z = nx;
+          // la fin tombe sur une case de triolet, ou sur une double croche
+          const uz = unit(x.z - 1), tr = uz.div === 3 && !uz.ter && uz.u === Q, g = tr ? 320 : 120, base = tr ? uz.abs : 0;
+          let z = base + Math.round((x.z - base) / g) * g; while (z <= x.a + 14) z += g; if (tr) z = Math.min(z, uz.abs + uz.len);
+          x.z = nx - z < 60 ? nx : z;
+        });
+        for (const m of B) {
+          if (m.abs > stop && !P.some((x) => x.z > m.abs)) continue;
+          const bar = this.ownBar(this.cur.t, m.b), v = bar.voices[vi], au = v.beats[0]?.automations || [], out = []; let any = false;
+          // morceaux [début, fin, notes, suite ?] de la mesure, silences compris
+          const segs = []; let p = m.abs; const zb = m.abs + m.cap;
+          for (const x of P) { if (x.z <= m.abs || x.a >= zb) continue; const a = Math.max(x.a, m.abs), z = Math.min(x.z, zb); if (a > p) segs.push([p, a, null, false]); segs.push([a, z, x, a > x.a]); p = z; any = true; }
+          if (!any) { bar.voices[vi] = { id: this.uid(), beats: [{ ...rest(1), id: this.uid(), isempty: vi > 0, automations: au }] }; continue; }
+          if (p < zb) segs.push([p, zb, null, false]);
+          const tri = U.filter((x) => x.div === 3 && !x.ter && x.u === Q && x.abs >= m.abs && x.abs < zb && segs.some(([a]) => a > x.abs + 1 && a < x.abs + x.len - 1 && (a - x.abs) % 240 !== 0));
+          let F = null, fx = null;
+          const beat = (dur, dots, x, cont, t3) => {
+            const y = { ...rest(dur, dots), id: this.uid(), dynamics: 5 }; if (t3) { y.tupletnumerator = 3; y.tupletdenominator = 2; }
+            if (x) {
+              if (kind === 'drums') y.notes = cont ? [] : x.L.map((n) => ({ id: this.uid(), percussionarticulation: this.mapArt(T, [], n.p), dynamics: 5 }));
+              else if (kind === 'strings') {
+                if (fx !== x) { fx = x; const tn = this.tuning().map((q) => q + (this.staff().capo || 0)), ps = x.L.map((n) => n.p).sort((a, b) => a - b); x.F ||= fingering(ps, tn, this._hd ?? 3) || ps.map((q) => fingering([q], tn, 3)?.[0]).filter((q, i, A) => q && A.findIndex((w) => w && w[0] === q[0]) === i); const fr = x.F.map((q) => q[1]).filter(Boolean); if (fr.length) this._hd = fr.reduce((a, b) => a + b, 0) / fr.length; }
+                y.notes = x.F.map(([s, f]) => ({ id: this.uid(), string: s, fret: f, dynamics: 5, istiedestination: cont }));
+              } else y.notes = x.L.map((n) => { const w = { id: this.uid(), dynamics: 5, istiedestination: cont }; this.renote(w, n.p); return w; });
+              if (!cont) done += y.notes.length;
+            }
+            out.push(y);
+          };
+          const plain = (a, z, x, cont) => { // hors triolet : la valeur exacte si elle se lit bien, sinon des morceaux liés
+            let q = a - m.abs, n = z - a; if (n < 15) return cont; const [d, o] = longest(n), one = Math.abs(rawTicks(d, o) - n) < 1;
+            const good = one && x && (q % 960 === 0 || n <= 480 && q % 240 === 0 || (q % 480 === 0 && n <= 1440) || (o === 0 && n <= 240));
+            if (good) { beat(d, o, x, cont, false); return true; }
+            for (const r of fill(q, n)) { beat(r.duration, r.dots, x, cont, false); cont = true; } return true;
+          };
+          for (const [a, z, x, c0] of segs) {
+            let cont = c0, q = a;
+            for (const t of tri) {
+              const ta = t.abs, tz = t.abs + t.len; if (tz <= q || ta >= z) continue;
+              if (ta > q) { cont = plain(q, ta, x, cont); q = ta; }
+              const e = Math.min(z, tz), k3 = Math.max(1, Math.round((e - q) / 320));
+              if (k3 >= 3) beat(4, 0, x, cont, false); else if (k3 === 2) beat(4, 0, x, cont, true); else beat(8, 0, x, cont, true);
+              cont = true; q = e;
+            }
+            if (q < z) plain(q, z, x, cont);
+          }
+          out[0].automations = au; bar.voices[vi] = { id: this.uid(), beats: out }; lastBar = Math.max(lastBar, m.b);
+        }
+      });
+      delete this._hd; this.cur.st = st0; if (lastBar + 1 >= this.count) this.addBarsRaw(1); this.cur.b = lastBar + 1; this.cur.i = 0; this.sel = null;
+      return true;
+    });
+    return done;
+  }
+
   /** Touche du piano à l'écran, sur un instrument à cordes : ajoute la note là où la main est, ou l'enlève si elle y est. */
   putKey(m, dur, dots = 0) {
     if (this.kind() === 'notes') return this.putPitch(m, dur, dots);

@@ -3255,6 +3255,16 @@ dialog.fx-dialog[open] { display: flex; }
 .te-f.on.sc i { background: var(--playhead); color: #1a1200; width: 28px; height: 28px; margin: -14px; font-size: 14px; }
 .te-k.sc::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, #2f7de1 55%, #fff); margin-bottom: 4px; }
 .te-k.rt::before { background: #2f6fc4; }
+.te-b:has(.te-led) { display: inline-flex; align-items: center; }
+.te-led { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #2e9e5b; margin-right: 7px; }
+.te-recb { color: #b3261e; }
+.te-recb.on { background: #b3261e; border-color: #b3261e; color: #fff; }
+.te-k.hit, .te-d.hit { background: var(--playhead); }
+.te-rec { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 20px; border-radius: 16px; background: var(--ink); color: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / .28); white-space: nowrap; }
+.te-rec[hidden] { display: none; }
+.te-rec b { font: 700 34px/1 var(--font-display); min-width: 30px; text-align: center; }
+.te-rec.go b { color: #ff6a5e; font-size: 24px; }
+.te-rec span { min-width: 150px; font-weight: 600; }
 .te-vx { flex: none; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .te-sg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .te-tools .te-f { touch-action: pan-x; }
