@@ -269,9 +269,9 @@ export class PlayerView {
           <div class="t-quick">
             <button class="icon-btn q-only" data-act="key" aria-label="Transposer" title="Transposer">${icon('sync')}<small class="ql" data-r="q-key">Transposer</small></button>
             <button class="rate-btn" data-act="rate" aria-label="Vitesse de lecture" title="Vitesse"><b class="rv">1×</b><small class="ql">Vitesse</small></button>
-            <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}<small class="ql">Enregistrer</small></button>
-            <button class="icon-btn mon-q" data-act="mon" aria-label="M’entendre avec effets" title="M’entendre au micro avec effets, sans enregistrer"><span class="mq-i">🎧</span><small class="ql">Effets micro</small></button>
-            <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métronome</small></button>
+            <button class="icon-btn rec-btn" data-act="rec" aria-label="Enregistrer ma prise" title="Enregistrer ma prise au micro">${icon('rec')}<small class="ql">Prise</small></button>
+            <button class="icon-btn mon-q" data-act="mon" aria-label="M’entendre avec effets" title="M’entendre au micro avec effets, sans enregistrer"><span class="mq-i">🎧</span><small class="ql">Effets</small></button>
+            <button class="icon-btn" data-act="metro" aria-label="Métronome" title="Métronome (M)">${icon('metro')}<small class="ql">Métro</small></button>
             <button class="icon-btn" data-act="loop" aria-label="Boucle A-B" title="Boucle A-B (L)">${icon('loop')}<small class="ql">Boucle</small></button>
             <button class="icon-btn" data-act="tuner" aria-label="Accordeur" title="Accordeur (T)">${icon('tuner')}<small class="ql">Accordeur</small></button>
           </div>
@@ -3716,6 +3716,8 @@ export class PlayerView {
           { icon: 'tap', label: 'Préparation du morceau…', strong: !st.ready, action: () => this.prepDialog() },
           { head: 'Jouer et apprendre' },
           { icon: 'users', label: `Ma partie : ${PARTS.find((x) => x[0] === this.part)?.[1] || 'Tout'}…`, action: () => this.action('part-menu', this.el.querySelector('[data-act="menu"]')) },
+          { icon: 'textsize', label: 'Taille du texte…', action: () => this.action('text', this.el.querySelector('[data-act="menu"]')) },
+          { icon: 'impro', label: this.improOn ? '✓ Impro : notes qui vont avec' : 'Impro : notes qui vont avec le morceau', action: () => this.toggleImpro() },
           { icon: 'stage', label: 'Scène plein écran', action: () => this.enterFullStage() },
           { icon: 'rec', label: 'Prompteur pour la R20 (son coupé)', action: () => this.enterFullStage({ prompter: true }) },
           { icon: 'piano', label: 'Jouer au piano (notes qui tombent)', action: () => { location.href = `piano.html#song-${encodeURIComponent(this.song.id)}`; } },
